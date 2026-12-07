@@ -52,7 +52,8 @@ public sealed class WriterPictureEncodingTests
         Assert.Equal(1, count);
         DocumentShape mapped = Assert.Single(saved.RunningContent.HeaderShapes(PageSelection.Default));
         Assert.Equal(shape.WrapMargins, mapped.WrapMargins);
-        Assert.Same(polygon, mapped.WrapPolygon);
+        Assert.Equal(polygon, mapped.WrapPolygon);
+        Assert.Same(shape.WrapPolygon, mapped.WrapPolygon);
         Assert.Equal(section.PageNumberFormat, Assert.Single(saved.Sections).PageNumberFormat);
         Assert.Same(table, Assert.Single(saved.RunningContent.EffectiveHeaderTables(PageSelection.Default)));
         DocumentNote savedNote = Assert.Single(saved.Notes);
