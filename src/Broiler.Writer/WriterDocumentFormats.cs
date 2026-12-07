@@ -36,6 +36,12 @@ public sealed class WriterDocumentFormats
     private readonly ReadOnlyCollection<WriterDocumentFormat> _formats;
 
     public WriterDocumentFormats(IEnumerable<WriterDocumentFormat> formats)
+        : this(formats, null)
+    {
+    }
+
+    private WriterDocumentFormats(IEnumerable<WriterDocumentFormat> formats,
+        Func<DocumentCodecCatalog, DocumentReadRequest, DocumentCodecSelection?>? readCompoundFile)
     {
         ArgumentNullException.ThrowIfNull(formats);
 
@@ -59,6 +65,7 @@ public sealed class WriterDocumentFormats
         }
 
         _formats = Array.AsReadOnly(array);
+        ReadCompoundFile = readCompoundFile;
     }
 
     /// <summary>
@@ -90,11 +97,16 @@ public sealed class WriterDocumentFormats
 
     public IReadOnlyList<WriterDocumentFormat> Formats => _formats;
 
+    internal Func<DocumentCodecCatalog, DocumentReadRequest, DocumentCodecSelection?>? ReadCompoundFile { get; }
+
+    internal WriterDocumentFormats WithCompoundReader(Func<DocumentCodecCatalog, DocumentReadRequest, DocumentCodecSelection?> reader) =>
+        new(_formats, reader);
+
     /// <summary>This set plus <paramref name="additional"/>, leaving this one unchanged.</summary>
     public WriterDocumentFormats With(params WriterDocumentFormat[] additional)
     {
         ArgumentNullException.ThrowIfNull(additional);
-        return new WriterDocumentFormats(_formats.Concat(additional));
+        return new WriterDocumentFormats(_formats.Concat(additional), ReadCompoundFile);
     }
 
     /// <summary>

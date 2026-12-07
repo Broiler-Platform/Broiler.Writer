@@ -1,5 +1,7 @@
 using System;
 using System.Runtime.InteropServices;
+using Broiler.Native.Windows;
+using static Broiler.Native.Windows.WindowNative;
 
 namespace Broiler.Writer;
 
@@ -85,7 +87,7 @@ internal sealed class WriterWindowIcon : IDisposable
     /// </summary>
     private bool Load(uint dpi)
     {
-        IntPtr module = GetModuleHandle(IntPtr.Zero);
+        IntPtr module = GetModuleHandle(null);
         IntPtr big = LoadImage(module, new IntPtr(ApplicationIconId), ImageIcon,
             MetricForDpi(SmCxIcon, dpi), MetricForDpi(SmCyIcon, dpi), 0);
         IntPtr small = LoadImage(module, new IntPtr(ApplicationIconId), ImageIcon,
@@ -148,40 +150,4 @@ internal sealed class WriterWindowIcon : IDisposable
             ? GetSystemMetricsForDpi(index, dpi)
             : GetSystemMetrics(index);
 
-    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
-    private delegate IntPtr SubclassProc(IntPtr window, uint message, IntPtr wParam, IntPtr lParam,
-        nuint subclassId, nuint referenceData);
-
-    [DllImport("comctl32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool SetWindowSubclass(IntPtr window, SubclassProc callback, nuint id, nuint data);
-
-    [DllImport("comctl32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool RemoveWindowSubclass(IntPtr window, SubclassProc callback, nuint id);
-
-    [DllImport("comctl32.dll")]
-    private static extern IntPtr DefSubclassProc(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
-
-    [DllImport("kernel32.dll", EntryPoint = "GetModuleHandleW")]
-    private static extern IntPtr GetModuleHandle(IntPtr moduleName);
-
-    [DllImport("user32.dll", EntryPoint = "LoadImageW")]
-    private static extern IntPtr LoadImage(IntPtr instance, IntPtr name, uint type, int width, int height, uint flags);
-
-    [DllImport("user32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool DestroyIcon(IntPtr icon);
-
-    [DllImport("user32.dll", EntryPoint = "SendMessageW")]
-    private static extern IntPtr SendMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
-
-    [DllImport("user32.dll")]
-    private static extern uint GetDpiForWindow(IntPtr window);
-
-    [DllImport("user32.dll")]
-    private static extern int GetSystemMetricsForDpi(int index, uint dpi);
-
-    [DllImport("user32.dll")]
-    private static extern int GetSystemMetrics(int index);
 }

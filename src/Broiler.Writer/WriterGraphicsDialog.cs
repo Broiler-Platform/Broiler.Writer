@@ -60,6 +60,9 @@ internal static partial class WriterFormattingDialog
         else ShowShapePlacement(owner, viewport, editor);
     }
 
+    internal static void ShowInsertShapeDialog(UiWindow owner, BSize viewport, UiRichEdit editor) =>
+        ShowInsertShape(owner, viewport, editor);
+
     private static void ShowInsertShape(UiWindow owner, BSize viewport, UiRichEdit editor) =>
         PageForm(owner, viewport, editor, "Insert shape or text box", "The object is anchored to the current paragraph. Edit its position in Page Layout.",
             [("Kind (rectangle, ellipse, textbox)", "textbox"), ("Width, height in points", "240, 120"), ("Initial text", "Text box")],

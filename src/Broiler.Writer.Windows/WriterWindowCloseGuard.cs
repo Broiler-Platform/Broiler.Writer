@@ -1,6 +1,7 @@
 using System;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
+using Broiler.Native.Windows;
 
 namespace Broiler.Writer;
 
@@ -11,7 +12,7 @@ namespace Broiler.Writer;
 internal sealed class WriterWindowCloseGuard : IDisposable
 {
     private readonly Action _requestClose;
-    private readonly SubclassProc _callback;
+    private readonly WindowNative.SubclassProc _callback;
     private IntPtr _window;
 
     public WriterWindowCloseGuard(IntPtr window, Action requestClose)
@@ -19,7 +20,7 @@ internal sealed class WriterWindowCloseGuard : IDisposable
         _window = window;
         _requestClose = requestClose;
         _callback = HandleMessage;
-        if (!SetWindowSubclass(window, _callback, 1, 0))
+        if (!WindowNative.SetWindowSubclass(window, _callback, 1, 0))
             throw new Win32Exception(Marshal.GetLastWin32Error());
     }
 
@@ -27,7 +28,7 @@ internal sealed class WriterWindowCloseGuard : IDisposable
     {
         if (_window == IntPtr.Zero)
             return;
-        RemoveWindowSubclass(_window, _callback, 1);
+        WindowNative.RemoveWindowSubclass(_window, _callback, 1);
         _window = IntPtr.Zero;
     }
 
@@ -41,21 +42,6 @@ internal sealed class WriterWindowCloseGuard : IDisposable
         }
         if (message == 0x0082) // WM_NCDESTROY
             Dispose();
-        return DefSubclassProc(window, message, wParam, lParam);
+        return WindowNative.DefSubclassProc(window, message, wParam, lParam);
     }
-
-    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
-    private delegate IntPtr SubclassProc(IntPtr window, uint message, IntPtr wParam, IntPtr lParam,
-        nuint subclassId, nuint referenceData);
-
-    [DllImport("comctl32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool SetWindowSubclass(IntPtr window, SubclassProc callback, nuint id, nuint data);
-
-    [DllImport("comctl32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool RemoveWindowSubclass(IntPtr window, SubclassProc callback, nuint id);
-
-    [DllImport("comctl32.dll")]
-    private static extern IntPtr DefSubclassProc(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
 }

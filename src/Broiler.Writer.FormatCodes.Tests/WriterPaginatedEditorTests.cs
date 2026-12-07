@@ -464,13 +464,22 @@ public sealed class WriterPaginatedEditorTests
         Assert.Equal(new RichTextRange(app.Document.PositionAt(paragraph, 0), app.Document.PositionAt(paragraph, 1)), app.Editor.Selection);
         Assert.Same(app.EditorSurface, app.Session.FocusedElement);
         var view = Descendants(app.Session.Roots.Single()).OfType<UiFormatCodeView>().Single();
-        Assert.Equal("[Image]", view.Text[Math.Min(view.SelectionAnchor, view.SelectionFocus)..Math.Max(view.SelectionAnchor, view.SelectionFocus)]);
-        var header = Descendants(app.Session.Roots.Single()).OfType<StandardLabel>().Single(label => label.Text.StartsWith("Formatting Codes ·"));
-        Assert.Contains("90 × 60 pt", header.Text);
-        Assert.Contains("image/png", header.Text);
-        Assert.Contains("Red sample", header.Text);
+        string selectedCode = view.Text[Math.Min(view.SelectionAnchor, view.SelectionFocus)..Math.Max(view.SelectionAnchor, view.SelectionFocus)];
+        Assert.StartsWith("[Image ", selectedCode);
+        Assert.EndsWith("]", selectedCode);
+        Assert.Contains("90 × 60 pt", selectedCode);
+        Assert.Contains("image/png", selectedCode);
+        Assert.Contains("Red sample", selectedCode);
+        Assert.Contains("Sample picture", selectedCode);
+        var header = Descendants(app.Session.Roots.Single()).OfType<StandardLabel>().Single(label => label.Text == "Formatting Codes");
+        Assert.DoesNotContain(Descendants(app.Session.Roots.Single()).OfType<StandardLabel>(), label => label.Text.StartsWith("Formatting Codes ·"));
+        Assert.Equal("Formatting Codes", header.Text);
         frame = app.RenderFrame();
         Assert.Contains(frame.Commands.OfType<BRenderCommand.StrokeRect>(), stroke => stroke.Color == WriterPalette.Accent && stroke.Thickness == 2);
+
+        app.Editor.Selection = RichTextRange.Caret(app.Document.PositionAt(paragraph, 0));
+        Assert.Contains("[Image]", view.Text);
+        Assert.DoesNotContain("90 × 60 pt", view.Text);
 
         if (Environment.GetEnvironmentVariable("WRITER_TEST_SNAPSHOT") is { Length: > 0 } path && !compact && !secondPage)
         {
@@ -494,9 +503,14 @@ public sealed class WriterPaginatedEditorTests
         var bounds = WriterRenderCoordinates.ImageBounds(frame, Assert.Single(frame.Commands.OfType<BRenderCommand.DrawImage>()));
         Click(app, bounds.Left + bounds.Width / 2, bounds.Top + bounds.Height / 2);
         Assert.Same(shape, WriterGraphics.Selected(app.Editor));
-        var header = Descendants(app.Session.Roots.Single()).OfType<StandardLabel>().Single(label => label.Text.StartsWith("Formatting Codes ·"));
-        Assert.Contains("Floating Image", header.Text);
-        Assert.Contains("Floating sample", header.Text);
+        var view = Descendants(app.Session.Roots.Single()).OfType<UiFormatCodeView>().Single();
+        string selectedCode = view.Text[Math.Min(view.SelectionAnchor, view.SelectionFocus)..Math.Max(view.SelectionAnchor, view.SelectionFocus)];
+        Assert.StartsWith("[Floating Image ", selectedCode);
+        Assert.EndsWith("]", selectedCode);
+        Assert.Contains("90 × 60 pt", selectedCode);
+        Assert.Contains("image/png", selectedCode);
+        Assert.Contains("Floating sample", selectedCode);
+        Assert.DoesNotContain(Descendants(app.Session.Roots.Single()).OfType<StandardLabel>(), label => label.Text.StartsWith("Formatting Codes ·"));
         Assert.Contains(app.RenderFrame().Commands.OfType<BRenderCommand.StrokeRect>(), stroke => stroke.Color == WriterPalette.Accent && stroke.Thickness == 2);
     }
 
@@ -596,6 +610,95 @@ public sealed class WriterPaginatedEditorTests
         app.RenderFrame();
         Assert.Equal(0, preview.PageIndex);
         Assert.True(preview.PageBounds.Top < before);
+    }
+
+    [Fact]
+    public void Wheel_Scrolls_Smoothly_Across_Page_Boundary_Without_Jumping_Full_Page()
+    {
+        using var renderer = new BImageRenderer();
+        using var host = Host(renderer);
+        using var app = new WriterApp(host, () => { });
+        app.Editor.Document = RichTextDocument.FromParagraphs([
+            RichTextParagraph.Plain("First page"),
+            RichTextParagraph.Plain("Second page").WithParagraphStyle(ParagraphStyle.Default with { PageBreakBefore = true }),
+        ]);
+        app.Editor.Selection = RichTextRange.Caret(RichTextDocument.Start);
+        app.RenderFrame();
+        var preview = app.EditorSurface.Children.OfType<StandardPrintPreview>().Single();
+        Assert.Equal(2, preview.PageCount);
+
+        double wheelX = app.EditorSurface.Bounds.Left + 100;
+        double wheelY = app.EditorSurface.Bounds.Top + 100;
+
+        // Scroll until the bottom of page 1 is just past the bottom of the viewport.
+        int safety = 0;
+        while (preview.PageBounds.Bottom > app.EditorSurface.Bounds.Bottom + 48 && safety++ < 60)
+        {
+            app.Dispatch(UiInputEvent.FromMouseWheel(new MouseWheelEvent(Header(),
+                InputPoint.ClientDeviceIndependentPixels(wheelX, wheelY),
+                MouseButtons.None, MouseWheelAxis.Vertical, -1)));
+            app.RenderFrame();
+        }
+
+        double pageOneBottomBefore = preview.PageBounds.Bottom;
+        // One more notch scrolls past the bottom of page 1 into page 2 by one step (~48 DIP), not a full page jump.
+        app.Dispatch(UiInputEvent.FromMouseWheel(new MouseWheelEvent(Header(),
+            InputPoint.ClientDeviceIndependentPixels(wheelX, wheelY),
+            MouseButtons.None, MouseWheelAxis.Vertical, -1)));
+        var frame = app.RenderFrame();
+        double pageOneBottomAfter = preview.PageBounds.Bottom;
+
+        Assert.Equal(0, preview.PageIndex);
+        Assert.InRange(pageOneBottomBefore - pageOneBottomAfter, 40, 56);
+        Assert.True(pageOneBottomAfter < app.EditorSurface.Bounds.Bottom);
+        Assert.Contains(frame.Commands.OfType<BRenderCommand.FillRect>(), fill =>
+            fill.Color == preview.PaperColor &&
+            fill.Rect.Top > pageOneBottomAfter &&
+            fill.Rect.Top < app.EditorSurface.Bounds.Bottom);
+    }
+
+    [Fact]
+    public void Graphics_Inserts_Are_Supported_In_Formatting_Codes_And_Undo()
+    {
+        using var renderer = new BImageRenderer();
+        using var host = Host(renderer);
+        using var app = new WriterApp(host, () => { });
+        app.Editor.SetPlainText("Anchor");
+
+        var insertCode = app.Menu.Items.Single(menu => menu.Id == "format").Children.Single(item => item.Id == "insert-code");
+        Assert.Contains(insertCode.Children, item => item.CommandName == "formatcodes.insert.picture");
+        Assert.Contains(insertCode.Children, item => item.CommandName == "formatcodes.insert.shape");
+        Assert.True(app.Menu.CommandDispatcher!.TryExecute("formatcodes.insert.shape"));
+        var dialog = Assert.IsType<Broiler.UI.Dialog.Standard.StandardDialog>(app.Session.ModalElement);
+        var content = Assert.Single(dialog.Children);
+        Assert.Single(content.Children.OfType<StandardButton>(), button => button.Text == "Apply").Click();
+
+        var shape = Assert.Single(app.Document.Shapes);
+        var view = Descendants(app.Session.Roots.Single()).OfType<UiFormatCodeView>().Single();
+        string selectedCode = view.Text[Math.Min(view.SelectionAnchor, view.SelectionFocus)..Math.Max(view.SelectionAnchor, view.SelectionFocus)];
+        Assert.StartsWith("[Text Box ", selectedCode);
+        Assert.Contains("240 × 120 pt", selectedCode);
+        Assert.Contains("Text box", selectedCode);
+
+        // Deselecting the shape collapses the tag to [Text Box].
+        WriterGraphics.Select(app.Editor, null);
+        Assert.Contains("[Text Box]", view.Text);
+        Assert.DoesNotContain("240 × 120 pt", view.Text);
+
+        // Selecting the shape token in the Formatting Codes view selects the shape again and removes it cleanly.
+        int tokenOffset = view.Text.IndexOf("[Text Box]", StringComparison.Ordinal);
+        Assert.True(tokenOffset >= 0);
+        view.SetSelection(tokenOffset + 2, tokenOffset + 2);
+        Assert.Same(shape, WriterGraphics.Selected(app.Editor));
+        Assert.Contains("240 × 120 pt", view.Text);
+
+        Assert.True(app.Menu.CommandDispatcher.TryExecute("formatcodes.remove-code"));
+        Assert.Empty(app.Document.Shapes);
+        Assert.DoesNotContain("[Text Box", view.Text);
+
+        Assert.True(app.Editor.ExecuteCommand(RichEditCommand.Undo));
+        Assert.Single(app.Document.Shapes);
+        Assert.Contains("[Text Box", view.Text);
     }
 
     private static WriterUiHost Host(BImageRenderer renderer) => new(() => new BSize(1200, 800), () => 1, () => { }, _ => { }, getRenderer: () => renderer);

@@ -88,6 +88,15 @@ hands them over as decoded pixels, but every save format needs an encoded pictur
 save encodes each one as PNG first (`WriterPictureEncoding`). PNG is lossless and keeps
 transparency. The document in the editor is not changed.
 
+The Windows and Linux heads can opt into the DOC and XLS read previews by
+setting the MSBuild property `BroilerLegacyOfficePreviewVersion` to a version
+available from the configured NuGet feed. Both formats appear in Open.
+With an export-capable package version, set `BroilerDocWritePreview=true` or
+`BroilerXlsWritePreview=true` to offer the corresponding format in Save As.
+Writer prompts for review when an export would omit content. When an import omits
+content, Writer lists the diagnostics and waits for approval before
+replacing the open document.
+
 ## Dialogs
 
 New, Open and File → Exit ask what to do with unsaved edits: **Save**, **Discard** or

@@ -37,4 +37,5 @@
          shared Writer core: a head must not acquire it transitively (PDF roadmap §10.1). -->
   </ItemGroup>
 
+  <Import Project="../Broiler.Writer/WriterLegacyOfficePreview.targets" Condition="'$(BroilerLegacyOfficePreviewVersion)' != ''" />
 </Project>

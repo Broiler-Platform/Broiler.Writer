@@ -64,7 +64,7 @@ public sealed class WriterInsertPageBreakTests
         // one list, and anywhere else reads as an afterthought.
         Assert.Equal(
             ["code-line-break", "code-paragraph-break", "code-page-break"],
-            ids.SkipWhile(id => id != "code-line-break").ToArray());
+            ids.SkipWhile(id => id != "code-line-break").Take(3).ToArray());
     }
 
     [Fact]

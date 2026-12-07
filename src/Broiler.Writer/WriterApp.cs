@@ -140,6 +140,7 @@ internal sealed class WriterApp : IDisposable
 
     /// <summary>The prompt waiting for a document's password, or null when none is.</summary>
     private WriterPasswordPrompt? _passwordPrompt;
+    private StandardDialog? _importReview;
 
     // The Writer opens files its user chose, so reading their pictures and
     // saving them again is what was asked for. The policy is stated here
@@ -236,7 +237,11 @@ internal sealed class WriterApp : IDisposable
             PaddingY = 16,
         };
         _pageEditor = WriterPageLayout.CreateEditor(_editor);
-        _pageEditor.PictureSelectionChanged += (_, _) => RefreshUi();
+        _pageEditor.PictureSelectionChanged += (_, _) =>
+        {
+            _formatCodesController?.RefreshSelection();
+            RefreshUi();
+        };
         _formatCodesView = new StandardFormatCodeView
         {
             ToolTipText = "Format codes inspector",
@@ -364,6 +369,11 @@ internal sealed class WriterApp : IDisposable
                 RefreshUi();
         };
         _formatCodesController.StatusChanged += (_, _) => RefreshUi();
+        _formatCodesController.GraphicsSelectionChanged += (_, _) =>
+        {
+            _pageEditor.Invalidate(UiInvalidationKind.Render | UiInvalidationKind.Semantic);
+            RefreshUi();
+        };
         _formatCodesView.ExitRequested += (_, _) => FocusEditor();
         _formatCodesView.SearchRequested += (_, _) =>
         {
@@ -393,6 +403,7 @@ internal sealed class WriterApp : IDisposable
 
     /// <summary>The prompt waiting for a document's password, or null when none is.</summary>
     internal WriterPasswordPrompt? PasswordPrompt => _passwordPrompt;
+    internal StandardDialog? ImportReviewDialog => _importReview;
 
     /// <summary>The formats this Writer was composed with.</summary>
     internal WriterDocumentFormats DocumentFormats => _documentFormats;
@@ -528,6 +539,8 @@ internal sealed class WriterApp : IDisposable
                 return false;
             }
 
+            if (ReviewPartialOpen(displayName, selection, CommitOpened))
+                return false;
             CommitOpened(displayName, selection);
             RefreshUi();
             return true;
@@ -737,6 +750,9 @@ internal sealed class WriterApp : IDisposable
         // [Page Break] and offered to delete one; this is where a document gets
         // to state one in the first place.
         insertCode.Children.Add(new UiMenuItem("code-page-break", "Page break") { CommandName = "formatcodes.insert.page-break" });
+        insertCode.Children.Add(new UiMenuItem("graphics-separator", "") { IsSeparator = true });
+        insertCode.Children.Add(new UiMenuItem("code-picture", "Picture...") { CommandName = "formatcodes.insert.picture" });
+        insertCode.Children.Add(new UiMenuItem("code-shape", "Shape or text box...") { CommandName = "formatcodes.insert.shape" });
         format.Children.Add(insertCode);
         format.Children.Add(new UiMenuItem("remove-code", "Remove selected code")
         {
@@ -809,7 +825,13 @@ internal sealed class WriterApp : IDisposable
         var table = WriterFormattingDialog.CreateTableMenu(dispatcher, _editor, () => _rootWindow,
             () => _host.ViewportSize, action => action());
         var graphics = WriterFormattingDialog.CreateGraphicsMenu(dispatcher, _editor, () => _rootWindow,
-            () => _host.ViewportSize, action => action());
+            () => _host.ViewportSize, action =>
+            {
+                action();
+                _formatCodesController?.RefreshSelection();
+                _pageEditor.Invalidate(UiInvalidationKind.Render | UiInvalidationKind.Semantic);
+                RefreshUi();
+            });
         menu.SetItems([file, edit, format, view, table, graphics, help]);
         return menu;
     }
@@ -933,6 +955,11 @@ internal sealed class WriterApp : IDisposable
         dispatcher.Add(new StandardCommand("formatcodes.insert.line-break", () => RunFormatCodePalette(FormatCodePaletteEntry.LineBreak)));
         dispatcher.Add(new StandardCommand("formatcodes.insert.paragraph-break", () => RunFormatCodePalette(FormatCodePaletteEntry.ParagraphBreak)));
         dispatcher.Add(new StandardCommand("formatcodes.insert.page-break", () => RunFormatCodePalette(FormatCodePaletteEntry.PageBreakBefore)));
+        dispatcher.Add(new StandardCommand("formatcodes.insert.picture", ShowInsertPictureDialog,
+            () => _editor.IsEnabled && !_editor.IsReadOnly));
+        dispatcher.Add(new StandardCommand("formatcodes.insert.shape",
+            () => WriterFormattingDialog.ShowInsertShapeDialog(_rootWindow, _host.ViewportSize, _editor),
+            () => _editor.IsEnabled && !_editor.IsReadOnly));
         dispatcher.Add(new StandardCommand("formatcodes.remove-code", RemoveCurrentFormatCode));
     }
 
@@ -945,7 +972,20 @@ internal sealed class WriterApp : IDisposable
 
     private void RemoveCurrentFormatCode()
     {
-        if (_formatCodesView.CurrentToken is FormatCodeToken token)
+        FormatCodeToken? token = _formatCodesView.CurrentToken;
+        if (token?.EditDescriptor is null && _formatCodesView.HasSelection && _formatCodesController.Projection is { } projection)
+        {
+            int start = _formatCodesView.SelectionStart;
+            foreach (FormatCodeToken candidate in projection.Tokens)
+            {
+                if (candidate.ProjectedStart <= start && start < candidate.ProjectedStart + candidate.ProjectedLength)
+                {
+                    token = candidate;
+                    break;
+                }
+            }
+        }
+        if (token is not null)
             _formatCodesController.RemoveTokenFormatting(token);
         _lastAction = _formatCodesController.Status;
         RefreshUi();
@@ -1339,7 +1379,8 @@ internal sealed class WriterApp : IDisposable
                 return;
             }
 
-            CommitOpenedFile(fullPath, selection);
+            if (!ReviewPartialOpen(fullPath, selection, CommitOpenedFile))
+                CommitOpenedFile(fullPath, selection);
         }
         catch (Exception ex) when (IsFileOperationException(ex))
         {
@@ -1858,8 +1899,41 @@ internal sealed class WriterApp : IDisposable
     /// authoritative catalog path, so the bytes the probe saw are the bytes the
     /// codec reads and a source is never buffered twice to make that true.
     /// </summary>
-    private DocumentCodecSelection ReadDocument(string fullPath, DocumentInput input) =>
-        Record(fullPath, _documentCatalog.SelectAndRead(input, OpenReadOptions, new DocumentSourceHints(fileName: fullPath)));
+    private DocumentCodecSelection ReadDocument(string fullPath, DocumentInput input)
+    {
+        _importReview?.Cancel();
+        var hints = new DocumentSourceHints(fileName: fullPath);
+        var request = new DocumentReadRequest(input, OpenReadOptions, hints: hints);
+        DocumentCodecSelection selection = _documentFormats.ReadCompoundFile?.Invoke(_documentCatalog, request)
+            ?? _documentCatalog.SelectAndRead(input, OpenReadOptions, hints);
+        return Record(fullPath, selection);
+    }
+
+    private bool ReviewPartialOpen(string path, DocumentCodecSelection selection,
+        Action<string, DocumentCodecSelection> commit)
+    {
+        if (selection.Result.Status != DocumentResultStatus.Partial ||
+            _documentFormats.FindFor(selection.Codec)?.ReviewPartialImport != true)
+            return false;
+
+        StandardDialog dialog = WriterNotes.CreateImportReview(Path.GetFileName(path), selection.Result.Diagnostics);
+        _importReview = dialog;
+        dialog.ResultCompleted += (_, e) =>
+        {
+            _importReview = null;
+            if (e.Result.Kind == UiDialogResultKind.Accepted)
+                commit(path, selection);
+            else
+            {
+                _lastAction = "Open canceled";
+                FocusEditor();
+            }
+            RefreshUi();
+        };
+        dialog.ShowModal(_rootWindow, GetFontDialogPlacement());
+        RefreshUi();
+        return true;
+    }
 
     /// <summary>
     /// Reads <paramref name="input"/> again with the codec that read it first,
@@ -1872,11 +1946,6 @@ internal sealed class WriterApp : IDisposable
 
     private DocumentCodecSelection Record(string fullPath, DocumentCodecSelection selection)
     {
-        // The decisions this read made travel with the document until it is
-        // replaced, so a picture that came out of the file can go back into one.
-        _resources = DocumentConversionContextBuilder.Continuing(
-            selection.Result.Resources,
-            DocumentResourcePolicy.AllowOwnDocuments);
 
         _lastReadDiagnostics = selection.Result.Diagnostics;
         _lastReadFileName = Path.GetFileName(fullPath);
@@ -1894,6 +1963,8 @@ internal sealed class WriterApp : IDisposable
     /// <summary>Puts a document that was read in the editor, under the name it came with.</summary>
     private void CommitOpened(string documentPath, DocumentCodecSelection selection)
     {
+        _resources = DocumentConversionContextBuilder.Continuing(
+            selection.Result.Resources, DocumentResourcePolicy.AllowOwnDocuments);
         _currentDocumentPath = documentPath;
         SetDocumentName(Path.GetFileName(documentPath), modified: false);
         _lastAction = DescribeOpen(Path.GetFileName(documentPath), selection.Result);
@@ -2117,10 +2188,10 @@ internal sealed class WriterApp : IDisposable
         RichTextDocument written = _pictureEncoding.EncodeDecodedPictures(document, _resources, out _);
 
         using var stream = new MemoryStream();
-        DocumentWriteResult result = format.Codec.Write(
-            written,
-            stream,
-            new DocumentWriteOptions(resources: _resources.Build()));
+        var options = new DocumentWriteOptions(resources: _resources.Build());
+        DocumentWriteResult result = format.Codec.Descriptor.Name is "DOC" or "XLS"
+            ? format.Codec.Write(new DocumentWriteRequest(written, stream, options, requireAtomic: true, isStaged: true))
+            : format.Codec.Write(written, stream, options);
         bytes = stream.ToArray();
         result = WriterSavePolicy.ReviewCharacterFormatting(extension, written, result);
         result = WriterSavePolicy.ReviewParagraphFormatting(format.Codec, written, bytes, result);
@@ -2246,7 +2317,7 @@ internal sealed class WriterApp : IDisposable
 
     private void RefreshUi()
     {
-        _paneHeader.Text = WriterPictureInformation.Describe(_editor);
+        _paneHeader.Text = "Formatting Codes";
         _paneHeader.ToolTipText = _paneHeader.Text;
         foreach ((UiMenuItem item, RichEditCommand command) in _richEditMenuItems)
         {

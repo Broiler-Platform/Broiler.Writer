@@ -25,6 +25,8 @@ public sealed class WriterFormatCodesController : IDisposable
     private CancellationTokenSource? _projectionCancellation;
     private FormatCodeProjection? _projection;
     private RichTextDocument? _projectedDocument;
+    private RichTextRange? _projectedSelectedImageRange;
+    private DocumentShape? _projectedSelectedShape;
     private long _generation;
     private bool _synchronizing;
     private bool _disposed;
@@ -49,6 +51,7 @@ public sealed class WriterFormatCodesController : IDisposable
         _editor.DocumentChanged += EditorDocumentChanged;
         _editor.SelectionChanged += EditorSelectionChanged;
         _editor.CommandExecuted += EditorCommandExecuted;
+        WriterGraphics.SelectionChanged += GraphicsObjectSelectionChanged;
         _view.SelectionChanged += ViewSelectionChanged;
         _view.NavigationRequested += ViewNavigationRequested;
         _view.EditRequested += ViewEditRequested;
@@ -61,6 +64,8 @@ public sealed class WriterFormatCodesController : IDisposable
     public event EventHandler? ProjectionChanged;
 
     public event EventHandler? StatusChanged;
+
+    public event EventHandler? GraphicsSelectionChanged;
 
     public FormatCodeProjection? Projection => _projection;
 
@@ -78,6 +83,17 @@ public sealed class WriterFormatCodesController : IDisposable
         StartProjection();
     }
 
+    public void RefreshSelection()
+    {
+        ThrowIfDisposed();
+        if (_synchronizing)
+            return;
+        if (SelectionRequiresReprojection())
+            StartProjection();
+        else
+            SynchronizeEditorSelection();
+    }
+
     public void Dispose()
     {
         if (_disposed)
@@ -89,6 +105,7 @@ public sealed class WriterFormatCodesController : IDisposable
         _editor.DocumentChanged -= EditorDocumentChanged;
         _editor.SelectionChanged -= EditorSelectionChanged;
         _editor.CommandExecuted -= EditorCommandExecuted;
+        WriterGraphics.SelectionChanged -= GraphicsObjectSelectionChanged;
         _view.SelectionChanged -= ViewSelectionChanged;
         _view.NavigationRequested -= ViewNavigationRequested;
         _view.EditRequested -= ViewEditRequested;
@@ -124,6 +141,9 @@ public sealed class WriterFormatCodesController : IDisposable
                 _editor.ApplyInlineStyleRange(inline.Range, inline.Delta, inline.Range),
             ApplyFormatCodeParagraphIntent paragraph =>
                 _editor.ApplyParagraphStyleRange(paragraph.Range, paragraph.Delta, paragraph.Range),
+            RemoveFormatCodeShapeIntent removeShape =>
+                removeShape.ShapeIndex >= 0 && removeShape.ShapeIndex < _editor.Document.Shapes.Count &&
+                WriterGraphics.Apply(_editor, _editor.Document, _editor.Document.Shapes[removeShape.ShapeIndex], null),
             _ => false,
         };
 
@@ -241,7 +261,7 @@ public sealed class WriterFormatCodesController : IDisposable
         _editor.SecondarySelection = null;
         bool hasPendingStyle = _editor.Selection.IsEmpty &&
             _editor.Document.InlineStyleAt(_editor.Selection.Focus) != _editor.CaretInlineStyle;
-        if (hasPendingStyle || _projection?.PendingTokens.Count > 0)
+        if (hasPendingStyle || _projection?.PendingTokens.Count > 0 || SelectionRequiresReprojection())
             StartProjection();
         else
             SynchronizeEditorSelection();
@@ -257,19 +277,51 @@ public sealed class WriterFormatCodesController : IDisposable
             StartProjection();
     }
 
+    private void GraphicsObjectSelectionChanged(object? sender, UiRichEdit editor)
+    {
+        if (_disposed || _synchronizing || !ReferenceEquals(editor, _editor))
+            return;
+        RefreshSelection();
+    }
+
     private void ViewSelectionChanged(object? sender, FormatCodeViewSelectionChangedEventArgs e)
     {
         if (_disposed || _synchronizing || !ProjectionMatchesEditor())
             return;
 
+        bool reproject = false;
+        bool graphicsChanged = false;
         RunSynchronized(() =>
         {
             FormatCodeMappedPosition anchor = _projection!.MapProjectedOffset(e.Anchor);
             FormatCodeMappedPosition focus = _projection.MapProjectedOffset(e.Focus);
-            _editor.Selection = e.Anchor == e.Focus && focus.AffectedRange is { } pictureRange && IsPictureRange(pictureRange)
-                ? pictureRange : new RichTextRange(anchor.DocumentPosition, focus.DocumentPosition);
+            DocumentShape? previousShape = WriterGraphics.Selected(_editor);
+            DocumentShape? shape = e.Anchor == e.Focus ? ShapeAtToken(focus.Caret.TokenIndex) : null;
+            if (shape is not null)
+            {
+                WriterGraphics.Select(_editor, shape);
+                _editor.Selection = RichTextRange.Caret(focus.DocumentPosition);
+                _editor.SecondarySelection = null;
+                graphicsChanged = !ReferenceEquals(previousShape, shape);
+                reproject = !ReferenceEquals(_projectedSelectedShape, shape);
+                return;
+            }
+
+            if (previousShape is not null)
+            {
+                WriterGraphics.Select(_editor, null);
+                graphicsChanged = true;
+            }
+            RichTextRange? pictureRange = e.Anchor == e.Focus && focus.AffectedRange is { } candidate && IsPictureRange(candidate)
+                ? candidate : null;
+            _editor.Selection = pictureRange ?? new RichTextRange(anchor.DocumentPosition, focus.DocumentPosition);
             _editor.SecondarySelection = e.Anchor == e.Focus ? focus.AffectedRange : null;
+            reproject = SelectionRequiresReprojection();
         });
+        if (graphicsChanged)
+            GraphicsSelectionChanged?.Invoke(this, EventArgs.Empty);
+        if (reproject)
+            StartProjection();
         SetStatus("Formatting Codes selection mapped to document");
     }
 
@@ -278,12 +330,36 @@ public sealed class WriterFormatCodesController : IDisposable
         if (_disposed || !ProjectionMatchesEditor())
             return;
 
+        bool reproject = false;
+        bool graphicsChanged = false;
         RunSynchronized(() =>
         {
+            DocumentShape? previousShape = WriterGraphics.Selected(_editor);
+            DocumentShape? shape = ShapeFromToken(e.Token);
+            if (shape is not null)
+            {
+                WriterGraphics.Select(_editor, shape);
+                _editor.Selection = RichTextRange.Caret(e.Mapping.DocumentPosition);
+                _editor.SecondarySelection = null;
+                graphicsChanged = !ReferenceEquals(previousShape, shape);
+                reproject = !ReferenceEquals(_projectedSelectedShape, shape);
+                return;
+            }
+
+            if (previousShape is not null)
+            {
+                WriterGraphics.Select(_editor, null);
+                graphicsChanged = true;
+            }
             _editor.Selection = e.Mapping.AffectedRange is { } pictureRange && IsPictureRange(pictureRange)
                 ? pictureRange : RichTextRange.Caret(e.Mapping.DocumentPosition);
             _editor.SecondarySelection = e.Mapping.AffectedRange;
+            reproject = SelectionRequiresReprojection();
         });
+        if (graphicsChanged)
+            GraphicsSelectionChanged?.Invoke(this, EventArgs.Empty);
+        if (reproject)
+            StartProjection();
         SetStatus(e.Token is null
             ? "Formatting Codes navigation"
             : $"Formatting Codes: {e.Token.DisplayText}");
@@ -329,11 +405,15 @@ public sealed class WriterFormatCodesController : IDisposable
 
         long generation = ++_generation;
         RichTextDocument document = _editor.Document;
+        RichTextRange? selectedImageRange = SelectedInlineImageRange();
+        DocumentShape? selectedShape = WriterGraphics.Selected(_editor);
         var options = new FormatCodeProjectionOptions
         {
             PendingStyle = _editor.Selection.IsEmpty
                 ? new FormatCodePendingStyle(_editor.Selection.Focus, _editor.CaretInlineStyle)
                 : null,
+            SelectedRange = selectedImageRange,
+            SelectedShape = selectedShape,
         };
 
         if (!FormatCodeProjectionPolicy.RecommendBackgroundProjection(document))
@@ -343,7 +423,9 @@ public sealed class WriterFormatCodesController : IDisposable
                 PublishProjection(
                     generation,
                     document,
-                    FormatCodeProjector.Project(document, options, cancellation.Token));
+                    FormatCodeProjector.Project(document, options, cancellation.Token),
+                    selectedImageRange,
+                    selectedShape);
             }
             catch (OperationCanceledException)
             {
@@ -358,13 +440,15 @@ public sealed class WriterFormatCodesController : IDisposable
 
         SetProjectionPending(true);
         SetStatus("Formatting Codes updating...");
-        CurrentWork = ProjectInBackgroundAsync(generation, document, options, cancellation.Token);
+        CurrentWork = ProjectInBackgroundAsync(generation, document, options, selectedImageRange, selectedShape, cancellation.Token);
     }
 
     private async Task ProjectInBackgroundAsync(
         long generation,
         RichTextDocument document,
         FormatCodeProjectionOptions options,
+        RichTextRange? selectedImageRange,
+        DocumentShape? selectedShape,
         CancellationToken cancellationToken)
     {
         try
@@ -372,7 +456,7 @@ public sealed class WriterFormatCodesController : IDisposable
             FormatCodeProjection result = await _scheduler.Schedule(
                 () => FormatCodeProjector.Project(document, options, cancellationToken),
                 cancellationToken).ConfigureAwait(false);
-            _dispatcher.Post(() => PublishProjection(generation, document, result));
+            _dispatcher.Post(() => PublishProjection(generation, document, result, selectedImageRange, selectedShape));
         }
         catch (OperationCanceledException)
         {
@@ -387,13 +471,17 @@ public sealed class WriterFormatCodesController : IDisposable
     private void PublishProjection(
         long generation,
         RichTextDocument document,
-        FormatCodeProjection projection)
+        FormatCodeProjection projection,
+        RichTextRange? selectedImageRange,
+        DocumentShape? selectedShape)
     {
         if (!CanPublish(generation, document))
             return;
 
         _projection = projection;
         _projectedDocument = document;
+        _projectedSelectedImageRange = selectedImageRange;
+        _projectedSelectedShape = selectedShape;
         SynchronizeEditableState();
         RunSynchronized(() => _view.Projection = projection);
         SetProjectionPending(false);
@@ -417,6 +505,15 @@ public sealed class WriterFormatCodesController : IDisposable
         if (_synchronizing || !ProjectionMatchesEditor())
             return;
 
+        if (WriterGraphics.Selected(_editor) is { } selectedShape &&
+            FindShapeToken(selectedShape) is { } shapeToken)
+        {
+            RunSynchronized(() => _view.SetSelection(
+                shapeToken.ProjectedStart,
+                shapeToken.ProjectedStart + shapeToken.ProjectedLength));
+            return;
+        }
+
         RichTextRange selection = _editor.Selection;
         bool forward = selection.Anchor <= selection.Focus;
         FormatCodeBoundaryAffinity anchorAffinity = selection.IsEmpty
@@ -434,6 +531,36 @@ public sealed class WriterFormatCodesController : IDisposable
 
     private bool ProjectionMatchesEditor() =>
         _projection is not null && ReferenceEquals(_projectedDocument, _editor.Document);
+
+    private RichTextRange? SelectedInlineImageRange() =>
+        IsPictureRange(_editor.Selection) ? _editor.Selection : null;
+
+    private bool SelectionRequiresReprojection() =>
+        SelectedInlineImageRange() != _projectedSelectedImageRange ||
+        !ReferenceEquals(WriterGraphics.Selected(_editor), _projectedSelectedShape);
+
+    private DocumentShape? ShapeAtToken(int tokenIndex) =>
+        _projection is not null && tokenIndex >= 0 && tokenIndex < _projection.Tokens.Count
+            ? ShapeFromToken(_projection.Tokens[tokenIndex])
+            : null;
+
+    private DocumentShape? ShapeFromToken(FormatCodeToken? token) =>
+        token?.EditDescriptor?.RemovalIntent is RemoveFormatCodeShapeIntent remove &&
+        remove.ShapeIndex >= 0 && remove.ShapeIndex < _editor.Document.Shapes.Count
+            ? _editor.Document.Shapes[remove.ShapeIndex]
+            : null;
+
+    private FormatCodeToken? FindShapeToken(DocumentShape shape)
+    {
+        if (_projection is null)
+            return null;
+        foreach (FormatCodeToken token in _projection.Tokens)
+        {
+            if (ReferenceEquals(ShapeFromToken(token), shape))
+                return token;
+        }
+        return null;
+    }
 
     private bool IsPictureRange(RichTextRange range)
     {

@@ -29,6 +29,10 @@ on:
         description: Keep the release private for review; false publishes the prerelease.
         type: boolean
         default: true
+      release_label:
+        description: Optional release line label recorded in the release notes (e.g. Bluebird - Preview 0).
+        type: string
+        default: ''
   workflow_call:
     inputs:
       version-suffix:
@@ -55,6 +59,10 @@ on:
         description: Keep the release private for review; false publishes the prerelease.
         type: boolean
         default: true
+      release_label:
+        description: Optional release line label recorded in the release notes (e.g. Bluebird - Preview 0).
+        type: string
+        default: ''
     outputs:
       version:
         value: ${{ jobs.version.outputs.version }}
@@ -443,6 +451,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ANDROID_SIGNING_CERT_SHA256: ${{ needs.android.outputs.signing-certificate-sha256 }}
+          RELEASE_LABEL: ${{ inputs.release_label }}
         run: bash eng/release-draft.sh "$VERSION" artifacts
 
       - name: Summary

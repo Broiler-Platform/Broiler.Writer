@@ -90,6 +90,71 @@ public sealed class WriterDocumentLoadTests
             WriterApp.DescribeOpen("file.docx", result));
     }
 
+    [Theory]
+    [InlineData("DOC", ".doc", "DOCX", ".docx")]
+    [InlineData("XLS", ".xls", "ODT", ".odt")]
+    public void Legacy_Preview_Saves_Approved_Imports_And_Preserves_The_Document_On_Refusal(
+        string name, string extension, string targetName, string targetExtension)
+    {
+        var reader = new TestLegacyCodec(name, extension);
+        var formats = WriterDocumentFormats.CreateDefault()
+            .With(new WriterDocumentFormat(reader, name, WriterFormatCapabilities.Open) { ReviewPartialImport = true })
+            .WithCompoundReader((catalog, request) =>
+            {
+                if (request.Input.Peek(1).Span[0] is not (1 or 2))
+                    return null;
+                var match = new DocumentCodecMatch(catalog.FindByName(name)!,
+                    DocumentProbeResult.Match(DocumentProbeConfidence.High, name, "application/octet-stream"));
+                return new DocumentCodecSelection(match, reader.Read(request));
+            });
+        using WriterApp app = WriterPdfFormatTests.CreateApp(formats);
+        using var original = new MemoryStream(TableDocx("original"), writable: false);
+        Assert.True(app.LoadDocument(original, "original.docx"));
+        Assert.Contains(formats.CreateOpenFilters(), filter => filter.Pattern == "*" + extension);
+        Assert.DoesNotContain(formats.CreateSaveFilters(), filter => filter.Pattern == "*" + extension);
+
+        using var rejected = new MemoryStream([2]);
+        Assert.False(app.LoadDocument(rejected, "rejected" + extension));
+        Assert.Contains("original", app.Document.PlainText, StringComparison.Ordinal);
+        using var partial = new MemoryStream([1]);
+        Assert.False(app.LoadDocument(partial, "partial" + extension));
+        Assert.Contains("original", app.Document.PlainText, StringComparison.Ordinal);
+        app.ImportReviewDialog!.Cancel();
+        Assert.Contains("original", app.Document.PlainText, StringComparison.Ordinal);
+
+        partial.Position = 0;
+        Assert.False(app.LoadDocument(partial, "renamed.txt"));
+        app.ImportReviewDialog!.Accept();
+        Assert.Equal("imported", app.Document.PlainText);
+        using var output = new MemoryStream();
+        Assert.True(app.WriteDocument(output, "saved" + targetExtension, updateIdentity: false));
+        output.Position = 0;
+        Assert.Equal("imported", formats.CreateOpenCatalog().FindByName(targetName)!.Read(output).Document.PlainText);
+    }
+
+    private sealed class TestLegacyCodec(string name, string extension)
+        : DocumentCodec(new DocumentFormatDescriptor(name, ["application/octet-stream"], [extension]))
+    {
+        public override bool CanRead => true;
+        public override bool CanWrite => false;
+        public override DocumentProbeResult Probe(DocumentProbeRequest request) => DocumentProbeResult.NoMatch();
+
+        public override DocumentReadResult Read(Stream source, DocumentReadOptions? options = null)
+        {
+            using var input = DocumentInput.FromStream(source);
+            return Read(new DocumentReadRequest(input, options));
+        }
+
+        public override DocumentWriteResult Write(RichTextDocument document, Stream destination, DocumentWriteOptions? options = null) =>
+            DocumentWriteResult.Rejected(DocumentDiagnosticCodes.CapabilityNotComposed, "Import only.");
+
+        public override DocumentReadResult Read(DocumentReadRequest request) => request.Input.Peek(1).Span[0] == 1
+            ? new DocumentReadResult(RichTextDocument.FromPlainText("imported"),
+                [new DocumentDiagnostic(DocumentDiagnosticSeverity.Warning, "legacy.fixture.omitted", "Content was omitted.")],
+                DocumentResultStatus.Partial)
+            : DocumentReadResult.Rejected("legacy.fixture.rejected", "Input rejected.");
+    }
+
     private static WriterApp CreateApp()
     {
         var host = new WriterUiHost(

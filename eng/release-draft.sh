@@ -50,7 +50,7 @@ asset() {
   "$python" - "$source" "$zip" "$executable" <<'PY'
 import os, sys, zipfile, time
 source, target, executable = sys.argv[1:4]
-stamp = time.localtime()[:6]
+stamp = time.gmtime(int(os.environ.get('SOURCE_DATE_EPOCH', '1767225600')))[:6]
 with zipfile.ZipFile(target, 'w') as z:
     for root, dirs, files in os.walk(source):
         dirs.sort()
@@ -67,7 +67,12 @@ with zipfile.ZipFile(target, 'w') as z:
     for license_name in ('LICENSE', 'LICENSE.md', 'LICENSE.txt'):
         if os.path.isfile(license_name):
             if 'LICENSE' not in z.namelist():
-                z.write(license_name, 'LICENSE')
+                info = zipfile.ZipInfo('LICENSE', date_time=stamp)
+                info.compress_type = zipfile.ZIP_DEFLATED
+                info.create_system = 3
+                info.external_attr = (0o100000 | 0o644) << 16
+                with open(license_name, 'rb') as f:
+                    z.writestr(info, f.read())
             break
 PY
   echo "$zip"
@@ -146,6 +151,13 @@ if [ ${#android_assets[@]} -gt 0 ]; then
     if [ -n "${ANDROID_SIGNING_CERT_SHA256:-}" ]; then
       echo "Signing certificate SHA-256: \`$ANDROID_SIGNING_CERT_SHA256\`"
     fi
+  } >> "$out/notes.md"
+fi
+
+if [ -n "${RELEASE_LABEL:-}" ]; then
+  {
+    echo
+    echo "Release line: **$RELEASE_LABEL**"
   } >> "$out/notes.md"
 fi
 

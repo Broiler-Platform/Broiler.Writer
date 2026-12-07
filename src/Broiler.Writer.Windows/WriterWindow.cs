@@ -9,6 +9,7 @@ using Broiler.Graphics.Windowing;
 using Broiler.Graphics.Windows;
 using Broiler.Hosting.Windows;
 using Broiler.Input.Keyboard;
+using Broiler.Native.Windows;
 using Broiler.UI;
 using Broiler.UI.Standard;
 
@@ -166,7 +167,7 @@ internal sealed class WriterWindow : Direct2DWindow
     private void CloseNativeWindowNow()
     {
         if (NativeHandle != IntPtr.Zero)
-            _ = DestroyWindow(NativeHandle);
+            _ = WindowNative.DestroyWindow(NativeHandle);
     }
 
     private void Dispatch(UiInputEvent input) => _app.Dispatch(input);
@@ -182,15 +183,8 @@ internal sealed class WriterWindow : Direct2DWindow
             if ((message == 0x0006 && wParam.ToInt64() != 0) || message == 0x0007)
             {
                 if (RenderNativeHandle != IntPtr.Zero)
-                    _ = SetFocus(RenderNativeHandle);
+                    _ = WindowNative.SetFocus(RenderNativeHandle);
             }
         }
     }
-
-    [DllImport("user32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool DestroyWindow(IntPtr hwnd);
-
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern IntPtr SetFocus(IntPtr hWnd);
 }

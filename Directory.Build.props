@@ -7,6 +7,9 @@
     <UseBroilerUiSource Condition="'$(UseBroilerUiSource)' == ''">false</UseBroilerUiSource>
     <BroilerUiSourceRoot Condition="'$(BroilerUiSourceRoot)' == ''">$(MSBuildThisFileDirectory)..\Broiler.UI</BroilerUiSourceRoot>
     <BroilerUiPackageVersion Condition="'$(BroilerUiPackageVersion)' == ''">0.1.0-preview.33</BroilerUiPackageVersion>
+    <BroilerDocumentsSourceRoot Condition="'$(BroilerDocumentsSourceRoot)' == ''">$(MSBuildThisFileDirectory)..\Broiler.Documents</BroilerDocumentsSourceRoot>
+    <UseBroilerDocumentsFormatCodesSource Condition="'$(UseBroilerDocumentsFormatCodesSource)' == '' and Exists('$(BroilerDocumentsSourceRoot)\src\Broiler.Documents.FormatCodes\Broiler.Documents.FormatCodes.csproj')">true</UseBroilerDocumentsFormatCodesSource>
+    <UseBroilerDocumentsFormatCodesSource Condition="'$(UseBroilerDocumentsFormatCodesSource)' == ''">false</UseBroilerDocumentsFormatCodesSource>
   </PropertyGroup>
 
   <!-- Components can import these props in an in-tree build; retain their own versions. -->
@@ -22,6 +25,11 @@
     <DefineConstants Condition="'$(BroilerDocumentsSourceGeometry)' == 'true'">$(DefineConstants);BROILER_DOCUMENTS_SOURCE_GEOMETRY</DefineConstants>
     <DefineConstants Condition="'$(BroilerSharedParagraphComposition)' == 'true'">$(DefineConstants);BROILER_SHARED_PARAGRAPH_COMPOSITION</DefineConstants>
   </PropertyGroup>
+
+  <ItemGroup Condition="$(MSBuildProjectName.StartsWith('Broiler.Writer')) And '$(MSBuildProjectName)' != 'Broiler.Writer.FormatCodes' And '$(UseBroilerDocumentsFormatCodesSource)' == 'true'">
+    <PackageReference Include="Broiler.Documents.FormatCodes" ExcludeAssets="all" />
+    <ProjectReference Include="$(BroilerDocumentsSourceRoot)\src\Broiler.Documents.FormatCodes\Broiler.Documents.FormatCodes.csproj" />
+  </ItemGroup>
 
   <!-- Broiler.UI vendors its own Broiler.Documents so it can build alone.
        This repo has one too, and building both puts two assemblies named

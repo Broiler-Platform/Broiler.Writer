@@ -43,7 +43,11 @@ internal static class WriterNotes
         return notes.Count == 0 ? WriterViewDiagnostics.EmptyMessage : Describe(notes);
     }
 
-    private static StandardDialog CreateDialog(string title, string description, bool reviewSave)
+    internal static StandardDialog CreateImportReview(string fileName, IReadOnlyList<DocumentDiagnostic> diagnostics) =>
+        CreateDialog("Review import of " + fileName,
+            "The import omits some document content.\n\n" + Describe(diagnostics), reviewSave: false, reviewImport: true);
+
+    private static StandardDialog CreateDialog(string title, string description, bool reviewSave, bool reviewImport = false)
     {
         var dialog = new StandardDialog
         {
@@ -66,6 +70,12 @@ internal static class WriterNotes
             dialog.AddChild(new NotesContent(text,
                 [CreateButton("Save anyway", () => dialog.Accept()),
                  CreateButton("Save as...", () => dialog.Reject()),
+                 CreateButton("Cancel", () => dialog.Cancel())]));
+        }
+        else if (reviewImport)
+        {
+            dialog.AddChild(new NotesContent(text,
+                [CreateButton("Open anyway", () => dialog.Accept()),
                  CreateButton("Cancel", () => dialog.Cancel())]));
         }
         else

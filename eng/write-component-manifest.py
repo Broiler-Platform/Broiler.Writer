@@ -9,7 +9,7 @@ import re
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--directory", required=True)
-    parser.add_argument("--product", required=True, choices=("browser", "writer", "cell", "plate", "launcher", "boss"))
+    parser.add_argument("--product", required=True, choices=("browser", "mail", "writer", "cell", "plate", "launcher", "boss"))
     parser.add_argument("--version", required=True)
     parser.add_argument("--repository", required=True)
     parser.add_argument("--tag", required=True)
@@ -22,7 +22,7 @@ def main():
     if not re.fullmatch(r"[a-f0-9]{40}", args.commit) or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?", args.version):
         raise ValueError("Full source SHA and semantic component version required")
     root = Path(args.directory)
-    names = {"browser": "Browser", "writer": "Writer", "cell": "Cells", "plate": "Plate", "launcher": "Launcher", "boss": "Office.Server"}
+    names = {"browser": "Browser", "mail": "Mail", "writer": "Writer", "cell": "Cells", "plate": "Plate", "launcher": "Launcher", "boss": "Office.Server"}
     artifacts = []
     files = sorted(root.glob("*.zip")) + [Path(p) for p in args.additional]
     hashes = []
@@ -34,12 +34,12 @@ def main():
         hashes.append(f"{sha}  {path.name}")
         if path.suffix != ".zip":
             continue
-        rid = next((r for r in ("win-x64", "linux-x64", "browser-wasm") if r in path.name), None)
+        rid = next((r for r in ("win-x64", "win-arm64", "linux-x64", "browser-wasm") if r in path.name), None)
         if rid is None:
             raise ValueError("Cannot identify archive RID: " + path.name)
         web = rid == "browser-wasm"
         mode = "web" if web else "framework-dependent" if "framework-dependent" in path.name else args.self_contained_mode
-        entry = "wwwroot/index.html" if web else "Broiler." + names[args.product] + (".Windows.exe" if rid == "win-x64" else ".Linux")
+        entry = "wwwroot/index.html" if web else "Broiler." + names[args.product] + (".Windows.exe" if rid.startswith("win-") else ".Linux")
         if args.product in ("launcher", "boss"):
             if args.product == "launcher":
                 entry = "Broiler.Launcher.Windows.exe" if rid == "win-x64" else "Broiler.Launcher.Linux"

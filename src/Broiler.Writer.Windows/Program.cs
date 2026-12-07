@@ -7,6 +7,7 @@ using Broiler.Documents.Pdf.Fonts;
 using Broiler.Graphics.Imaging;
 using Broiler.Media;
 using Broiler.Media.Image.Managed;
+using Broiler.Native.Windows;
 
 namespace Broiler.Writer;
 
@@ -17,7 +18,7 @@ internal static class Program
     [STAThread]
     private static int Main()
     {
-        _ = SetProcessDpiAwarenessContext(new IntPtr(-4)); // PER_MONITOR_AWARE_V2, best effort.
+        _ = WindowNative.SetProcessDpiAwarenessContext(new IntPtr(-4)); // PER_MONITOR_AWARE_V2, best effort.
 
         // Composition root: without a codec catalog the renderer cannot decode
         // the images a document embeds, and the editor would draw every picture
@@ -32,7 +33,7 @@ internal static class Program
         }
         catch (Exception ex)
         {
-            MessageBox(IntPtr.Zero, ex.ToString(), "Broiler Writer", MbIconError | MbOk);
+            WindowNative.MessageBox(IntPtr.Zero, ex.ToString(), "Broiler Writer", MbIconError | MbOk);
             return 1;
         }
     }
@@ -56,8 +57,9 @@ internal static class Program
     /// PDF save filter and its save dispatch has no PDF entry.
     /// </para>
     /// </remarks>
-    private static WriterDocumentFormats CreateDocumentFormats() =>
-        WriterDocumentFormats.CreateDefault().With(
+    private static WriterDocumentFormats CreateDocumentFormats()
+    {
+        var formats = WriterDocumentFormats.CreateDefault().With(
             new WriterDocumentFormat(
                 new Broiler.Documents.Pdf.PdfDocumentCodec(CreatePdfServices()),
                 "PDF",
@@ -65,6 +67,12 @@ internal static class Program
             {
                 Passwords = CreatePdfPasswords(),
             });
+#if LEGACY_OFFICE_PREVIEW
+        return WriterLegacyOfficeFormats.Compose(formats);
+#else
+        return formats;
+#endif
+    }
 
     /// <summary>
     /// How a password reaches the PDF codec: the three refusals a password
@@ -178,11 +186,4 @@ internal static class Program
 
     private const uint MbOk = 0x00000000;
     private const uint MbIconError = 0x00000010;
-
-    [DllImport("user32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool SetProcessDpiAwarenessContext(IntPtr dpiContext);
-
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    private static extern int MessageBox(IntPtr hwnd, string text, string caption, uint type);
 }

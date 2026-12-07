@@ -20,17 +20,25 @@ internal static class WriterGraphics
     }
     private sealed class Selection { internal int Index = -1; internal bool AspectLocked = true; }
     private static readonly ConditionalWeakTable<UiRichEdit, Selection> Selections = new();
+    internal static event EventHandler<UiRichEdit>? SelectionChanged;
     internal static bool AspectLocked(UiRichEdit editor) => Selections.GetOrCreateValue(editor).AspectLocked;
     internal static void SetAspectLocked(UiRichEdit editor, bool locked) => Selections.GetOrCreateValue(editor).AspectLocked = locked;
     internal static DocumentShape? Selected(UiRichEdit editor) => Shapes(editor.Document).ElementAtOrDefault(Selections.GetOrCreateValue(editor).Index);
-    internal static void Select(UiRichEdit editor, DocumentShape? shape) =>
-        Selections.GetOrCreateValue(editor).Index = shape is null ? -1 : Array.IndexOf(Shapes(editor.Document).ToArray(), shape);
+    internal static void Select(UiRichEdit editor, DocumentShape? shape)
+    {
+        var state = Selections.GetOrCreateValue(editor);
+        int next = shape is null ? -1 : Array.IndexOf(Shapes(editor.Document).ToArray(), shape);
+        if (state.Index == next) return;
+        state.Index = next;
+        SelectionChanged?.Invoke(null, editor);
+    }
     internal static DocumentShape? Next(UiRichEdit editor, int direction = 1)
     {
         var shapes = Shapes(editor.Document).ToArray();
         if (shapes.Length == 0) return null;
         var state = Selections.GetOrCreateValue(editor);
         state.Index = ((state.Index + direction) % shapes.Length + shapes.Length) % shapes.Length;
+        SelectionChanged?.Invoke(null, editor);
         return shapes[state.Index];
     }
 
@@ -119,7 +127,11 @@ internal static class WriterGraphics
         int index = Array.IndexOf(Shapes(original).ToArray(), target);
         var updated = MapShapes(original, shape => ReferenceEquals(shape, target) ? replacement : shape);
         bool applied = editor.ApplyDocumentEdit(original, updated, editor.Selection);
-        if (applied) Selections.GetOrCreateValue(editor).Index = replacement is null ? -1 : index;
+        if (applied)
+        {
+            Selections.GetOrCreateValue(editor).Index = replacement is null ? -1 : index;
+            SelectionChanged?.Invoke(null, editor);
+        }
         return applied;
     }
 

@@ -7,6 +7,7 @@ using Broiler.Graphics.Geometry;
 using Broiler.Graphics.Rendering;
 using Broiler.Graphics.RenderList;
 using Broiler.Graphics.Windowing;
+using Broiler.Native.Windows;
 using Broiler.UI;
 
 namespace Broiler.Writer;
@@ -76,8 +77,8 @@ internal sealed class WriterWindowsUiHost : WriterUiHost, IUiWindowHost
         if (ownerHandle == IntPtr.Zero)
             return request;
 
-        var origin = default(NativePoint);
-        if (!ClientToScreen(ownerHandle, ref origin))
+        var origin = default(WindowNative.POINT);
+        if (!WindowNative.ClientToScreen(ownerHandle, ref origin))
             return request;
 
         double scale = Scale > 0 ? Scale : 1;
@@ -106,15 +107,4 @@ internal sealed class WriterWindowsUiHost : WriterUiHost, IUiWindowHost
 
         base.Dispose(disposing);
     }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct NativePoint
-    {
-        public int X;
-        public int Y;
-    }
-
-    [DllImport("user32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool ClientToScreen(IntPtr hwnd, ref NativePoint point);
 }

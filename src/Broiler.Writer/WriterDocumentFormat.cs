@@ -79,6 +79,8 @@ public sealed class WriterDocumentFormat
     /// </summary>
     public WriterPasswordSupport? Passwords { get; init; }
 
+    internal bool ReviewPartialImport { get; init; }
+
     public bool CanOpen => (Capabilities & WriterFormatCapabilities.Open) != 0;
 
     public bool CanSave => (Capabilities & WriterFormatCapabilities.Save) != 0;

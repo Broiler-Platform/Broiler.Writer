@@ -80,8 +80,9 @@ internal static class Program
     /// PDF save filter and its save dispatch has no PDF entry.
     /// </para>
     /// </remarks>
-    private static WriterDocumentFormats CreateDocumentFormats() =>
-        WriterDocumentFormats.CreateDefault().With(
+    private static WriterDocumentFormats CreateDocumentFormats()
+    {
+        var formats = WriterDocumentFormats.CreateDefault().With(
             new WriterDocumentFormat(
                 new Broiler.Documents.Pdf.PdfDocumentCodec(CreatePdfServices()),
                 "PDF",
@@ -89,6 +90,12 @@ internal static class Program
             {
                 Passwords = CreatePdfPasswords(),
             });
+#if LEGACY_OFFICE_PREVIEW
+        return WriterLegacyOfficeFormats.Compose(formats);
+#else
+        return formats;
+#endif
+    }
 
     /// <summary>
     /// How a password reaches the PDF codec: the three refusals a password

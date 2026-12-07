@@ -1,5 +1,14 @@
 <Solution>
-  <Project Path="src/Broiler.Writer.FormatCodes/Broiler.Writer.FormatCodes.csproj" />
+  <Configurations>
+    <BuildType Name="Debug" />
+    <BuildType Name="Release" />
+    <BuildType Name="WebPublish-Release" />
+  </Configurations>
+  <Project Path="src/Broiler.Writer.FormatCodes/Broiler.Writer.FormatCodes.csproj">
+    <BuildType Solution="WebPublish-Release|*" Project="Release" />
+  </Project>
   <Project Path="src/Broiler.Writer.WebAssembly/Broiler.Writer.WebAssembly.csproj" />
-  <Project Path="src/Broiler.Writer/Broiler.Writer.Core.csproj" />
+  <Project Path="src/Broiler.Writer/Broiler.Writer.Core.csproj">
+    <BuildType Solution="WebPublish-Release|*" Project="Release" />
+  </Project>
 </Solution>

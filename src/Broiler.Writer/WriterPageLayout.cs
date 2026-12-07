@@ -10,7 +10,9 @@ using Broiler.UI.PrintPreview.Standard;
 using Broiler.UI.PrintPreview;
 using Broiler.UI.RichEdit;
 using Broiler.Graphics.Color;
+using Broiler.Graphics.Paging;
 using Broiler.Graphics.RenderList;
+using Broiler.Graphics.Resources;
 using Broiler.Graphics.Text;
 using Broiler.Input;
 using Broiler.Input.Keyboard;
@@ -130,6 +132,8 @@ internal static partial class WriterPageLayout
         private double _scrollX;
         private readonly StandardLabel? _pageCaption;
         private readonly BRenderList _previewCommands = new();
+        private BPageImageCache? _stripImages;
+        private IUiImageHost? _stripImagesHost;
         internal UiElement? StatusNavigation { get; }
         private RichTextPosition? _dragAnchor;
         private bool _revealEmbeddedCaret;
@@ -189,19 +193,117 @@ internal static partial class WriterPageLayout
             Invalidate(UiInvalidationKind.Arrange | UiInvalidationKind.Render);
         }
 
+        private double PageGap => _preview.PagePadding;
+
+        private double GetPageTop(int pageIndex)
+        {
+            double y = _preview.PagePadding;
+            double scale = _preview.Zoom;
+            for (int i = 0; i < pageIndex && i < _preview.PageCount; i++)
+                y += _pages.GetPage(i).Size.Height * scale + PageGap;
+            return y;
+        }
+
+        private double GetTotalContentHeight(double viewportHeight)
+        {
+            if (_preview.PageCount == 0)
+                return viewportHeight;
+            int last = _preview.PageCount - 1;
+            double bottom = GetPageTop(last) + _pages.GetPage(last).Size.Height * _preview.Zoom + _preview.PagePadding;
+            return Math.Max(viewportHeight, bottom);
+        }
+
+        private double GetTotalContentWidth(double viewportWidth)
+        {
+            double max = viewportWidth;
+            double scale = _preview.Zoom;
+            for (int i = 0; i < _preview.PageCount; i++)
+                max = Math.Max(max, _pages.GetPage(i).Size.Width * scale + 2 * _preview.PagePadding);
+            return max;
+        }
+
+        private double MaxScrollY => Math.Max(0, GetTotalContentHeight(Bounds.Height) - Bounds.Height);
+
+        private double MaxScrollX => Math.Max(0, GetTotalContentWidth(Bounds.Width) - Bounds.Width);
+
+        private BRect GetEmbeddedPageRect(int pageIndex)
+        {
+            double scale = _preview.Zoom;
+            BSize size = _pages.GetPage(pageIndex).Size;
+            double pageWidth = size.Width * scale;
+            double pageHeight = size.Height * scale;
+            double contentWidth = GetTotalContentWidth(Bounds.Width);
+            double left = Bounds.Left + Math.Max(_preview.PagePadding, (contentWidth - pageWidth) / 2) - _scrollX;
+            double top = Bounds.Top + GetPageTop(pageIndex) - _scrollY;
+            return new BRect(left, top, pageWidth, pageHeight);
+        }
+
+        private void SyncPageIndexToScroll()
+        {
+            if (!_embedded || _preview.PageCount == 0 || Bounds.Height <= 0)
+                return;
+            double viewTop = _scrollY;
+            double viewBottom = _scrollY + Bounds.Height;
+            int bestPage = _preview.PageIndex;
+            double bestOverlap = -1;
+            double scale = _preview.Zoom;
+            double y = _preview.PagePadding;
+            for (int i = 0; i < _preview.PageCount; i++)
+            {
+                double h = _pages.GetPage(i).Size.Height * scale;
+                double overlap = Math.Min(viewBottom, y + h) - Math.Max(viewTop, y);
+                if (overlap > bestOverlap)
+                {
+                    bestOverlap = overlap;
+                    bestPage = i;
+                }
+                y += h + PageGap;
+            }
+            if (bestPage != _preview.PageIndex)
+                _preview.PageIndex = bestPage;
+        }
+
+        private void ScrollToPage(int pageIndex)
+        {
+            if (!_embedded || _preview.PageCount == 0)
+                return;
+            int clamped = Math.Clamp(pageIndex, 0, _preview.PageCount - 1);
+            _scrollY = Math.Clamp(GetPageTop(clamped) - _preview.PagePadding, 0, MaxScrollY);
+        }
+
+        private int FindEmbeddedPageAt(BPoint point, bool nearest)
+        {
+            if (_preview.PageCount == 0)
+                return -1;
+            int best = -1;
+            double bestDistance = double.PositiveInfinity;
+            for (int i = 0; i < _preview.PageCount; i++)
+            {
+                BRect rect = GetEmbeddedPageRect(i);
+                if (rect.Contains(point))
+                    return i;
+                if (nearest)
+                {
+                    double dy = point.Y < rect.Top ? rect.Top - point.Y : point.Y > rect.Bottom ? point.Y - rect.Bottom : 0;
+                    if (dy < bestDistance)
+                    {
+                        bestDistance = dy;
+                        best = i;
+                    }
+                }
+            }
+            return best;
+        }
+
         private bool ScrollViewport(UiInputEvent input)
         {
             bool horizontal = input.KeyModifiers.HasFlag(KeyboardModifierState.Shift) || input.WheelAxis == MouseWheelAxis.Horizontal;
-            double height = Bounds.Height;
             if (horizontal)
-                _scrollX = Math.Clamp(_scrollX - input.WheelDeltaNotches * 48, 0, Math.Max(0, _preview.Bounds.Width - Bounds.Width));
+                _scrollX = Math.Clamp(_scrollX - input.WheelDeltaNotches * 48, 0, MaxScrollX);
             else
             {
-                double limit = Math.Max(0, _preview.Bounds.Height - height);
-                double next = _scrollY - input.WheelDeltaNotches * 48;
-                if (next > limit && _preview.PageIndex + 1 < _preview.PageCount) { _preview.NextPage(); _scrollY = 0; }
-                else if (next < 0 && _preview.PageIndex > 0) { _preview.PreviousPage(); _scrollY = limit; }
-                else _scrollY = Math.Clamp(next, 0, limit);
+                _scrollY = Math.Clamp(_scrollY - input.WheelDeltaNotches * 48, 0, MaxScrollY);
+                SyncPageIndexToScroll();
             }
             Invalidate(UiInvalidationKind.Arrange | UiInvalidationKind.Render);
             return true;
@@ -220,8 +322,22 @@ internal static partial class WriterPageLayout
         {
             _pages = pages;
             _preview = new StandardPrintPreview { Pages = pages };
-            _previous = Button("Previous", () => _preview.PreviousPage());
-            _next = Button("Next", () => _preview.NextPage());
+            _previous = Button("Previous", () =>
+            {
+                if (_preview.PreviousPage() && _embedded)
+                {
+                    ScrollToPage(_preview.PageIndex);
+                    Invalidate(UiInvalidationKind.Arrange | UiInvalidationKind.Render);
+                }
+            });
+            _next = Button("Next", () =>
+            {
+                if (_preview.NextPage() && _embedded)
+                {
+                    ScrollToPage(_preview.PageIndex);
+                    Invalidate(UiInvalidationKind.Arrange | UiInvalidationKind.Render);
+                }
+            });
             _body = body;
             _snapshot = body.Document;
             _pageGeometry = new WriterPageLineIndex(pages, _snapshot);
@@ -303,6 +419,7 @@ internal static partial class WriterPageLayout
         {
             ClosePageContextMenu();
             CancelComposition();
+            ReleaseStripImages();
             if (Session is { } session)
             {
                 session.InputDispatched -= OnSessionInputDispatched;
@@ -336,14 +453,39 @@ internal static partial class WriterPageLayout
             input.Kind == UiInputEventKind.PointerButton && input.MouseButton == MouseButton.Left &&
             input.MouseButtonTransition == MouseButtonTransition.Down;
 
+        private BPoint PagePointFor(int pageIndex, BRect paper, BPoint point)
+        {
+            var size = _pages.GetPage(pageIndex).Size;
+            return new((point.X - paper.Left) * size.Width / paper.Width, (point.Y - paper.Top) * size.Height / paper.Height);
+        }
+
         private bool SelectOnPage(UiInputEvent input)
         {
-            if (_preview.PageCount == 0 || !_preview.PageBounds.Contains(input.Position))
+            if (_preview.PageCount == 0)
                 return false;
 
+            int pageIndex;
+            BRect paper;
+            if (_embedded)
+            {
+                pageIndex = FindEmbeddedPageAt(input.Position, nearest: false);
+                if (pageIndex < 0)
+                    return false;
+                paper = GetEmbeddedPageRect(pageIndex);
+                if (pageIndex != _preview.PageIndex)
+                    _preview.PageIndex = pageIndex;
+            }
+            else
+            {
+                if (!_preview.PageBounds.Contains(input.Position))
+                    return false;
+                pageIndex = _preview.PageIndex;
+                paper = _preview.PageBounds;
+            }
+
             _caretLine = null;
-            BPoint position = PagePoint(input.Position);
-            var layoutPage = _pages.Layout.Pages[_preview.PageIndex];
+            BPoint position = PagePointFor(pageIndex, paper, input.Position);
+            var layoutPage = _pages.Layout.Pages[pageIndex];
             var floating = layoutPage.Shapes.Where(shape => shape.Image is not null && shape.Bounds.Contains(position))
                 .OrderByDescending(shape => !shape.BehindText).ThenByDescending(shape => shape.ZOrder).FirstOrDefault();
             if (floating is not null && _graphicsSources.TryGetValue(floating.ZOrder, out var source))
@@ -365,7 +507,7 @@ internal static partial class WriterPageLayout
                 if (_typing) FocusTyping();
                 Invalidate(UiInvalidationKind.Render | UiInvalidationKind.Semantic);
             }
-            else if (_pageGeometry.HitTest(_preview.PageIndex, position,
+            else if (_pageGeometry.HitTest(pageIndex, position,
                 _embedded ? RichEditHitTestMode.Nearest : RichEditHitTestMode.Exact) is { } hit)
             {
                 WriterGraphics.Select(_body, null);
@@ -465,11 +607,15 @@ internal static partial class WriterPageLayout
                 }
                 if (input.Kind == UiInputEventKind.PointerMove && Session?.CapturedElement == this && _preview.PageCount > 0)
                 {
-                    var point = PagePoint(input.Position);
-                    if (_pageGeometry.HitTest(_preview.PageIndex, point, RichEditHitTestMode.Nearest) is { } hit)
+                    int pageIndex = FindEmbeddedPageAt(input.Position, nearest: true);
+                    if (pageIndex >= 0)
                     {
-                        RememberCaretLine(hit.Position, hit.Line, point.X);
-                        _body.Selection = new RichTextRange(anchor, hit.Position);
+                        var point = PagePointFor(pageIndex, GetEmbeddedPageRect(pageIndex), input.Position);
+                        if (_pageGeometry.HitTest(pageIndex, point, RichEditHitTestMode.Nearest) is { } hit)
+                        {
+                            RememberCaretLine(hit.Position, hit.Line, point.X);
+                            _body.Selection = new RichTextRange(anchor, hit.Position);
+                        }
                     }
                     return true;
                 }
@@ -488,7 +634,14 @@ internal static partial class WriterPageLayout
             if (input.Kind == UiInputEventKind.KeyboardKey && input.KeyName is "PageUp" or "PageDown")
             {
                 if (input.KeyTransition == KeyboardKeyTransition.Down)
+                {
                     _preview.PageIndex += input.KeyName == "PageUp" ? -1 : 1;
+                    if (_embedded)
+                    {
+                        ScrollToPage(_preview.PageIndex);
+                        Invalidate(UiInvalidationKind.Arrange | UiInvalidationKind.Render);
+                    }
+                }
                 return true;
             }
             if (input.Kind == UiInputEventKind.KeyboardKey &&
@@ -607,6 +760,7 @@ internal static partial class WriterPageLayout
             _snapshot = _body.Document;
             _pageSelection = selection;
             _pages = updated;
+            _stripImages?.Clear();
             _pageGeometry = new WriterPageLineIndex(updated, _snapshot);
             _caretLine = null;
             _preview.Pages = updated;
@@ -630,16 +784,21 @@ internal static partial class WriterPageLayout
                     }
                     BRect caret = CaretGeometry(focus)?.Bounds ?? BRect.Empty;
                     double scale = _preview.Zoom;
-                    double top = (caret.IsEmpty ? line.Top : caret.Top) * scale + _preview.PagePadding;
-                    double bottom = (caret.IsEmpty ? line.Top + line.Height : caret.Bottom) * scale + _preview.PagePadding;
+                    double pageTop = GetPageTop(line.Id.Fragment);
+                    double top = pageTop + (caret.IsEmpty ? line.Top : caret.Top) * scale;
+                    double bottom = pageTop + (caret.IsEmpty ? line.Top + line.Height : caret.Bottom) * scale;
                     double height = Math.Max(1, Bounds.Height);
-                    if (top < _scrollY) _scrollY = Math.Max(0, top - 8);
-                    else if (bottom > _scrollY + height) _scrollY = Math.Max(0, bottom - height + 8);
+                    double maxScrollY = MaxScrollY;
+                    if (top < _scrollY) _scrollY = Math.Clamp(top - 8, 0, maxScrollY);
+                    else if (bottom > _scrollY + height) _scrollY = Math.Clamp(bottom - height + 8, 0, maxScrollY);
                     if (!caret.IsEmpty)
                     {
-                        double left = caret.Left * scale + _preview.PagePadding;
+                        double contentWidth = GetTotalContentWidth(Bounds.Width);
+                        double pageWidth = _pages.GetPage(line.Id.Fragment).Size.Width * scale;
+                        double pageLeft = Math.Max(_preview.PagePadding, (contentWidth - pageWidth) / 2);
+                        double left = pageLeft + caret.Left * scale;
                         if (left < _scrollX) _scrollX = Math.Max(0, left - 8);
-                        else if (left + 1 > _scrollX + Bounds.Width) _scrollX = Math.Max(0, left + 9 - Bounds.Width);
+                        else if (left + 1 > _scrollX + Bounds.Width) _scrollX = Math.Clamp(left + 9 - Bounds.Width, 0, MaxScrollX);
                     }
                     Invalidate(UiInvalidationKind.Arrange);
                 }
@@ -654,11 +813,20 @@ internal static partial class WriterPageLayout
                 return;
             }
             if (_graphicsMode) SyncGraphics();
-            if (_embedded) context.RenderList.PushClip(Bounds);
+            if (_embedded)
+            {
+                context.RenderList.PushClip(Bounds);
+                context.RenderList.FillRect(Bounds, _preview.Backdrop);
+            }
             foreach (UiElement child in Children)
             {
                 if (child == _preview)
-                    RenderPreview(context);
+                {
+                    if (_embedded)
+                        RenderEmbeddedStrip(context);
+                    else
+                        RenderPreview(context, skipBackdrop: false);
+                }
                 else
                     child.Render(context);
             }
@@ -672,15 +840,106 @@ internal static partial class WriterPageLayout
 #endif
         }
 
-        private void RenderPreview(UiRenderContext context)
+        private void RenderEmbeddedStrip(UiRenderContext context)
+        {
+            if (_preview.PageCount == 0)
+            {
+                RenderPreview(context, skipBackdrop: true);
+                return;
+            }
+
+            int current = _preview.PageIndex;
+            for (int i = 0; i < _preview.PageCount; i++)
+            {
+                if (i == current)
+                {
+                    RenderPreview(context, skipBackdrop: true);
+                    continue;
+                }
+
+                BRect pageRect = GetEmbeddedPageRect(i);
+                BRect shadowRect = new(pageRect.Left, pageRect.Top, pageRect.Width + 3, pageRect.Height + 3);
+                if (shadowRect.Intersect(Bounds).IsEmpty)
+                    continue;
+
+                RenderEmbeddedPage(context, i, pageRect);
+            }
+        }
+
+        private void RenderEmbeddedPage(UiRenderContext context, int pageIndex, BRect pageRect)
+        {
+            BPage page = _pages.GetPage(pageIndex);
+            double scale = _preview.Zoom;
+            if (scale <= 0 || !double.IsFinite(scale))
+                return;
+
+            BRenderList list = context.RenderList;
+            list.FillRect(new BRect(pageRect.Left + 3, pageRect.Top + 3, pageRect.Width, pageRect.Height), _preview.ShadowColor);
+            list.FillRect(pageRect, _preview.PaperColor);
+
+            list.PushClip(pageRect);
+            list.PushTransform(new BMatrix3x2(scale, 0, 0, scale, pageRect.Left, pageRect.Top));
+            _previewCommands.Clear();
+            BPageImageCache? images = StripImagesFor(context.Host);
+            if (images is not null)
+                images.AppendPage(page, _previewCommands);
+            else
+                page.AppendTo(_previewCommands, _ => BImageHandle.Invalid);
+            AppendNormalizedPreviewCommands(list, skipBackdrop: false);
+            list.PopTransform();
+            list.PopClip();
+
+            list.StrokeRect(pageRect, _preview.PaperBorder, 1);
+        }
+
+        private BPageImageCache? StripImagesFor(IUiHost host)
+        {
+            if (host is not IUiImageHost imageHost)
+            {
+                ReleaseStripImages();
+                return null;
+            }
+
+            if (!ReferenceEquals(imageHost, _stripImagesHost))
+            {
+                ReleaseStripImages();
+                _stripImagesHost = imageHost;
+                _stripImages = new BPageImageCache(imageHost.CreateImage, imageHost.ReleaseImage);
+            }
+
+            return _stripImages;
+        }
+
+        private void ReleaseStripImages()
+        {
+            _stripImages?.Dispose();
+            _stripImages = null;
+            _stripImagesHost = null;
+        }
+
+        private void RenderPreview(UiRenderContext context, bool skipBackdrop)
         {
             _previewCommands.Clear();
             _preview.Render(new UiRenderContext(_previewCommands, context.Session, context.Host));
+            AppendNormalizedPreviewCommands(context.RenderList, skipBackdrop);
+        }
+
+        private void AppendNormalizedPreviewCommands(BRenderList target, bool skipBackdrop)
+        {
+            bool skippedBackdrop = false;
             foreach (BRenderCommand command in _previewCommands.Commands)
             {
+                if (skipBackdrop && !skippedBackdrop &&
+                    command is BRenderCommand.FillRect fill &&
+                    fill.Color == _preview.Backdrop &&
+                    fill.Rect == _preview.Bounds)
+                {
+                    skippedBackdrop = true;
+                    continue;
+                }
                 // Pagination positions text and decorations using a baseline at 0.8 em
                 // from the text origin. DirectWrite otherwise uses the font's default ascent.
-                context.RenderList.Append(command is BRenderCommand.DrawText { Text.Baseline: null } text
+                target.Append(command is BRenderCommand.DrawText { Text.Baseline: null } text
                     ? text with { Text = text.Text with { Baseline = text.Text.Font.Size * 0.8 } }
                     : command);
             }
@@ -747,74 +1006,82 @@ internal static partial class WriterPageLayout
             _reportPageText($"Page {page.Number} of {_preview.PageCount}\n{text}");
         }
 
-        private BRect PageClip(BRect viewport)
+        private BRect PageClip(BRect viewport) =>
+            PageClip(viewport, _preview.PageIndex, _preview.PageBounds);
+
+        private BRect PageClip(BRect viewport, int pageIndex, BRect paper)
         {
-            BRect visible = viewport.Intersect(_preview.PageBounds);
+            BRect visible = viewport.Intersect(paper);
             if (visible.IsEmpty)
                 return BRect.Empty;
-            BPoint start = PagePoint(visible.Location);
-            BPoint end = PagePoint(new BPoint(visible.Right, visible.Bottom));
+            BPoint start = PagePointFor(pageIndex, paper, visible.Location);
+            BPoint end = PagePointFor(pageIndex, paper, new BPoint(visible.Right, visible.Bottom));
             return new BRect(start.X, start.Y, end.X - start.X, end.Y - start.Y);
         }
 
         private void PaintSelection(UiRenderContext context, RichTextRange range)
         {
-            BRect paper = _preview.PageBounds;
-            if (paper.IsEmpty)
-                return;
-            var page = _pages.GetPage(_preview.PageIndex);
-            double x = paper.Width / page.Size.Width;
-            double y = paper.Height / page.Size.Height;
             var viewport = new BRect(Bounds.Left, Bounds.Top, Bounds.Width, Math.Max(0, Bounds.Height - (_embedded ? 0 : 36)));
-            BRect clip = PageClip(viewport);
-            int fragment = _preview.PageIndex;
             context.RenderList.PushClip(viewport);
-            if (_body.SecondarySelection is { IsEmpty: false } secondary)
-                foreach (var box in _pageGeometry.GetSelectionBounds(fragment, secondary, clip))
-                    context.RenderList.FillRect(new BRect(paper.Left + box.Left * x, paper.Top + box.Top * y,
-                        Math.Max(1, box.Width * x), box.Height * y), BColor.FromArgb(0x55FFD166));
-            if (WriterGraphics.Selected(_body) is { } selected)
+            bool publishedCaret = false;
+            int startPage = _embedded ? 0 : _preview.PageIndex;
+            int endPage = _embedded ? _preview.PageCount - 1 : _preview.PageIndex;
+            for (int fragment = startPage; fragment <= endPage; fragment++)
             {
-                var shape = PageObjects().FirstOrDefault(item => ReferenceEquals(item.Source, selected));
-                if (shape.Source is not null)
-                    context.RenderList.StrokeRect(new BRect(paper.Left + shape.Placed.Bounds.Left * x,
-                        paper.Top + shape.Placed.Bounds.Top * y, shape.Placed.Bounds.Width * x, shape.Placed.Bounds.Height * y),
-                        WriterPalette.Accent, 2);
-            }
-            BRect caret = CaretGeometry(range.Focus) is { } geometry && geometry.Line.Fragment == fragment
-                ? geometry.Bounds : BRect.Empty;
-            if (range.IsEmpty)
-            {
-                if (!caret.IsEmpty)
-                    context.RenderList.FillRect(new BRect(paper.Left + caret.Left * x, paper.Top + caret.Top * y,
-                        1, caret.Height * y), WriterPalette.Accent);
-            }
-            else
-            {
-                bool outline = WriterGraphics.InlineAt(_body) is { } picture && picture.Range == range;
-                foreach (BRect box in _pageGeometry.GetSelectionBounds(fragment, range, clip))
+                BRect paper = _embedded ? GetEmbeddedPageRect(fragment) : _preview.PageBounds;
+                if (paper.IsEmpty || paper.Intersect(viewport).IsEmpty)
+                    continue;
+                var page = _pages.GetPage(fragment);
+                double x = paper.Width / page.Size.Width;
+                double y = paper.Height / page.Size.Height;
+                BRect clip = PageClip(viewport, fragment, paper);
+                if (_body.SecondarySelection is { IsEmpty: false } secondary)
+                    foreach (var box in _pageGeometry.GetSelectionBounds(fragment, secondary, clip))
+                        context.RenderList.FillRect(new BRect(paper.Left + box.Left * x, paper.Top + box.Top * y,
+                            Math.Max(1, box.Width * x), box.Height * y), BColor.FromArgb(0x55FFD166));
+                if (WriterGraphics.Selected(_body) is { } selected)
                 {
-                    var bounds = new BRect(paper.Left + box.Left * x, paper.Top + box.Top * y,
-                        Math.Max(1, box.Width * x), box.Height * y);
-                    context.RenderList.FillRect(bounds, BColor.FromArgb(0x55377BD1));
-                    if (outline)
-                        context.RenderList.StrokeRect(bounds, WriterPalette.Accent, 2);
+                    var shape = _pages.Layout.Pages[fragment].Shapes
+                        .Where(s => _graphicsSources.TryGetValue(s.ZOrder, out var src) && ReferenceEquals(src, selected))
+                        .FirstOrDefault();
+                    if (shape is not null)
+                        context.RenderList.StrokeRect(new BRect(paper.Left + shape.Bounds.Left * x,
+                            paper.Top + shape.Bounds.Top * y, shape.Bounds.Width * x, shape.Bounds.Height * y),
+                            WriterPalette.Accent, 2);
                 }
-            }
-            if (_typing && Session?.FocusedElement == this && context.Host is IUiTextInputHost textHost)
-            {
-                if (!caret.IsEmpty)
+                BRect caret = CaretGeometry(range.Focus) is { } geometry && geometry.Line.Fragment == fragment
+                    ? geometry.Bounds : BRect.Empty;
+                if (range.IsEmpty)
+                {
+                    if (!caret.IsEmpty)
+                        context.RenderList.FillRect(new BRect(paper.Left + caret.Left * x, paper.Top + caret.Top * y,
+                            1, caret.Height * y), WriterPalette.Accent);
+                }
+                else
+                {
+                    bool outline = WriterGraphics.InlineAt(_body) is { } picture && picture.Range == range;
+                    foreach (BRect box in _pageGeometry.GetSelectionBounds(fragment, range, clip))
+                    {
+                        var bounds = new BRect(paper.Left + box.Left * x, paper.Top + box.Top * y,
+                            Math.Max(1, box.Width * x), box.Height * y);
+                        context.RenderList.FillRect(bounds, BColor.FromArgb(0x55377BD1));
+                        if (outline)
+                            context.RenderList.StrokeRect(bounds, WriterPalette.Accent, 2);
+                    }
+                }
+                if (_typing && Session?.FocusedElement == this && context.Host is IUiTextInputHost textHost && !caret.IsEmpty)
                 {
                     var metrics = GetTextEditorMetrics();
                     var screenCaret = new BRect(paper.Left + caret.Left * x, paper.Top + caret.Top * y, 1, caret.Height * y);
                     textHost.PublishCaret(new UiTextCaretInfo(this, screenCaret, metrics.SelectionEnd, metrics.SelectionStart,
                         metrics.SelectionEnd - metrics.SelectionStart, metrics.HasComposingRegion));
+                    publishedCaret = true;
                     if (_body is StandardRichEdit { CompositionText.Length: > 0 } composing)
                         PaintComposition(context, paper, screenCaret, composing);
                 }
-                else
-                    textHost.ClearCaret(this);
             }
+            if (_typing && Session?.FocusedElement == this && context.Host is IUiTextInputHost host && !publishedCaret)
+                host.ClearCaret(this);
             context.RenderList.PopClip();
         }
 
@@ -936,12 +1203,14 @@ internal static partial class WriterPageLayout
                     return;
                 }
 
-                var size = _pages.GetPage(_preview.PageIndex).Size;
-                double height = Math.Max(bounds.Height, size.Height * _preview.Zoom + 2 * _preview.PagePadding + 24);
-                double previewWidth = Math.Max(bounds.Width, size.Width * _preview.Zoom + 2 * _preview.PagePadding);
-                _scrollY = Math.Clamp(_scrollY, 0, height - bounds.Height);
-                _scrollX = Math.Clamp(_scrollX, 0, previewWidth - bounds.Width);
-                _preview.Arrange(new BRect(bounds.Left - _scrollX, bounds.Top - _scrollY, previewWidth, height));
+                double totalHeight = GetTotalContentHeight(bounds.Height);
+                double previewWidth = GetTotalContentWidth(bounds.Width);
+                _scrollY = Math.Clamp(_scrollY, 0, Math.Max(0, totalHeight - bounds.Height));
+                _scrollX = Math.Clamp(_scrollX, 0, Math.Max(0, previewWidth - bounds.Width));
+                int current = Math.Clamp(_preview.PageIndex, 0, _preview.PageCount - 1);
+                double currentHeight = _pages.GetPage(current).Size.Height * _preview.Zoom + 2 * _preview.PagePadding;
+                double currentTop = GetPageTop(current) - _preview.PagePadding;
+                _preview.Arrange(new BRect(bounds.Left - _scrollX, bounds.Top + currentTop - _scrollY, previewWidth, currentHeight));
                 return;
             }
             _preview.Arrange(new BRect(bounds.Left, bounds.Top, bounds.Width, Math.Max(0, bounds.Height - 36)));
@@ -981,7 +1250,10 @@ internal static partial class WriterPageLayout
             }
             base.Dispose(disposing);
             if (disposing)
+            {
+                ReleaseStripImages();
                 _pages.Dispose();
+            }
         }
 
         private void UpdateNavigation()

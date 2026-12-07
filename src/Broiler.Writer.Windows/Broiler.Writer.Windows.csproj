@@ -27,6 +27,7 @@
     <PackageReference Include="Broiler.Graphics.Windows" />
     <!-- The Win32 clipboard and window sizing, shared with the other desktop applications. -->
     <PackageReference Include="Broiler.Hosting.Windows" />
+    <PackageReference Include="Broiler.Native.Windows" />
     <PackageReference Include="Broiler.Media.Image.Managed" />
   </ItemGroup>
 
@@ -36,4 +37,5 @@
          shared Writer core: a head must not acquire it transitively (PDF roadmap §10.1). -->
   </ItemGroup>
 
+  <Import Project="../Broiler.Writer/WriterLegacyOfficePreview.targets" Condition="'$(BroilerLegacyOfficePreviewVersion)' != ''" />
 </Project>
