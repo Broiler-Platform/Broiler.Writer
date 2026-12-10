@@ -27,22 +27,22 @@
     <BroilerHostingPackageVersion Condition="'$(BroilerHostingPackageVersion)' == ''">0.1.0-preview.10</BroilerHostingPackageVersion>
   </PropertyGroup>
   <ItemGroup>
-    <PackageVersion Include="Broiler.Documents.Docx" Version="0.1.0-preview.39" />
-    <PackageVersion Include="Broiler.Documents.Doc" Version="0.1.0-preview.39" Condition="'$(BroilerLegacyOfficePreviewVersion)' == ''" />
+    <PackageVersion Include="Broiler.Documents.Docx" Version="0.1.0-preview.40" />
+    <PackageVersion Include="Broiler.Documents.Doc" Version="0.1.0-preview.40" Condition="'$(BroilerLegacyOfficePreviewVersion)' == ''" />
     <PackageVersion Include="Broiler.Documents.Doc" Version="$(BroilerLegacyOfficePreviewVersion)" Condition="'$(BroilerLegacyOfficePreviewVersion)' != ''" />
     <PackageVersion Include="Broiler.Documents.Xls" Version="$(BroilerLegacyOfficePreviewVersion)" Condition="'$(BroilerLegacyOfficePreviewVersion)' != ''" />
-    <PackageVersion Include="Broiler.Documents.LegacyOffice" Version="0.1.0-preview.39" Condition="'$(BroilerLegacyOfficePreviewVersion)' == ''" />
+    <PackageVersion Include="Broiler.Documents.LegacyOffice" Version="0.1.0-preview.40" Condition="'$(BroilerLegacyOfficePreviewVersion)' == ''" />
     <PackageVersion Include="Broiler.Documents.LegacyOffice" Version="$(BroilerLegacyOfficePreviewVersion)" Condition="'$(BroilerLegacyOfficePreviewVersion)' != ''" />
     <PackageVersion Include="Broiler.Documents.FormatCodes" Version="0.1.0-preview.39" />
-    <PackageVersion Include="Broiler.Documents.Html" Version="0.1.0-preview.39" />
-    <PackageVersion Include="Broiler.Documents.Markdown" Version="0.1.0-preview.39" />
+    <PackageVersion Include="Broiler.Documents.Html" Version="0.1.0-preview.40" />
+    <PackageVersion Include="Broiler.Documents.Markdown" Version="0.1.0-preview.40" />
     <PackageVersion Include="Broiler.Documents.Model" Version="$(BroilerDocumentsPackageVersion)" />
     <PackageVersion Include="Broiler.Documents.Pagination" Version="0.1.0-preview.39" />
-    <PackageVersion Include="Broiler.Documents.Odt" Version="0.1.0-preview.39" />
+    <PackageVersion Include="Broiler.Documents.Odt" Version="0.1.0-preview.40" />
     <PackageVersion Include="Broiler.Documents.Pdf" Version="0.1.0-preview.40" />
     <PackageVersion Include="Broiler.Documents.Pdf.Fonts" Version="0.1.0-preview.40" />
     <PackageVersion Include="Broiler.Documents.Pdf.Images" Version="0.1.0-preview.40" />
-    <PackageVersion Include="Broiler.Documents.Rtf" Version="0.1.0-preview.39" />
+    <PackageVersion Include="Broiler.Documents.Rtf" Version="0.1.0-preview.40" />
     <PackageVersion Include="Broiler.Graphics" Version="0.1.0-preview.20" Condition="'$(UseBroilerUiSource)' != 'true'" />
     <PackageVersion Include="Broiler.Graphics" Version="0.1.0-preview.19" Condition="'$(UseBroilerUiSource)' == 'true'" />
     <PackageVersion Include="Broiler.Graphics.Linux" Version="0.1.0-preview.20" />
