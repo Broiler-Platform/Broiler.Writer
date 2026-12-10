@@ -32,7 +32,7 @@ def validate_toolchain(manifest):
     if isinstance(workload_set, list) and all(isinstance(v, str) for v in workload_set):
         values = [v.strip() for v in workload_set if v.strip()]
         workload_set = values[0] if len(values) == 1 else None
-    if not stable_net10(workload_set):
+    if not isinstance(workload_set, str) or re.fullmatch(r"10\.0\.[0-9]+(?:\.[0-9]+)?", workload_set) is None:
         raise ValueError("Stable .NET 10 workload-set provenance required")
 
 

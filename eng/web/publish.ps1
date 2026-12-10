@@ -25,7 +25,7 @@ try {
     $workloadSetLines = @(& dotnet workload --version)
     if ($LASTEXITCODE -ne 0) { throw 'Cannot resolve workload-set version.' }
     $workloadSetVersions = @($workloadSetLines | ForEach-Object { $_.Trim() } | Where-Object { $_ })
-    if ($workloadSetVersions.Count -ne 1 -or $workloadSetVersions[0] -notmatch '^10\.0\.\d+$') { throw 'A single stable .NET 10 workload-set version is required.' }
+    if ($workloadSetVersions.Count -ne 1 -or $workloadSetVersions[0] -notmatch '\A10\.0\.[0-9]+(?:\.[0-9]+)?\z') { throw 'A single stable .NET 10 workload-set version is required.' }
     $workloadSet = [string]$workloadSetVersions[0]
     $commit = (& git -C $root rev-parse HEAD).Trim()
     if ($LASTEXITCODE -ne 0 -or $commit -notmatch '^[0-9a-f]{40}\z') { throw 'Cannot resolve producer commit.' }

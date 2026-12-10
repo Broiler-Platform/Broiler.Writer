@@ -40,12 +40,13 @@ class ProducerTests(unittest.TestCase):
             identity = dict(self.identity, sdk=sdk, workloadSet=sdk)
             artifact.validate_toolchain(identity)
         artifact.validate_toolchain(dict(self.identity, workloadSet=["10.0.403", ""]))
+        artifact.validate_toolchain(dict(self.identity, workloadSet=["10.0.405.1", ""]))
 
     def test_invalid_toolchains_are_rejected(self):
         for field, values in {
-            "sdk": ["10.0.403-preview.1", "11.0.100", "10.0."],
+            "sdk": ["10.0.405.1", "10.0.403-preview.1", "11.0.100", "10.0."],
             "workload": ["10.0.114-preview.1/10.0.100", "11.0.1/11.0.100"],
-            "workloadSet": [None, "10.403.0", "10.0.403-preview.1", [], ["10.0.403", "10.0.404"]],
+            "workloadSet": [None, "10.403.0", "10.0.403-preview.1", "10.0.405.1.2", "11.0.100.1", [], ["10.0.403", "10.0.404"]],
         }.items():
             for value in values:
                 with self.subTest(field=field, value=value), self.assertRaises(ValueError):
@@ -65,7 +66,8 @@ class ProducerTests(unittest.TestCase):
         metadata.write_text(json.dumps(manifest))
 
     def test_complete_bytes_survive_archive_and_extraction(self):
-        archive,metadata=self.package()
+        archive,metadata=self.package(dict(self.identity, sdk="10.0.405", workloadSet="10.0.405.1"))
+        self.assertEqual(json.loads(metadata.read_text())["workloadSet"], "10.0.405.1")
         extracted=self.root / "extracted"
         artifact.verify(archive,metadata,extracted,require_release=True)
         self.assertEqual(artifact.tree(self.web),artifact.tree(extracted / "wwwroot"))

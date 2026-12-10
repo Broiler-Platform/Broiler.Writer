@@ -55,7 +55,7 @@ class ReleasePackagingTests(unittest.TestCase):
                 artifact.pack(source, artifacts/f'broiler-{SLUG}-web-{VERSION}', dict(
                     product=PID, productName=PRODUCT, repository=f'Broiler-Platform/Broiler.{PRODUCT}',
                     version=VERSION, tag=f'{SLUG}-v{VERSION}', commit=commit,
-                    sdk='10.0.403', workload='10.0.114/10.0.100', workloadSet='10.0.403',
+                    sdk='10.0.405', workload='10.0.114/10.0.100', workloadSet='10.0.405.1',
                     runtimeMode=artifact.MODE, publishTrimmed=True, runAotCompilation=True,
                     dirty=False, verificationOnly=False))
             if missing:

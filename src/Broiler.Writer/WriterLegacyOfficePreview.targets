@@ -1,0 +1,17 @@
+<Project>
+  <PropertyGroup>
+    <DefineConstants>$(DefineConstants);LEGACY_OFFICE_PREVIEW</DefineConstants>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(BroilerDocWritePreview)' == 'true'">
+    <DefineConstants>$(DefineConstants);DOC_WRITE_PREVIEW</DefineConstants>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(BroilerXlsWritePreview)' == 'true'">
+    <DefineConstants>$(DefineConstants);XLS_WRITE_PREVIEW</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Broiler.Documents.Doc" />
+    <PackageReference Include="Broiler.Documents.Xls" />
+    <PackageReference Include="Broiler.Documents.LegacyOffice" />
+    <Compile Include="$(MSBuildThisFileDirectory)../WriterLegacyOfficeFormats.cs" Link="WriterLegacyOfficeFormats.cs" />
+  </ItemGroup>
+</Project>
