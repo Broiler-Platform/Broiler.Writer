@@ -24,11 +24,11 @@ Broiler Writer is the cross-platform word processor of the Broiler managed-code 
 
 Broiler Writer combines a platform-neutral editing application (`Broiler.Writer.Core`) and an independent Formatting Codes projection scheduler (`Broiler.Writer.FormatCodes`) with Windows, Linux, Android, and WebAssembly heads. Everything below the application shell—document model and codecs, DOM/HTML, graphics rendering, media codecs, input, and retained-mode UI controls—is composed from Broiler platform components rather than reimplemented per OS.
 
-In day-to-day use, Writer offers standard word-processing features: rich character and paragraph formatting, named styles, lists, tab stops, tables, inline and floating pictures/shapes/text boxes, paginated editing (`View → Page Layout`), section headers/footers, zoom (25%–400%), printing, and a synchronized Formatting Codes pane. It opens and saves RTF, DOCX, ODT, HTML, and Markdown across all four heads, and imports PDFs on Windows, Linux, and WebAssembly. Based on maintainer evaluation, Writer is functionally stable for normal use and renders roughly 80% of LibreOffice test data at ~80% pixel fidelity; however, because a complete human review (`HUMAN_REVIEW.md`) and security audit have not yet been completed, the application intentionally remains at preview status (`0.1.0-preview.1`).
+In day-to-day use, Writer offers standard word-processing features: rich character and paragraph formatting, named styles, lists, tab stops, tables, inline and floating pictures/shapes/text boxes, paginated editing (`View → Page Layout`), section headers/footers, zoom (25%–400%), printing, and a synchronized Formatting Codes pane. It opens and saves RTF, DOC, DOCX, ODT, HTML, and Markdown across all four heads, and imports PDFs on Windows, Linux, and WebAssembly. Based on maintainer evaluation, Writer is functionally stable for normal use and renders roughly 80% of LibreOffice test data at ~80% pixel fidelity; however, because a complete human review (`HUMAN_REVIEW.md`) and security audit have not yet been completed, the application intentionally remains at preview status (`0.1.0-preview.1`).
 
 ### Highlights
 
-- **Primary capabilities:** Multi-format open/save (`RTF`, `DOCX`, `ODT`, `HTML`, `Markdown`) plus `PDF` import (desktop/WASM); rich character/paragraph/list/table/shape editing; continuous and paginated page-layout views; synchronized Formatting Codes pane; desktop/Android printing; local draft recovery (WASM IndexedDB / Android checkpointing).
+- **Primary capabilities:** Multi-format open/save (`RTF`, `DOC`, `DOCX`, `ODT`, `HTML`, `Markdown`) plus `PDF` import (desktop/WASM); rich character/paragraph/list/table/shape editing; continuous and paginated page-layout views; synchronized Formatting Codes pane; desktop/Android printing; local draft recovery (WASM IndexedDB / Android checkpointing).
 - **Consumers / Audience:** End users on Windows, Linux, Android, and web browsers (hosted via `broiler-platform.github.io/writer/`); `Broiler.Launcher` and `Broiler.Office` desktop/office integration.
 - **Key boundaries:** No PDF export or OCR; no Android PDF import or WASM print host yet; untrusted document codecs are security-sensitive and lack a completed human review or fuzzing campaign, so preview use is not approved for production or security-critical workloads.
 
@@ -54,6 +54,7 @@ Solutions (`Broiler.*.Writer.slnx`, `Broiler.Writer.Tests.slnx`) are generated f
 
 | Area / Feature | Status | Details & Notes |
 |---|---|---|
+| **Legacy DOC** | Partial | Open and Save As support the unencrypted binary DOC subset. Conversion notes flag content or formatting that the codec cannot preserve. Browser exports use a `.doc` filename. |
 | **RTF, DOCX, ODT, HTML, Markdown** | Implemented | Open and save on Windows, Linux, Android, and WebAssembly; pre-save conversion review flags silent format losses (e.g., Markdown formatting loss, RTF list/nested picture limits). |
 | **PDF Import** | Partial | Read-only conversion to the editable Writer model on Windows, Linux (with password support), and WebAssembly (bounded 8 MiB / 250k chars / 10k paragraphs, no password retry UI). Not registered on Android. |
 | **Character & Link Formatting** | Implemented | Font family/size/weight, bold/italic/underline, all caps/small caps, RGB text & highlight colors, external links, superscript/subscript/language/hidden-text support in core model/controls. |
@@ -70,20 +71,20 @@ Solutions (`Broiler.*.Writer.slnx`, `Broiler.Writer.Tests.slnx`) are generated f
 
 - **User-facing surfaces:** Desktop/mobile/browser rich-text editor with menu bar, overflowing toolbar (`»` menu), continuous and paginated (`Page Layout`) views, optional split Formatting Codes pane, zoom ladder (`25%`–`400%`, `Ctrl+`/`-`/`0`/wheel), and platform-native or modal dialogs.
 - **Supported formats:**
-  - Read & Write: `.rtf`, `.docx`, `.odt`, `.html`/`.htm`, `.md`
+  - Read & Write: `.rtf`, `.doc`, `.docx`, `.odt`, `.html`/`.htm`, `.md`
   - Read-only Import: `.pdf` (Windows, Linux, WebAssembly)
   - Pictures: Managed image decoding (including PNG/JPEG/BMP via `Broiler.Media`) with lossless PNG normalization when saving decoded PDF pictures.
 - **Platform integration:** Win32 clipboard/windowing and DirectWrite font enumeration on Windows; X11 clipboard, evdev input, CUPS, and `BSystemFonts` file resolver on Linux; Android document providers, IME/touch input, and print manager; WebAssembly File System Access / download fallback and IndexedDB storage.
 
 ### 4. Dependencies & Ecosystem
 
-- **Depends on (Broiler submodules):** `Broiler.Documents` (model, pagination, formatting codes, RTF/DOCX/ODT/HTML/Markdown/PDF codecs), `Broiler.DOM`, `Broiler.Graphics`, `Broiler.Media`, `Broiler.Input`, `Broiler.UI` (`StandardRichEdit`, `StandardWindow`, `StandardFormatCodeView`, dialogs/controls).
+- **Depends on (Broiler submodules):** `Broiler.Documents` (model, pagination, formatting codes, RTF/DOC/DOCX/ODT/HTML/Markdown/PDF codecs), `Broiler.DOM`, `Broiler.Graphics`, `Broiler.Media`, `Broiler.Input`, `Broiler.UI` (`StandardRichEdit`, `StandardWindow`, `StandardFormatCodeView`, dialogs/controls).
 - **Depends on (NuGet platform hosting):** `Broiler.Hosting.Windows`, `Broiler.Hosting.Linux`, `Broiler.Hosting.Android`, `Broiler.Hosting.WebAssembly`, `Broiler.Native.Windows`.
 - **Consumed by:** `Broiler.Launcher.Windows`, `Broiler.Launcher.Linux`, `Broiler.Office` (`InternalsVisibleTo` targets), and published WebAssembly releases hosted on `broiler-platform.github.io/writer/`.
 
 ### 5. Security, Quality & Review Posture
 
-- **Trust & safety boundary:** Document codecs (`RTF`, `DOCX`, `ODT`, `HTML`, `PDF`) parse complex untrusted inputs. No fuzzing campaign, dependency vulnerability scan, or independent security audit is recorded; WebAssembly and Android recovery paths enforce explicit byte/character/paragraph/image budgets.
+- **Trust & safety boundary:** Document codecs (`RTF`, `DOC`, `DOCX`, `ODT`, `HTML`, `PDF`) parse complex untrusted inputs. No fuzzing campaign, dependency vulnerability scan, or independent security audit is recorded; WebAssembly and Android recovery paths enforce explicit byte/character/paragraph/image budgets.
 - **Verification & test suites:**
   - `src/Broiler.Writer.FormatCodes.Tests` (xUnit v3) covering format codes, document loading, fidelity round trips, picture encoding, tables, pagination, zoom, PDF policy, recovery checkpoints, and desktop host smoke tests (400+ tests reported in the roadmap baseline).
   - CI (`.github/workflows/ci.yml`) verifies solution manifests (`scripts/update-solutions.ps1 -Verify`), Windows & Linux builds and tests, Android build, and trimmed WebAssembly publish + Chromium recovery smoke test (`eng/web/writer-recovery-smoke.mjs`).

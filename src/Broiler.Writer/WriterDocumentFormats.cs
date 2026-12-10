@@ -3,7 +3,9 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
 using Broiler.Documents;
+using Broiler.Documents.Doc;
 using Broiler.Documents.Docx;
+using Broiler.Documents.LegacyOffice;
 using Broiler.Documents.Html;
 using Broiler.Documents.Markdown;
 using Broiler.Documents.Odt;
@@ -69,7 +71,7 @@ public sealed class WriterDocumentFormats
     }
 
     /// <summary>
-    /// The formats every Writer head carries: RTF, DOCX, ODT, HTML and Markdown,
+    /// The formats every Writer head carries: RTF, DOC, DOCX, ODT, HTML and Markdown,
     /// all readable and writable. Each call composes its own codec instances.
     /// </summary>
     /// <remarks>
@@ -90,10 +92,11 @@ public sealed class WriterDocumentFormats
     [
         new WriterDocumentFormat(new RtfDocumentCodec(), "Rich Text Format"),
         new WriterDocumentFormat(new DocxDocumentCodec(), "DOCX Document"),
+        new WriterDocumentFormat(new DocDocumentCodec(), "DOC Document") { ReviewPartialImport = true },
         new WriterDocumentFormat(new OdtDocumentCodec(), "OpenDocument Text"),
         new WriterDocumentFormat(new HtmlDocumentCodec(), "HTML"),
         new WriterDocumentFormat(new MarkdownDocumentCodec(), "Markdown"),
-    ]);
+    ], LegacyOfficeClassifier.ReadIfCompoundFile);
 
     public IReadOnlyList<WriterDocumentFormat> Formats => _formats;
 

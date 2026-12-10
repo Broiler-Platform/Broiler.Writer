@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using Android.App;
 using Android.Content;
 using Android.Content.PM;
@@ -146,6 +147,8 @@ public sealed class MainActivity : Activity
         {
             "application/rtf",
             "text/rtf",
+            "application/msword",
+            "application/vnd.oasis.opendocument.text",
             "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
             "text/html",
             "text/markdown",
@@ -165,6 +168,41 @@ public sealed class MainActivity : Activity
             return;
         }
 
+        if (saveAs)
+        {
+            ChooseSaveFormat();
+            return;
+        }
+
+        ShowCreateDocument();
+    }
+
+    private void ChooseSaveFormat()
+    {
+        var formats = WriterDocumentFormats.CreateDefault().Formats.Where(format => format.CanSave).ToArray();
+        bool selected = false;
+        using var builder = new AlertDialog.Builder(this);
+        var dialog = builder.SetTitle("Save as")!
+            .SetItems(formats.Select(format => format.FilterName).ToArray(), (_, choice) =>
+            {
+                selected = true;
+                var format = formats[choice.Which];
+                if (!format.MatchesExtension(Path.GetExtension(_pendingSaveName)))
+                    _pendingSaveName = Path.ChangeExtension(_pendingSaveName, format.DefaultExtension);
+                ShowCreateDocument();
+            })!
+            .SetNegativeButton("Cancel", (_, _) => { })!
+            .Create()!;
+        dialog.DismissEvent += (_, _) =>
+        {
+            if (!selected)
+                CompleteSave(false);
+        };
+        dialog.Show();
+    }
+
+    private void ShowCreateDocument()
+    {
         var intent = new Intent(Intent.ActionCreateDocument);
         intent.AddCategory(Intent.CategoryOpenable);
         intent.SetType(MimeTypeFor(_pendingSaveName));
@@ -283,13 +321,15 @@ public sealed class MainActivity : Activity
     }
 
     private static string EnsureSupportedExtension(string name) =>
-        Path.GetExtension(name).ToLowerInvariant() is ".rtf" or ".docx" or ".html" or ".htm" or ".md" or ".markdown"
+        Path.GetExtension(name).ToLowerInvariant() is ".rtf" or ".doc" or ".docx" or ".odt" or ".html" or ".htm" or ".md" or ".markdown"
             ? name
             : name + ".rtf";
 
     private static string MimeTypeFor(string name) => Path.GetExtension(name).ToLowerInvariant() switch
     {
+        ".doc" => "application/msword",
         ".docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        ".odt" => "application/vnd.oasis.opendocument.text",
         ".html" or ".htm" => "text/html",
         ".md" or ".markdown" => "text/markdown",
         _ => "application/rtf",

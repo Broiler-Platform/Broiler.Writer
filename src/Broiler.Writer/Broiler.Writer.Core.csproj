@@ -31,7 +31,9 @@
 
   <ItemGroup>
     <PackageReference Include="Broiler.Graphics" />
+    <PackageReference Include="Broiler.Documents.Doc" />
     <PackageReference Include="Broiler.Documents.Docx" />
+    <PackageReference Include="Broiler.Documents.LegacyOffice" />
     <PackageReference Include="Broiler.Documents.Html" />
     <PackageReference Include="Broiler.Documents.Markdown" />
     <PackageReference Include="Broiler.Documents.Odt" />

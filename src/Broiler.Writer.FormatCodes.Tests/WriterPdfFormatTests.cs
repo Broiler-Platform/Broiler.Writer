@@ -453,7 +453,7 @@ public sealed class WriterPdfFormatTests
     }
 
     [Fact]
-    public void Every_Save_Format_Keeps_A_Picture_From_A_Pdf()
+    public void Saving_A_Pdf_Picture_Preserves_It_Or_Rejects_The_Export()
     {
         // Derived from the set rather than listed, as the save test above is.
         // The file is what tells a picture written from one left out: HTML and
@@ -470,7 +470,15 @@ public sealed class WriterPdfFormatTests
                 Assert.True(app.LoadDocument(source, "picture.pdf"));
 
             using var destination = new MemoryStream();
-            Assert.True(app.WriteDocument(destination, "picture" + format.DefaultExtension));
+            bool saved = app.WriteDocument(destination, "picture" + format.DefaultExtension);
+            if (format.DefaultExtension == ".doc")
+            {
+                Assert.False(saved);
+                Assert.Equal(0L, destination.Length);
+                continue;
+            }
+
+            Assert.True(saved);
 
             // DOCX and ODT read their pictures back. RTF's reader imports none,
             // and the HTML and Markdown readers leave a data URI alone, so for

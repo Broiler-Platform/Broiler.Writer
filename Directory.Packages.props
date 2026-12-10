@@ -28,8 +28,10 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageVersion Include="Broiler.Documents.Docx" Version="0.1.0-preview.39" />
+    <PackageVersion Include="Broiler.Documents.Doc" Version="0.1.0-preview.39" Condition="'$(BroilerLegacyOfficePreviewVersion)' == ''" />
     <PackageVersion Include="Broiler.Documents.Doc" Version="$(BroilerLegacyOfficePreviewVersion)" Condition="'$(BroilerLegacyOfficePreviewVersion)' != ''" />
     <PackageVersion Include="Broiler.Documents.Xls" Version="$(BroilerLegacyOfficePreviewVersion)" Condition="'$(BroilerLegacyOfficePreviewVersion)' != ''" />
+    <PackageVersion Include="Broiler.Documents.LegacyOffice" Version="0.1.0-preview.39" Condition="'$(BroilerLegacyOfficePreviewVersion)' == ''" />
     <PackageVersion Include="Broiler.Documents.LegacyOffice" Version="$(BroilerLegacyOfficePreviewVersion)" Condition="'$(BroilerLegacyOfficePreviewVersion)' != ''" />
     <PackageVersion Include="Broiler.Documents.FormatCodes" Version="0.1.0-preview.39" />
     <PackageVersion Include="Broiler.Documents.Html" Version="0.1.0-preview.39" />

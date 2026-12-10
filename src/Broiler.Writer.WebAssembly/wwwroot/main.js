@@ -260,8 +260,8 @@ async function saveToHandle() {
     const generation = documentGeneration;
     let token = 0;
     try {
-        const handle = await window.showSaveFilePicker({ suggestedName: /\.(rtf|docx|odt|html?|md|markdown)$/i.test(currentName) ? currentName : 'Untitled.rtf', types: [
-            { description: 'Writer documents', accept: { 'application/rtf': ['.rtf'], 'application/vnd.openxmlformats-officedocument.wordprocessingml.document': ['.docx'],
+        const handle = await window.showSaveFilePicker({ suggestedName: /\.(rtf|doc|docx|odt|html?|md|markdown)$/i.test(currentName) ? currentName : 'Untitled.rtf', types: [
+            { description: 'Writer documents', accept: { 'application/rtf': ['.rtf'], 'application/msword': ['.doc'], 'application/vnd.openxmlformats-officedocument.wordprocessingml.document': ['.docx'],
                 'application/vnd.oasis.opendocument.text': ['.odt'], 'text/html': ['.html', '.htm'], 'text/markdown': ['.md', '.markdown'] } },
         ], excludeAcceptAllOption: true });
         if (generation !== documentGeneration) throw new Error('The document changed while choosing a file. Please save again.');

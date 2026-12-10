@@ -90,6 +90,25 @@ public sealed class WriterDocumentLoadTests
             WriterApp.DescribeOpen("file.docx", result));
     }
 
+    [Fact]
+    public void DocAppearsInFileDialogsAndRoundTripsThroughWriter()
+    {
+        var formats = WriterDocumentFormats.CreateDefault();
+        Assert.Contains(formats.CreateOpenFilters(), filter => filter.Pattern == "*.doc");
+        Assert.Contains(formats.CreateSaveFilters(), filter => filter.Pattern == "*.doc");
+
+        using WriterApp app = WriterPdfFormatTests.CreateApp(formats);
+        using var source = new MemoryStream(System.Text.Encoding.ASCII.GetBytes(@"{\rtf1 Legacy DOC round trip}"));
+        Assert.True(app.LoadDocument(source, "source.rtf"));
+
+        using var output = new MemoryStream();
+        Assert.True(app.WriteDocument(output, "report.doc", updateIdentity: false));
+        output.Position = 0;
+        using WriterApp reopened = WriterPdfFormatTests.CreateApp(formats);
+        Assert.True(reopened.LoadDocument(output, "report.doc"));
+        Assert.Equal("Legacy DOC round trip", reopened.Document.PlainText);
+    }
+
     [Theory]
     [InlineData("DOC", ".doc", "DOCX", ".docx")]
     [InlineData("XLS", ".xls", "ODT", ".odt")]
@@ -97,7 +116,8 @@ public sealed class WriterDocumentLoadTests
         string name, string extension, string targetName, string targetExtension)
     {
         var reader = new TestLegacyCodec(name, extension);
-        var formats = WriterDocumentFormats.CreateDefault()
+        var defaults = WriterDocumentFormats.CreateDefault();
+        var formats = new WriterDocumentFormats(defaults.Formats.Where(format => !format.MatchesExtension(extension)))
             .With(new WriterDocumentFormat(reader, name, WriterFormatCapabilities.Open) { ReviewPartialImport = true })
             .WithCompoundReader((catalog, request) =>
             {

@@ -8,7 +8,9 @@ using System.Threading.Tasks;
 using System.Text;
 using Broiler.Documents.Resources;
 using Broiler.Documents;
+using Broiler.Documents.Doc;
 using Broiler.Documents.Docx;
+using Broiler.Documents.LegacyOffice;
 using Broiler.Documents.FormatCodes;
 using Broiler.Documents.Html;
 using Broiler.Documents.Markdown;
@@ -67,7 +69,7 @@ internal sealed partial class BrowserWriterDemo : IDisposable
     private static readonly InputDeviceId TextDevice = InputDeviceId.FromOpaqueValue("browser-text");
 
     private const string DefaultDocumentExtension = ".rtf";
-    private const string OpenAcceptExtensions = ".rtf,.docx,.odt,.html,.htm,.md,.markdown,.pdf";
+    private const string OpenAcceptExtensions = ".rtf,.doc,.docx,.odt,.html,.htm,.md,.markdown,.pdf";
     private static readonly BSize FontDialogPreferredSize = new(560, 384);
     private static readonly DocumentReadOptions BrowserReadOptions = new(
         limits: new DocumentLimits(maxDocumentBytes: MaximumFileBytes, maxRunLength: MaximumTextCharacters,
@@ -111,6 +113,7 @@ internal sealed partial class BrowserWriterDemo : IDisposable
     {
         new RtfDocumentCodec(),
         new DocxDocumentCodec(),
+        new DocDocumentCodec(),
         new OdtDocumentCodec(),
         new HtmlDocumentCodec(),
         new MarkdownDocumentCodec(),
@@ -1245,10 +1248,14 @@ internal sealed partial class BrowserWriterDemo : IDisposable
 
     private DocumentReadResult ReadDocument(string name, byte[] bytes)
     {
+        using var input = DocumentInput.FromBytes(bytes);
+        var hints = new DocumentSourceHints(fileName: name);
+        var request = new DocumentReadRequest(input, BrowserReadOptions, hints: hints);
+        if (LegacyOfficeClassifier.ReadIfCompoundFile(_documentCatalog, request) is { } compound)
+            return compound.Result;
+
         using var probeStream = new MemoryStream(bytes, writable: false);
-        DocumentCodecMatch? match = _documentCatalog.Select(
-            probeStream,
-            new DocumentSourceHints(fileName: name));
+        DocumentCodecMatch? match = _documentCatalog.Select(probeStream, hints);
 
         if (match is null || !match.Codec.CanRead)
             throw new NotSupportedException("No readable document codec recognized '" + Path.GetExtension(name) + "'.");
@@ -1269,11 +1276,13 @@ internal sealed partial class BrowserWriterDemo : IDisposable
         DocumentWriteResult result = extension switch
         {
             ".rtf" => RtfWriter.Write(document, stream, options),
+            ".doc" => _documentCatalog.FindByExtension(".doc")!.Write(
+                new DocumentWriteRequest(document, stream, options, requireAtomic: true, isStaged: true)),
             ".docx" => DocxWriter.Write(document, stream, options),
             ".odt" => OdtWriter.Write(document, stream, options),
             ".html" or ".htm" => HtmlWriter.Write(document, stream, options),
             ".md" or ".markdown" => MarkdownWriter.Write(document, stream, options),
-            _ => throw new NotSupportedException("Unsupported save format '" + extension + "'. Use .rtf, .docx, .odt, .html, or .md."),
+            _ => throw new NotSupportedException("Unsupported save format '" + extension + "'. Use .rtf, .doc, .docx, .odt, .html, or .md."),
         };
 
         bytes = stream.ToArray();

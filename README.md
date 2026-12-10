@@ -75,7 +75,7 @@ dotnet test Broiler.Writer.Tests.slnx -c Release
 
 ## Document formats
 
-`Broiler.Writer.Core` registers the RTF, DOCX, ODT, HTML and Markdown codecs for both opening
+`Broiler.Writer.Core` registers the RTF, DOC, DOCX, ODT, HTML and Markdown codecs for both opening
 and saving. PDF is deliberately **not** part of the shared set: the Windows and Linux heads
 register `Broiler.Documents.Pdf` themselves, for **opening only**, so that no head acquires
 the codec transitively. `Broiler.Writer.FormatCodes.Tests` asserts that this separation
@@ -88,14 +88,16 @@ hands them over as decoded pixels, but every save format needs an encoded pictur
 save encodes each one as PNG first (`WriterPictureEncoding`). PNG is lossless and keeps
 transparency. The document in the editor is not changed.
 
-The Windows and Linux heads can opt into the DOC and XLS read previews by
-setting the MSBuild property `BroilerLegacyOfficePreviewVersion` to a version
-available from the configured NuGet feed. Both formats appear in Open.
-With an export-capable package version, set `BroilerDocWritePreview=true` or
-`BroilerXlsWritePreview=true` to offer the corresponding format in Save As.
-Writer prompts for review when an export would omit content. When an import omits
-content, Writer lists the diagnostics and waits for approval before
-replacing the open document.
+**Legacy DOC (.doc).** Open and Save As support the codec’s subset of unencrypted
+binary Word documents. In the browser, export with a `.doc` filename. On
+Android, select **DOC Document** before choosing where to save. Writer shows
+conversion notes for formatting changes. Use DOCX or ODT for documents with
+embedded pictures or other content the DOC writer cannot export.
+
+The Windows and Linux heads can still opt into XLS import by setting
+`BroilerLegacyOfficePreviewVersion` to a version available from the configured
+NuGet feed. With an export-capable package version, set
+`BroilerXlsWritePreview=true` to add XLS to Save As.
 
 ## Dialogs
 
@@ -373,7 +375,7 @@ Six components are submodules, pinned to `main`:
 
 | Component | Purpose |
 |---|---|
-| `Broiler.Documents` | Document model and the RTF, DOCX, ODT, HTML, Markdown and PDF codecs |
+| `Broiler.Documents` | Document model and the RTF, DOC, DOCX, ODT, HTML, Markdown and PDF codecs |
 | `Broiler.DOM` | Canonical DOM, HTML tokenization, parsing, traversal, serialization |
 | `Broiler.Graphics` | Managed bitmap/codec/raster core plus platform backends |
 | `Broiler.Media` | Image, audio and video abstractions and managed codecs |
