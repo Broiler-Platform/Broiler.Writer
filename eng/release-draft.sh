@@ -32,7 +32,8 @@ artifacts=${2:?usage: eng/release-draft.sh <version> <artifacts-dir>}
 tag="writer-v$version"
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
-: "${PUBLISH_WINDOWS:=true}" "${PUBLISH_LINUX:=true}" "${PUBLISH_ANDROID:=true}" "${PUBLISH_WEB:=true}" "${CREATE_DRAFT:=true}"
+mkdir "$out/symbols"
+: "${PUBLISH_WINDOWS:=true}" "${PUBLISH_LINUX:=true}" "${PUBLISH_ANDROID:=true}" "${PUBLISH_WEB:=true}"
 if [ "$PUBLISH_WINDOWS$PUBLISH_LINUX$PUBLISH_ANDROID$PUBLISH_WEB" = falsefalsefalsefalse ]; then
   echo 'Select at least one publish target.' >&2; exit 1
 fi
@@ -43,19 +44,29 @@ asset() {
   local rid=$1 variant=$2 executable=$3
   local source="$artifacts/broiler-writer-$rid-$variant-$version"
   local zip="$out/Broiler.Writer-$version-$rid-$variant.zip"
+  local symbols="$out/symbols/$(basename "${zip%.zip}")-symbols.zip"
   [ -f "$source/$executable" ] || { echo "missing $source/$executable" >&2; exit 1; }
-  if [ "$variant" = self-contained ] && [ "$(find "$source" -type f | wc -l)" -ne 1 ]; then
+  if [ "$variant" = self-contained ] && [ "$(find "$source" -type f ! -iname '*.pdb' ! -iname '*.dbg' ! -iname '*.xml' | wc -l)" -ne 1 ]; then
     echo "$source should hold $executable alone" >&2; exit 1
   fi
-  "$python" - "$source" "$zip" "$executable" <<'PY'
+  "$python" - "$source" "$zip" "$symbols" "$executable" <<'PY'
 import os, sys, zipfile, time
-source, target, executable = sys.argv[1:4]
+from pathlib import Path
+source, target, symbols, executable = sys.argv[1:5]
 stamp = time.gmtime(int(os.environ.get('SOURCE_DATE_EPOCH', '1767225600')))[:6]
-with zipfile.ZipFile(target, 'w') as z:
+with (zipfile.ZipFile(target, 'w', zipfile.ZIP_DEFLATED) as z,
+      zipfile.ZipFile(symbols, 'w', zipfile.ZIP_DEFLATED) as debug):
     for root, dirs, files in os.walk(source):
         dirs.sort()
         for name in sorted(files):
             path = os.path.join(root, name)
+            if name.lower().endswith(('.pdb', '.dbg')):
+                debug.write(path, os.path.relpath(path, source).replace(os.sep, '/'))
+                continue
+            if name.lower().endswith(('.zip', '.7z', '.rar', '.tar', '.tar.gz', '.tgz', '.apk', '.aab', '.jar', '.nupkg', '.snupkg')):
+                raise ValueError(f'Nested archive in publish output: {path}')
+            if '-self-contained.zip' in target and name.lower().endswith('.xml'):
+                continue
             arcname = os.path.relpath(path, source).replace(os.sep, '/')
             info = zipfile.ZipInfo(arcname, date_time=stamp)
             info.compress_type = zipfile.ZIP_DEFLATED
@@ -74,6 +85,9 @@ with zipfile.ZipFile(target, 'w') as z:
                 with open(license_name, 'rb') as f:
                     z.writestr(info, f.read())
             break
+    has_symbols = bool(debug.namelist())
+if not has_symbols:
+    Path(symbols).unlink()
 PY
   echo "$zip"
 }
@@ -163,11 +177,11 @@ fi
 
 "$python" eng/write-component-manifest.py --directory "$out" --product writer --version "$version" --repository Broiler-Platform/Broiler.Writer --tag "$tag" --commit "$(git rev-parse HEAD)" --self-contained-mode native-aot --additional "${android_assets[@]}"
 
-draft_args=()
-if [ "$CREATE_DRAFT" = true ]; then draft_args+=(--draft); fi
-gh release create "$tag" "${desktop_assets[@]}" "${android_assets[@]}" "${web_assets[@]}" "$out/component-release.json" "$out/SHA256SUMS.txt" \
+shopt -s nullglob
+symbol_assets=("$out"/symbols/*-symbols.zip)
+gh release create "$tag" "${desktop_assets[@]}" "${android_assets[@]}" "${web_assets[@]}" "$out/component-release.json" "$out/SHA256SUMS.txt" "${symbol_assets[@]}" \
   --verify-tag \
-  "${draft_args[@]}" \
+  --draft \
   --prerelease \
   --title "Broiler Writer $version" \
   --notes-file "$out/notes.md" \

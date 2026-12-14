@@ -80,7 +80,7 @@ done
                 return
             self.assertEqual(result.returncode, 0, result.stdout+result.stderr)
             args = (root/'args').read_text()
-            self.assertEqual('--draft' in args, draft)
+            self.assertIn('--draft', args)
             notes = (root/'notes').read_text()
             for target, marker in [('WINDOWS','-win-x64-'),('LINUX','-linux-x64-'),('ANDROID','-arm64.apk'),('WEB','-browser-wasm.zip')]:
                 self.assertEqual(marker in args, target in targets)

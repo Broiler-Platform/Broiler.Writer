@@ -1,0 +1,23 @@
+name: Human Review identity
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, ready_for_review, edited]
+  push:
+    branches: ['**']
+    tags: ['**']
+  workflow_dispatch:
+    inputs:
+      pull_request:
+        description: Pull request number to recheck
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  pull-requests: read
+  statuses: write
+
+jobs:
+  identity:
+    uses: Broiler-Platform/Broiler/.github/workflows/review-identity-check.yml@main

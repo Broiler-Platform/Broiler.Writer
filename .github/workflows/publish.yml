@@ -25,10 +25,6 @@ on:
         description: Publish verified WebAssembly assets.
         type: boolean
         default: true
-      create_draft:
-        description: Keep the release private for review; false publishes the prerelease.
-        type: boolean
-        default: true
       release_label:
         description: Optional release line label recorded in the release notes (e.g. Bluebird - Preview 0).
         type: string
@@ -53,10 +49,6 @@ on:
         default: true
       web:
         description: Publish verified WebAssembly assets.
-        type: boolean
-        default: true
-      create_draft:
-        description: Keep the release private for review; false publishes the prerelease.
         type: boolean
         default: true
       release_label:
@@ -192,7 +184,7 @@ jobs:
             -o "$OUT"
 
       # The self-contained artifact is the executable alone. Symbols (.pdb, and Linux's
-      # detached .dbg) and XML docs are dead weight next to it; anything else would be a file
+      # detached .dbg) are packaged separately. Any other binary would be a file
       # the application needs, so shipping without it would be broken - fail rather than
       # drop it.
       - name: Check that the executable is the whole application
@@ -209,7 +201,7 @@ jobs:
       # The framework-dependent artifact is the whole publish folder: the executable, the
       # application's assembly and runtimeconfig, and every managed dependency. It must not
       # carry a runtime of its own - that would make it self-contained under the wrong name.
-      # Symbols and the XML docs that sit beside an assembly are dropped; everything else ships.
+      # Symbols are retained for the release draft. XML docs beside assemblies are omitted.
       - name: Check the framework-dependent output
         if: matrix.variant == 'framework-dependent'
         run: |
@@ -225,7 +217,6 @@ jobs:
             echo "::error::The framework-dependent output carries a .NET runtime: $runtime"
             exit 1
           fi
-          find "$OUT" -type f \( -name '*.pdb' -o -name '*.dbg' \) -delete
           find "$OUT" -type f -name '*.xml' | while read -r doc; do
             if [ -f "${doc%.xml}.dll" ]; then rm "$doc"; fi
           done
@@ -235,7 +226,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: broiler-writer-${{ matrix.rid }}-${{ matrix.variant }}-${{ env.VERSION }}
-          path: ${{ matrix.variant == 'self-contained' && format('{0}/{1}', env.OUT, matrix.executable) || env.OUT }}
+          path: ${{ env.OUT }}
           if-no-files-found: error
 
   android:
@@ -426,7 +417,6 @@ jobs:
       PUBLISH_LINUX: ${{ inputs.linux }}
       PUBLISH_ANDROID: ${{ inputs.android }}
       PUBLISH_WEB: ${{ inputs.web }}
-      CREATE_DRAFT: ${{ inputs.create_draft }}
 
     steps:
       - name: Check out
@@ -456,5 +446,5 @@ jobs:
 
       - name: Summary
         run: |
-          echo "Product release: $TAG (draft=$CREATE_DRAFT)" >> "$GITHUB_STEP_SUMMARY"
+          echo "Product release draft: $TAG" >> "$GITHUB_STEP_SUMMARY"
           echo "Windows=$PUBLISH_WINDOWS; Linux=$PUBLISH_LINUX; Android=$PUBLISH_ANDROID; Web=$PUBLISH_WEB" >> "$GITHUB_STEP_SUMMARY"
