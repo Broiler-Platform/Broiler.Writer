@@ -43,8 +43,8 @@
     <PackageVersion Include="Broiler.Documents.Pdf.Fonts" Version="0.1.0-preview.40" />
     <PackageVersion Include="Broiler.Documents.Pdf.Images" Version="0.1.0-preview.40" />
     <PackageVersion Include="Broiler.Documents.Rtf" Version="0.1.0-preview.40" />
-    <PackageVersion Include="Broiler.Graphics" Version="0.1.0-preview.20" Condition="'$(UseBroilerUiSource)' != 'true'" />
-    <PackageVersion Include="Broiler.Graphics" Version="0.1.0-preview.19" Condition="'$(UseBroilerUiSource)' == 'true'" />
+    <PackageVersion Include="Broiler.Graphics" Version="0.1.0-preview.24" Condition="'$(UseBroilerUiSource)' != 'true'" />
+    <PackageVersion Include="Broiler.Graphics" Version="0.1.0-preview.24" Condition="'$(UseBroilerUiSource)' == 'true'" />
     <PackageVersion Include="Broiler.Graphics.Linux" Version="0.1.0-preview.20" />
     <PackageVersion Include="Broiler.Graphics.Linux.OpenGL" Version="0.1.0-preview.20" />
     <PackageVersion Include="Broiler.Graphics.WebAssembly" Version="0.1.0-preview.20" />
