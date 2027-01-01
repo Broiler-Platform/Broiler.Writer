@@ -40,6 +40,8 @@ internal sealed unsafe class WindowsControl(IUIAutomationElement element)
 
     public bool HasKeyboard => element.CurrentHasKeyboardFocus;
 
+    public bool IsPassword => element.CurrentIsPassword;
+
     public bool TakesKeyboard => element.CurrentIsKeyboardFocusable;
 
     public int Process => element.CurrentProcessId;
@@ -89,6 +91,20 @@ internal sealed unsafe class WindowsControl(IUIAutomationElement element)
                 yield return new WindowsControl(child);
         }
     }
+
+    /// <summary>All that it gives away of itself: its name, what is said of it, its value and its text.</summary>
+    public string Everything => string.Join(" ", new[] { () => Name, () => Description, () => Value, () => Text, () => SelectedText }.Select(part =>
+    {
+        try
+        {
+            return part();
+        }
+        catch (InvalidOperationException)
+        {
+            // It has none.
+            return string.Empty;
+        }
+    }));
 
     /// <summary>Everything that is in it.</summary>
     public IReadOnlyList<WindowsControl> All => Found(Automation.CreateTrueCondition());

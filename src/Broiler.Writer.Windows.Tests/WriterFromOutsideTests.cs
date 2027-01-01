@@ -17,6 +17,18 @@ public sealed class WriterFromOutsideTests(ITestOutputHelper output) : IDisposab
     /// <summary>A word that is half bold, and the same word three more times, once on the next page.</summary>
     private const string Apples = @"{\rtf1\ansi\deff0{\fonttbl{\f0 Arial;}}\f0\fs24 An ap{\b ple} a day.\par Another apple.\page\par One more apple, and an apple.\par}";
 
+    /// <summary>A PDF that says "Quarterly figures" to whoever knows "open sesame".</summary>
+    private const string LockedPdf =
+        "JVBERi0xLjcKMSAwIG9iago8PCAvVHlwZSAvQ2F0YWxvZyAvUGFnZXMgMiAwIFIgPj4KZW5kb2JqCjIgMCBvYmoKPDwgL1R5cGUgL1BhZ2VzIC9LaWRzIFszIDAgUl0gL0NvdW50IDEgPj4KZW5kb2" +
+        "JqCjMgMCBvYmoKPDwgL1R5cGUgL1BhZ2UgL1BhcmVudCAyIDAgUiAvTWVkaWFCb3ggWzAgMCA2MTIgNzkyXSAvUmVzb3VyY2VzIDw8IC9Gb250IDw8IC9GMSA0IDAgUiA+PiA+PiAvQ29udGVudHMg" +
+        "NSAwIFIgPj4KZW5kb2JqCjQgMCBvYmoKPDwgL1R5cGUgL0ZvbnQgL1N1YnR5cGUgL1R5cGUxIC9CYXNlRm9udCAvSGVsdmV0aWNhIC9FbmNvZGluZyAvV2luQW5zaUVuY29kaW5nID4+CmVuZG9iag" +
+        "o1IDAgb2JqCjw8IC9MZW5ndGggNDggPj4Kc3RyZWFtCgQozHrFTYIEPgwmqXhP6/IbSbvZOrGS19AS1mnYd4T24W1ZEYB3j/JlBu6zFmoKlgplbmRzdHJlYW0KZW5kb2JqCjYgMCBvYmoKPDwgL0Zp" +
+        "bHRlciAvU3RhbmRhcmQgL1YgMiAvUiAzIC9MZW5ndGggMTI4IC9QIC00IC9PIDw4OTUyN0FEQ0FBN0Y5RTI5RTI2QTg2NDlEQUUwRkZCMkU4QUQ1NzAxRjQyNkVGOTM3MEVGOUVDNUY4RDA0QzU5Pi" +
+        "AvVSA8MDgxQTBENzhGRjQ0RDYxMEFCQTg0RTRDQTdFN0E2RUQwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMD4gPj4KZW5kb2JqCnhyZWYKMCA3CjAwMDAwMDAwMDAgNjU1MzUgZiAKMDAw" +
+        "MDAwMDAwOSAwMDAwMCBuIAowMDAwMDAwMDU4IDAwMDAwIG4gCjAwMDAwMDAxMTUgMDAwMDAgbiAKMDAwMDAwMDI0MSAwMDAwMCBuIAowMDAwMDAwMzM4IDAwMDAwIG4gCjAwMDAwMDA0MzYgMDAwMD" +
+        "AgbiAKdHJhaWxlcgo8PCAvU2l6ZSA3IC9Sb290IDEgMCBSIC9FbmNyeXB0IDYgMCBSIC9JRCBbPDAzMEUxOTI0MkYzQTQ1NTA1QjY2NzE3Qzg3OTI5REE4PiA8MDMwRTE5MjQyRjNBNDU1MDVCNjY3" +
+        "MTdDODc5MjlEQTg+XSA+PgpzdGFydHhyZWYKNjQzCiUlRU9GCg==";
+
     private readonly WindowsWriter _writer = new();
 
     public void Dispose()
@@ -143,6 +155,24 @@ public sealed class WriterFromOutsideTests(ITestOutputHelper output) : IDisposab
         _writer.Focus("Document");
     }
 
+    [Fact]
+    public void What_Is_Typed_For_A_Password_Is_Told_To_Nobody()
+    {
+        string file = Path.Combine(_writer.Folder, "locked.pdf");
+        File.WriteAllBytes(file, Convert.FromBase64String(LockedPdf));
+        Open(file);
+        WindowsControl dialog = _writer.Dialog("Password for locked.pdf");
+        WindowsControl field = _writer.Focus("Password");
+        _writer.Type("open sesame");
+        _writer.Press("Shift+Home");
+
+        Assert.True(field.IsPassword);
+        Assert.DoesNotContain(dialog.All, control => control.Everything.Contains("sesame", StringComparison.Ordinal));
+        output.WriteLine(dialog.Describe());
+        _writer.Press("Enter");
+        WindowsWriter.Until(() => _writer.Document.Text, text => text.Contains("Quarterly figures", StringComparison.Ordinal), "The text that the password opens");
+    }
+
     /// <summary>The exit check of M2: everything that Narrator would say is read here.</summary>
     [Fact]
     public void A_Document_Is_Made_Formatted_And_Opened_Again_Without_Seeing_It()
@@ -246,6 +276,50 @@ public sealed class WriterFromOutsideTests(ITestOutputHelper output) : IDisposab
             string heard = reader.Heard();
             output.WriteLine($"{what}: {heard}");
             return heard;
+        }
+    }
+
+    /// <summary>Narrator keeps no record. In newer versions of Windows it copies what it said last, on Narrator+Ctrl+X.</summary>
+    [Fact]
+    public void Narrator_Says_Where_It_Is()
+    {
+        Assert.SkipUnless(Environment.GetEnvironmentVariable("BROILER_NARRATOR") is "1", "Starts Narrator, which is only tried for now.");
+        foreach ((string key, string name) in new[] { (@"QuickStart", "RunQuickStart"), (@"NarratorHome", "AutoStart"), (@"NoRoam", "WinEnterLaunchEnabled") })
+            Microsoft.Win32.Registry.SetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Narrator\" + key, name, 0);
+        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("narrator.exe") { UseShellExecute = true });
+        try
+        {
+            Thread.Sleep(8000);
+            output.WriteLine(WindowsInput.Stack());
+            _writer.Restart();
+            After("the start", () => { });
+            After("typing", () => _writer.Type("Plain and bold"));
+            After("Ctrl+Shift+Left", () => _writer.Press("Ctrl+Shift+Left"));
+            After("Ctrl+B", () => _writer.Press("Ctrl+B"));
+            After("F6", () => _writer.Press("F6"));
+            After("Down", () => _writer.Press("Down"));
+            After("Escape", () => _writer.Press("Escape", "Escape"));
+            After("Ctrl+S", () => _writer.Press("Ctrl+S"));
+            _writer.Picture("narrator");
+            WindowsInput.Press("Insert+Alt+X");
+            Thread.Sleep(2000);
+            output.WriteLine(WindowsInput.Stack());
+            _writer.Picture("narrator-recap");
+        }
+        finally
+        {
+            foreach (System.Diagnostics.Process narrator in System.Diagnostics.Process.GetProcessesByName("Narrator"))
+                narrator.Kill();
+        }
+
+        void After(string what, Action action)
+        {
+            WindowsDesktop.Copied = "(nothing)";
+            action();
+            Thread.Sleep(1800);
+            WindowsInput.Press("Insert+Ctrl+X");
+            Thread.Sleep(600);
+            output.WriteLine($"{what}: {WindowsDesktop.Copied}");
         }
     }
 
