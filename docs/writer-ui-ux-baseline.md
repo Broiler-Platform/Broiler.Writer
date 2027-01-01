@@ -87,7 +87,6 @@ Still open:
 
 | Observation | Where it belongs |
 | --- | --- |
-| A new table has no lines. Nothing is seen of it but the caret, until it is given borders. | Writer, and not on the roadmap yet |
 | Broiler.UI's file picker leaves 46 pixels for the name in a window of 360, and at 651 cuts the line that says what to do. | Broiler.UI |
 | The color dialog has Cancel before OK, where all others have the main button first, and paints its labels in a font and a color that cannot be set. Font, Print and the file picker draw no close button. | Broiler.UI |
 | A list that is open does not show that there is more to scroll to. The Writer's own lists show all they have. | Broiler.UI |
