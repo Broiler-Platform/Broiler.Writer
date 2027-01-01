@@ -170,6 +170,9 @@ internal sealed class WriterApp : IDisposable
 
     /// <summary>The prompt waiting for a document's password, or null when none is.</summary>
     private WriterPasswordPrompt? _passwordPrompt;
+
+    /// <summary>The size of the window that the dialogs are placed for.</summary>
+    private BSize _placedIn;
     private StandardDialog? _importReview;
 
     // The Writer opens files its user chose, so reading their pictures and
@@ -507,6 +510,7 @@ internal sealed class WriterApp : IDisposable
     {
         RunPosted();
         ReportFinishedPrint();
+        WriterDialogs.Follow(_rootWindow, _host.ViewportSize, ref _placedIn);
         return _session.RenderFrame();
     }
 
@@ -515,7 +519,25 @@ internal sealed class WriterApp : IDisposable
     /// </summary>
     internal void RunPosted() => _uiDispatcher.RunPosted();
 
-    public void Dispatch(UiInputEvent input)
+    /// <summary>
+    /// What Back does on a phone: it closes what is in front of the document, as Escape does, be it a dialog, a
+    /// menu or the search, and asks to leave the Writer where there is nothing. It only ever asked to leave, and
+    /// nothing comes of that while a dialog is open.
+    /// </summary>
+    public void GoBack()
+    {
+        if (Take(WriterWindowInput.Escape()))
+            return;
+        if (_searching.Bar.IsOpen)
+            _searching.Bar.Close();
+        else
+            RequestClose();
+    }
+
+    public void Dispatch(UiInputEvent input) => Take(input);
+
+    /// <returns>Whether something answered it.</returns>
+    private bool Take(UiInputEvent input)
     {
         input = WriterKeyNames.Normalize(input);
         _tooltip.Track(input);
@@ -523,19 +545,19 @@ internal sealed class WriterApp : IDisposable
         if (!IsDialogOpen && !IsMenuOpen && HandleZoomShortcut(input))
         {
             _host.RequestInvalidate();
-            return;
+            return true;
         }
 
         if (AcceptsShortcuts && HandleFormattingCodesShortcut(input))
         {
             _host.RequestInvalidate();
-            return;
+            return true;
         }
 
         if (HandleShortcut(input) || AcceptsShortcuts && (_searching.HandleKey(input) || HandleToggleKey(input)))
         {
             _host.RequestInvalidate();
-            return;
+            return true;
         }
 
         if (input.Kind == UiInputEventKind.KeyboardKey && AcceptsShortcuts &&
@@ -543,15 +565,17 @@ internal sealed class WriterApp : IDisposable
         {
             ShowPrintDialog();
             _host.RequestInvalidate();
-            return;
+            return true;
         }
 
         if (_session.FocusedElement == _editor && WriterTables.HandleTab(_editor, input))
-            return;
-        if (_textFocus.HandleClosedMenuKey(input) || WriterWindowInput.Dispatch(_session, input))
+            return true;
+        bool isTaken = _textFocus.HandleClosedMenuKey(input) || WriterWindowInput.Dispatch(_session, input);
+        if (isTaken)
             _host.RequestInvalidate();
 
         _textFocus.ReturnAfter(input);
+        return isTaken;
     }
 
     /// <summary>
@@ -752,7 +776,7 @@ internal sealed class WriterApp : IDisposable
 
     private void ShowProblemDetails(WriterProblem problem)
     {
-        WriterNotes.CreateProblemDialog(problem).ShowModal(_rootWindow, GetFontDialogPlacement());
+        WriterDialogs.Show(WriterNotes.CreateProblemDialog(problem), _rootWindow, _host.ViewportSize);
         RefreshUi();
     }
 
@@ -1221,7 +1245,7 @@ internal sealed class WriterApp : IDisposable
                 OpenDocument(e.Result.Value);
         };
 
-        dialog.ShowOpenModal(_rootWindow, GetDialogPlacement());
+        dialog.ShowOpenModal(_rootWindow, WriterDialogs.Place(dialog, _host.ViewportSize));
         FocusFileName(dialog);
         _lastAction = "Open document";
         RefreshUi();
@@ -1268,7 +1292,9 @@ internal sealed class WriterApp : IDisposable
         var dialog = new StandardFileDialog
         {
             Mode = UiFileDialogMode.Save,
-            CurrentDirectory = _folders.ForDocuments(_currentDocumentPath),
+            // The folder that was chosen a moment ago, where there is one.
+            CurrentDirectory = Path.GetDirectoryName(name) is { Length: > 0 } folder && Directory.Exists(folder)
+                ? folder : _folders.ForDocuments(_currentDocumentPath),
             FileName = fileName,
             PreferredSize = FileDialogPreferredSize,
         };
@@ -1277,13 +1303,15 @@ internal sealed class WriterApp : IDisposable
             GetFileTypeFilterIndex(_saveDocumentFileFilters, extension ?? _currentDocumentPath));
         dialog.ResultCompleted += (_, e) =>
         {
-            if (e.Result.Kind == UiDialogResultKind.Accepted && !string.IsNullOrWhiteSpace(e.Result.Value))
-                SaveDocumentAs(e.Result.Value, completed);
-            else
+            if (e.Result.Kind != UiDialogResultKind.Accepted || string.IsNullOrWhiteSpace(e.Result.Value))
                 completed(false);
+            else if (ReplacesAnotherFile(e.Result.Value) is { } other)
+                ConfirmReplacing(other, completed);
+            else
+                SaveDocumentAs(e.Result.Value, completed);
         };
 
-        dialog.ShowSaveModal(_rootWindow, GetDialogPlacement());
+        dialog.ShowSaveModal(_rootWindow, WriterDialogs.Place(dialog, _host.ViewportSize));
         FocusFileName(dialog);
         _lastAction = "Save document as";
         RefreshUi();
@@ -1335,6 +1363,50 @@ internal sealed class WriterApp : IDisposable
         }
 
         RefreshUi();
+    }
+
+    /// <summary>The file a save under a name would replace, if there is one that is not the document's own.</summary>
+    private string? ReplacesAnotherFile(string name)
+    {
+        try
+        {
+            string path = ResolveDocumentPath(name);
+            StringComparison comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            return File.Exists(path) && !path.Equals(_currentDocumentPath, comparison) ? path : null;
+        }
+        catch (Exception ex) when (IsFileOperationException(ex))
+        {
+            // The save comes across the same thing, and says what it is.
+            return null;
+        }
+    }
+
+    /// <summary>Asks before a save takes the place of another file, which nothing would bring back.</summary>
+    private void ConfirmReplacing(string path, Action<bool> completed)
+    {
+        StandardDialog dialog = WriterDialogs.Create("Replace a file");
+        string directory = Path.GetDirectoryName(path)!;
+        string folder = Path.GetFileName(directory) is { Length: > 0 } name ? name : directory;
+        dialog.ResultCompleted += (_, e) =>
+        {
+            if (e.Result.Kind == UiDialogResultKind.Accepted)
+                SaveDocumentAs(path, completed);
+            else if (e.Result.Kind == UiDialogResultKind.Rejected)
+                ShowSaveDialog(completed, path, Path.GetExtension(path));
+            else
+                completed(false);
+        };
+        WriterDialogs.Show(dialog, new WriterForm(Path.GetFileName(path),
+            $"There is already a file with this name in {folder}. If you replace it, what is in it now is lost.", [],
+            [Answer("Choose another name", () => dialog.Reject()), Answer("Replace", () => dialog.Accept()), Answer("Cancel", () => dialog.Cancel())]),
+            _rootWindow, _host.ViewportSize, WriterDialogs.QuestionWidth);
+
+        static StandardButton Answer(string text, Action action)
+        {
+            var button = new StandardButton { Text = text };
+            button.Clicked += (_, _) => action();
+            return button;
+        }
     }
 
     private void SaveDocumentAs(string path, Action<bool> completed)
@@ -1408,7 +1480,7 @@ internal sealed class WriterApp : IDisposable
                 cancel();
             }
         };
-        dialog.ShowModal(_rootWindow, GetFontDialogPlacement());
+        WriterDialogs.Show(dialog, _rootWindow, _host.ViewportSize);
         RefreshUi();
     }
 
@@ -1458,7 +1530,7 @@ internal sealed class WriterApp : IDisposable
                 InsertPicture(e.Result.Value);
         };
 
-        dialog.ShowOpenModal(_rootWindow, GetDialogPlacement());
+        dialog.ShowOpenModal(_rootWindow, WriterDialogs.Place(dialog, _host.ViewportSize));
         FocusFileName(dialog);
         _lastAction = "Insert picture";
         RefreshUi();
@@ -1569,8 +1641,6 @@ internal sealed class WriterApp : IDisposable
             Underline = _editor.GetCommandState(RichEditCommand.Underline).IsToggled,
             Strikethrough = _editor.GetCommandState(RichEditCommand.Strikethrough).IsToggled,
             SampleText = "Broiler Writer font preview",
-            TitleFont = new BFontStyle("Segoe UI", 14, BFontWeight.SemiBold),
-            LabelFont = new BFontStyle("Segoe UI", 13),
         };
         dialog.ResultCompleted += (_, e) =>
         {
@@ -1579,7 +1649,8 @@ internal sealed class WriterApp : IDisposable
         };
 
         WriterAccessibleNames.Apply(dialog);
-        dialog.ShowFontModal(_rootWindow, GetFontDialogPlacement());
+        WriterDialogs.Style(dialog);
+        dialog.ShowFontModal(_rootWindow, WriterDialogs.Place(dialog, _host.ViewportSize));
         _lastAction = "Font dialog";
         RefreshUi();
     }
@@ -1635,7 +1706,7 @@ internal sealed class WriterApp : IDisposable
         }
 
         StandardDialog dialog = WriterNotes.CreateDialog(_lastReadFileName, _lastReadDiagnostics);
-        dialog.ShowModal(_rootWindow, GetFontDialogPlacement());
+        WriterDialogs.Show(dialog, _rootWindow, _host.ViewportSize);
         _lastAction = "Notes for " + _lastReadFileName;
         RefreshUi();
     }
@@ -1646,14 +1717,14 @@ internal sealed class WriterApp : IDisposable
             return;
 
         StandardDialog dialog = WriterNotes.CreateDialog("saving " + save.Name, save.Notes);
-        dialog.ShowModal(_rootWindow, GetFontDialogPlacement());
+        WriterDialogs.Show(dialog, _rootWindow, _host.ViewportSize);
         RefreshUi();
     }
 
     private void ShowEditingViewNotes()
     {
         StandardDialog dialog = WriterNotes.CreateViewDialog(_editor.Document, _editor.ShowHiddenText, IsPaginationEnabled);
-        dialog.ShowModal(_rootWindow, GetFontDialogPlacement());
+        WriterDialogs.Show(dialog, _rootWindow, _host.ViewportSize);
         RefreshUi();
     }
 
@@ -1680,7 +1751,8 @@ internal sealed class WriterApp : IDisposable
         Task<UiPrintResult> printing;
         try
         {
-            printing = UiPrintDialog.PrintAsync(_printHost, document, CreatePrintDialog, _rootWindow, GetPrintDialogPlacement());
+            printing = UiPrintDialog.PrintAsync(_printHost, document, CreatePrintDialog, _rootWindow,
+                StandardDialogPlacement.Center(_host.ViewportSize, PrintDialogPreferredSize));
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
@@ -1703,10 +1775,9 @@ internal sealed class WriterApp : IDisposable
         var dialog = new StandardPrintDialog
         {
             PreferredSize = PrintDialogPreferredSize,
-            TitleFont = new BFontStyle("Segoe UI", 14, BFontWeight.SemiBold),
-            LabelFont = new BFontStyle("Segoe UI", 13),
         };
         WriterAccessibleNames.Apply(dialog);
+        WriterDialogs.Style(dialog);
         return dialog;
     }
 
@@ -1747,49 +1818,10 @@ internal sealed class WriterApp : IDisposable
     private void FailPrint(string message) =>
         ShowProblem(new WriterProblem(WriterTask.Print, "Could not print: " + message) { Retry = ShowPrintDialog });
 
-    private BRect GetPrintDialogPlacement()
-    {
-        BSize viewport = _host.ViewportSize;
-        double width = PrintDialogPreferredSize.Width;
-        double height = PrintDialogPreferredSize.Height;
-        double x = Math.Max(12, (viewport.Width - width) / 2);
-        double y = Math.Max(42, (viewport.Height - height) / 2);
-        return new BRect(x, y, Math.Min(width, Math.Max(420, viewport.Width - 24)), Math.Min(height, Math.Max(320, viewport.Height - 64)));
-    }
-
     private void ShowAbout()
     {
         FocusEditor();
         WriterAbout.Show(_rootWindow, _host.ViewportSize, typeof(WriterApp).Assembly, _openUrl);
-    }
-
-    private BRect GetDialogPlacement()
-    {
-        BSize viewport = _host.ViewportSize;
-        double width = FileDialogPreferredSize.Width;
-        double height = FileDialogPreferredSize.Height;
-        double x = Math.Max(12, (viewport.Width - width) / 2);
-        double y = Math.Max(42, (viewport.Height - height) / 2);
-        return new BRect(x, y, Math.Min(width, Math.Max(280, viewport.Width - 24)), Math.Min(height, Math.Max(180, viewport.Height - 64)));
-    }
-
-    private BRect GetFontDialogPlacement()
-    {
-        BSize viewport = _host.ViewportSize;
-        double width = FontDialogPreferredSize.Width;
-        double height = FontDialogPreferredSize.Height;
-        double x = Math.Max(12, (viewport.Width - width) / 2);
-        double y = Math.Max(72, (viewport.Height - height) / 2);
-        return new BRect(x, y, Math.Min(width, Math.Max(320, viewport.Width - 24)), Math.Min(height, Math.Max(220, viewport.Height - 84)));
-    }
-
-    private BRect GetPasswordDialogPlacement()
-    {
-        BSize viewport = _host.ViewportSize;
-        BSize preferred = WriterPasswordPrompt.PreferredSize;
-        double x = Math.Max(12, (viewport.Width - preferred.Width) / 2);
-        double y = Math.Max(72, (viewport.Height - preferred.Height) / 2);
-        return new BRect(x, y, Math.Min(preferred.Width, Math.Max(320, viewport.Width - 24)), Math.Min(preferred.Height, Math.Max(180, viewport.Height - 84)));
     }
 
     /// <summary>
@@ -1800,6 +1832,7 @@ internal sealed class WriterApp : IDisposable
     private void FocusFileName(StandardFileDialog dialog)
     {
         WriterAccessibleNames.Apply(dialog);
+        WriterDialogs.Style(dialog);
         if (_compactMode)
             return;
 
@@ -1887,7 +1920,7 @@ internal sealed class WriterApp : IDisposable
             }
             RefreshUi();
         };
-        dialog.ShowModal(_rootWindow, GetFontDialogPlacement());
+        WriterDialogs.Show(dialog, _rootWindow, _host.ViewportSize);
         RefreshUi();
         return true;
     }
@@ -1991,8 +2024,7 @@ internal sealed class WriterApp : IDisposable
 
         _passwordPrompt = prompt;
         _lastAction = "Password needed to open " + fileName;
-        prompt.Dialog.ShowModal(_rootWindow, GetPasswordDialogPlacement());
-        prompt.Focus();
+        prompt.Show(_rootWindow, _host.ViewportSize);
     }
 
     private void ReadWithPassword(

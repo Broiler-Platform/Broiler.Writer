@@ -5,9 +5,7 @@ using System.Linq;
 using System.Text.RegularExpressions;
 using Broiler.Documents.Model;
 using Broiler.Graphics.Geometry;
-using Broiler.UI;
 using Broiler.UI.Button.Standard;
-using Broiler.UI.Edit.Standard;
 using Broiler.UI.Label.Standard;
 using Broiler.UI.Menu;
 using Broiler.UI.RichEdit;
@@ -42,22 +40,15 @@ internal static partial class WriterFormattingDialog
             dispatcher.Add(new StandardCommand(command, () => dispatch(open), () => !editor.IsReadOnly && editor.IsEnabled));
         }
 
-        void ShowRunningMenu(bool rich)
-        {
-            PageForm(owner(), viewport(), editor, "Headers and footers",
-                "Choose the page variant and band to edit.",
-                [("Page variant (default, first, even)", "default"), ("Band (header or footer)", "header")],
-                (document, selection, values) =>
-                {
-                    if (!Enum.TryParse(values[0], true, out PageSelection variant) || !Enum.IsDefined(variant) ||
-                        values[1].ToLowerInvariant() is not ("header" or "footer"))
-                        return "Choose a valid page variant and band.";
-                    dispatch(() => ShowRunningBand(owner(), viewport(), editor, variant,
-                        values[1].Equals("header", StringComparison.OrdinalIgnoreCase), rich));
-                    return null;
-                }, openAfterAccept: true);
-        }
+        void ShowRunningMenu(bool rich) => ShowForm(owner(), viewport(), editor, "Headers and footers", "",
+            [Pages("default"), HeaderOrFooter], (_, _, _) => null, action: "Edit",
+            afterwards: values => dispatch(() => ShowRunningBand(owner(), viewport(), editor, Enum.Parse<PageSelection>(values[0], true), values[1] == "header", rich)));
     }
+
+    private static WriterFormField Pages(string word) =>
+        WriterFormField.Choice("Pages", word, ("default", "Every page"), ("first", "First page, if different"), ("even", "Even pages, if different"));
+
+    private static WriterFormField HeaderOrFooter => WriterFormField.Choice("Part of the page", "header", ("header", "Header"), ("footer", "Footer"));
 
     private static void ShowPageSetup(UiWindow owner, BSize viewport, UiRichEdit editor, bool sectionOnly = false)
     {
@@ -66,26 +57,33 @@ internal static partial class WriterFormattingDialog
         DocumentSection? section = sectionOnly ? DocumentSection.Containing(snapshot.Sections, index) : null;
         PageGeometry original = section?.Page ?? snapshot.PageGeometry ?? PageGeometry.A4;
         string title = sectionOnly ? "Section page setup" : "Page setup";
-        RichTextRange originalSelection = editor.Selection;
         var initial = new PageSetupOptions(new BSize(original.Width, original.Height),
             new BPageMargins(original.MarginLeft, original.MarginTop, original.MarginRight, original.MarginBottom),
             original.HeaderDistance, original.FooterDistance, section?.ColumnCount ?? original.ColumnCount,
             section?.ColumnGap ?? original.ColumnGap);
-        StandardPageSetupDialog.Show(owner, viewport, title, initial, options =>
-        {
-            if (!ReferenceEquals(snapshot, editor.Document) || originalSelection != editor.Selection)
-                return "The document or selection changed. Reopen the dialog.";
-
-            Apply(snapshot, original with
+        ShowForm(owner, viewport, editor, title, "Sizes are in points. An inch has 72 of them.",
+            [
+                new("Width and height of the paper", PointsText(initial.PaperSize.Width, initial.PaperSize.Height)),
+                WriterFormField.Choice("Orientation", initial.PaperSize.Width > initial.PaperSize.Height ? "landscape" : "portrait",
+                    ("portrait", "Portrait"), ("landscape", "Landscape")),
+                new("Margins at the left, right, top and bottom", PointsText(initial.Margins.Left, initial.Margins.Right, initial.Margins.Top, initial.Margins.Bottom)),
+                new("Header and footer, from the edge of the paper", PointsText(initial.HeaderDistance, initial.FooterDistance)),
+                new("Number of columns, and the gap between them", PointsText(initial.ColumnCount, initial.ColumnGap)),
+            ],
+            (_, _, fields) =>
             {
-                Width = options.PaperSize.Width, Height = options.PaperSize.Height,
-                MarginLeft = options.Margins.Left, MarginRight = options.Margins.Right,
-                MarginTop = options.Margins.Top, MarginBottom = options.Margins.Bottom,
-                HeaderDistance = options.HeaderDistance, FooterDistance = options.FooterDistance,
-                ColumnCount = options.ColumnCount, ColumnGap = options.ColumnGap,
+                if (ReadPageSetup(fields, out PageSetupOptions? options) is { } refusal)
+                    return refusal;
+                Apply(snapshot, original with
+                {
+                    Width = options!.PaperSize.Width, Height = options.PaperSize.Height,
+                    MarginLeft = options.Margins.Left, MarginRight = options.Margins.Right,
+                    MarginTop = options.Margins.Top, MarginBottom = options.Margins.Bottom,
+                    HeaderDistance = options.HeaderDistance, FooterDistance = options.FooterDistance,
+                    ColumnCount = options.ColumnCount, ColumnGap = options.ColumnGap,
+                });
+                return null;
             });
-            return null;
-        }, canClose: !OperatingSystem.IsBrowser());
 
         void Apply(RichTextDocument document, PageGeometry page)
         {
@@ -100,35 +98,66 @@ internal static partial class WriterFormattingDialog
         }
     }
 
+    private static WriterRefusal? ReadPageSetup(string[] fields, out PageSetupOptions? options)
+    {
+        options = null;
+        if (!Numbers(fields[0], 2, out double[] paper) || paper.Any(value => value < 36))
+            return new("The paper has two sizes from 36 to 20000, such as 595, 842.", 0);
+        if (!Numbers(fields[2], 4, out double[] margins))
+            return new("There are four margins, such as 72, 72, 72, 72.", 2);
+        if (!Numbers(fields[3], 2, out double[] distances))
+            return new("These are two distances, such as 36, 36.", 3);
+        if (!Columns(fields[4], out int count, out double gap))
+            return new("These are 1 to 16 columns and a gap, such as 2, 18.", 4);
+
+        // The paper is turned to what was chosen, whichever way round its sizes are written.
+        bool isLandscape = fields[1] == "landscape";
+        double width = isLandscape ? paper.Max() : paper.Min();
+        double height = isLandscape ? paper.Min() : paper.Max();
+        if (margins[0] + margins[1] >= width || margins[2] + margins[3] >= height)
+            return new("The margins leave no room for the text.", 2);
+        if (margins[0] + margins[1] + (gap * (count - 1)) >= width)
+            return new("The gaps between the columns leave no room for the text.", 4);
+        if (distances[0] > margins[2] || distances[1] > margins[3])
+            return new("The header and the footer have to be inside the margins.", 3);
+
+        options = new PageSetupOptions(new BSize(width, height),
+            new BPageMargins(margins[0], margins[2], margins[1], margins[3]), distances[0], distances[1], count, gap);
+        return null;
+    }
+
     private static void ShowSection(UiWindow owner, BSize viewport, UiRichEdit editor, bool split)
     {
         RichTextDocument document = editor.Document;
         int index = document.ParagraphIndexAt(editor.Selection.Start);
         DocumentSection? existing = DocumentSection.Containing(document.Sections, index);
         PageGeometry page = existing?.Page ?? document.PageGeometry ?? PageGeometry.A4;
-        PageForm(owner, viewport, editor, split ? "Insert section break" : "Section properties",
-            split ? "The new section starts at the current paragraph." : "These settings apply to the section at the caret.",
+        ShowForm(owner, viewport, editor, split ? "Insert section break" : "Section properties",
+            split ? "The new section starts with the paragraph at the caret." : "This is for the section at the caret.",
             [
-                ("Break (continuous, nextPage, nextColumn, oddPage, evenPage)", split ? "nextPage" : existing?.BreakType.ToString() ?? "continuous"),
-                ("Columns and gap in points", PointsText(existing?.ColumnCount ?? page.ColumnCount, existing?.ColumnGap ?? page.ColumnGap)),
-                ("Page numbering start (continue or a number)", split ? "continue" : existing?.PageNumberStart?.ToString(CultureInfo.InvariantCulture) ?? "continue"),
-                ("Number format (decimal, upperRoman, lowerRoman, upperLetter, lowerLetter)", existing?.PageNumberFormat?.ToString() ?? "decimal"),
+                WriterFormField.Choice("Where it starts", split ? "NextPage" : existing?.BreakType.ToString() ?? "Continuous",
+                    ("Continuous", "On the same page"), ("NextPage", "On the next page"), ("NextColumn", "In the next column"),
+                    ("OddPage", "On the next odd page"), ("EvenPage", "On the next even page")),
+                new("Number of columns, and the gap between them in points", PointsText(existing?.ColumnCount ?? page.ColumnCount, existing?.ColumnGap ?? page.ColumnGap)),
+                new("Number of its first page, or continue", split ? "continue" : existing?.PageNumberStart?.ToString(CultureInfo.InvariantCulture) ?? "continue"),
+                WriterFormField.Choice("Page numbers", existing?.PageNumberFormat?.ToString() ?? "Decimal", [.. NumberFormats]),
             ], (snapshot, selection, fields) =>
             {
-                if (!Enum.TryParse(fields[0], true, out SectionBreakType kind) || !Enum.IsDefined(kind) ||
-                    !Columns(fields[1], out int columns, out double gap) || gap * (columns - 1) >= page.ContentWidth ||
-                    !Enum.TryParse(fields[3], true, out ListNumberFormat format) ||
-                    format is not (ListNumberFormat.Decimal or ListNumberFormat.UpperRoman or ListNumberFormat.LowerRoman or ListNumberFormat.UpperLetter or ListNumberFormat.LowerLetter))
-                    return "Check the break type, columns, and number format.";
+                var kind = Enum.Parse<SectionBreakType>(fields[0], true);
+                var format = Enum.Parse<ListNumberFormat>(fields[3], true);
+                if (!Columns(fields[1], out int columns, out double gap))
+                    return new("These are 1 to 16 columns and a gap, such as 2, 18.", 1);
+                if (gap * (columns - 1) >= page.ContentWidth)
+                    return new("The gaps between the columns leave no room for the text.", 1);
                 int? restart = null;
                 if (!fields[2].Equals("continue", StringComparison.OrdinalIgnoreCase))
                 {
                     if (!int.TryParse(fields[2], NumberStyles.None, CultureInfo.InvariantCulture, out int start) || start is < 1 or > 1_000_000)
-                        return "Enter a positive page number or continue.";
+                        return new("The number is a whole one from 1 to 1000000. Continue goes on from the page before.", 2);
                     restart = start;
                 }
                 if (split && snapshot.Tables.Any(table => index > table.ParagraphIndex && index < table.ParagraphEnd))
-                    return "Start the section before or after the table.";
+                    return new("A section cannot start inside of a table. Put the caret before or after it.");
                 IReadOnlyList<DocumentSection> sections = EditSection(snapshot, index, split, columns, gap, kind, restart, format);
                 editor.ApplyPageStructure(snapshot.PageGeometry, sections, snapshot.RunningContent);
                 return null;
@@ -193,10 +222,10 @@ internal static partial class WriterFormattingDialog
             return;
         }
         string template = string.Concat(band.SelectMany(paragraph => BandText(paragraph)));
-        PageForm(owner, viewport, editor, title, running.IsLinked(variant, header)
-                ? "Linked to the previous section. Applying changes makes a local band."
-                : "Fields include {page}, {pages}, and {style:Style name}.",
-            [("Band text", template)], (snapshot, selection, values) =>
+        ShowForm(owner, viewport, editor, title, (running.IsLinked(variant, header)
+                ? "This is the one of the section before. Changed here, it becomes one of its own. " : "") +
+                "{page} is the number of the page, {pages} how many there are, and {style:Name} the last text in that style.",
+            [new("Text", template)], (snapshot, selection, values) =>
             {
                 if (values[0] == template)
                     return null;
@@ -204,12 +233,12 @@ internal static partial class WriterFormattingDialog
                 {
                     string name = match.Groups[1].Value.Trim();
                     if (name.Contains('"') || snapshot.FindNamedStyle(name) is null)
-                        return $"Choose an existing named paragraph style for {match.Value}.";
+                        return new($"There is no paragraph style called “{name}”.", 0);
                 }
                 IReadOnlyList<RichTextParagraph> paragraphs = values[0].Length == 0 ? [] : [ParseRunningBand(values[0], snapshot)];
                 ApplyBand(paragraphs, [], []);
                 return null;
-            }, preserveWhitespace: true);
+            }, keepSpaces: true);
 
         void ApplyBand(IReadOnlyList<RichTextParagraph> paragraphs, IReadOnlyList<DocumentShape> newShapes, IReadOnlyList<DocumentTable> newTables)
         {
@@ -222,20 +251,18 @@ internal static partial class WriterFormattingDialog
     }
 
     private static void ShowRunningLink(UiWindow owner, BSize viewport, UiRichEdit editor) =>
-        PageForm(owner, viewport, editor, "Link header or footer", "Choose the band to link to the preceding section or make local.",
-            [("Page variant (default, first, even)", "default"), ("Band (header or footer)", "header"),
-             ("Action (link or unlink)", "link")], (document, selection, values) =>
+        ShowForm(owner, viewport, editor, "Link header or footer", "A section can use the header or footer of the section before it, or have one of its own.",
+            [Pages("default"), HeaderOrFooter,
+             WriterFormField.Choice("What it shows", "link", ("link", "The one of the section before"), ("unlink", "One of its own"))],
+            (document, selection, values) =>
             {
-                if (!Enum.TryParse(values[0], true, out PageSelection variant) || !Enum.IsDefined(variant) ||
-                    values[1].ToLowerInvariant() is not ("header" or "footer") ||
-                    values[2].ToLowerInvariant() is not ("link" or "unlink"))
-                    return "Choose a page variant, band, and action.";
-                bool header = values[1].Equals("header", StringComparison.OrdinalIgnoreCase);
-                bool link = values[2].Equals("link", StringComparison.OrdinalIgnoreCase);
+                var variant = Enum.Parse<PageSelection>(values[0], true);
+                bool header = values[1] == "header";
+                bool link = values[2] == "link";
                 int index = document.ParagraphIndexAt(selection.Start);
                 DocumentSection? section = DocumentSection.Containing(document.Sections, index);
                 if (section is null || section.ParagraphIndex == 0)
-                    return "Place the caret in a section after the first one.";
+                    return new("There is no section before this one. Put the caret in a later one.");
 
                 RunningContent running = section.RunningContent ?? document.RunningContent;
                 if (link == running.IsLinked(variant, header))
@@ -248,7 +275,7 @@ internal static partial class WriterFormattingDialog
                     int count = header ? resolved.Header(variant).Count + resolved.HeaderShapes(variant).Count
                         : resolved.Footer(variant).Count + resolved.FooterShapes(variant).Count;
                     if (count == 0)
-                        return "The preceding section has no band for this page variant.";
+                        return new("The section before has none for these pages.", 0);
                 }
 
                 RunningContent updated = header ? running.WithHeader(variant, resolved.Header(variant),
@@ -281,13 +308,11 @@ internal static partial class WriterFormattingDialog
         var input = new StandardRichEdit { Document = band, PaddingX = 12, PaddingY = 8 };
         if (body is StandardRichEdit rich)
             input.Font = rich.Font;
-        var message = new StandardLabel { Text = "Edit and format the running text." };
-        var dialog = Create(title, 350);
-        dialog.AddChild(new WriterDialogFields([message, input],
-            [Format("Bold", RichEditCommand.Bold), Format("Italic", RichEditCommand.Italic),
-             Format("Underline", RichEditCommand.Underline), Button("Apply", Submit), Button("Cancel", () => dialog.Cancel())],
-            stretchRow: input));
-        Show(dialog, owner, viewport, input);
+        StandardDialog dialog = WriterDialogs.Create(title);
+        WriterForm form = null!;
+        form = new WriterForm("", "", [("Text", input)], [Button("Apply", Submit), Button("Cancel", () => dialog.Cancel())],
+            Format("Bold", RichEditCommand.Bold), Format("Italic", RichEditCommand.Italic), Format("Underline", RichEditCommand.Underline));
+        WriterDialogs.Show(dialog, form, owner, viewport, height: 350);
 
         StandardButton Format(string name, RichEditCommand command) => Button(name, () =>
         {
@@ -299,9 +324,10 @@ internal static partial class WriterFormattingDialog
         {
             if (!ReferenceEquals(before, body.Document) || selection != body.Selection)
             {
-                message.Text = "The document or selection changed. Reopen the dialog.";
+                form.Refuse(Changed);
                 return;
             }
+
             if (!ReferenceEquals(band, input.Document))
                 apply(input.Document);
             dialog.Accept();
@@ -348,25 +374,29 @@ internal static partial class WriterFormattingDialog
     }
 
     private static void ShowPagination(UiWindow owner, BSize viewport, UiRichEdit editor) =>
-        PageForm(owner, viewport, editor, "Paragraph pagination", "Blank fields leave selected paragraphs unchanged.",
-            [("Keep with next (yes or no)", ""), ("Keep lines together (yes or no)", ""),
-             ("Widow and orphan lines (default or two counts)", ""), ("Break before (none, page, column, soft)", "")],
+        ShowForm(owner, viewport, editor, "Paragraph pagination", "What is unchanged or empty stays as it is in each paragraph.",
+            [
+                WriterFormField.YesOrNo("Keep on one page with the next paragraph"),
+                WriterFormField.YesOrNo("Keep its lines on one page"),
+                new("Fewest lines at the top and the bottom of a page, such as 2, 2, or default", ""),
+                WriterFormField.Choice("Starts on", "", ("", "Unchanged"), ("none", "The same page"), ("page", "A new page"),
+                    ("column", "A new column"), ("soft", "A new page, as last laid out")),
+            ],
             (document, selection, fields) =>
             {
-                if (!Flag(fields[0], out bool? keepNext) || !Flag(fields[1], out bool? keepTogether))
-                    return "Use yes or no for keep settings.";
+                _ = Flag(fields[0], out bool? keepNext);
+                _ = Flag(fields[1], out bool? keepTogether);
                 bool setLines = fields[2].Length > 0;
                 int? widow = null, orphan = null;
                 if (setLines && !fields[2].Equals("default", StringComparison.OrdinalIgnoreCase))
                 {
                     if (!Numbers(fields[2], 2, out double[] counts) || counts.Any(value => value > 20 || value != Math.Truncate(value)))
-                        return "Enter two whole line counts between 0 and 20, or default.";
+                        return new("These are two whole numbers from 0 to 20, such as 2, 2, or default.", 2);
                     widow = (int)counts[0];
                     orphan = (int)counts[1];
                 }
-                string before = fields[3].ToLowerInvariant();
-                if (before is not ("" or "none" or "page" or "column" or "soft"))
-                    return "Choose none, page, column, or soft.";
+
+                string before = fields[3];
                 if (before == "soft")
                 {
                     int first = document.ParagraphIndexAt(selection.Start);
@@ -376,7 +406,7 @@ internal static partial class WriterFormattingDialog
                         document.Tables.Any(table => index >= table.ParagraphIndex && index < table.ParagraphEnd &&
                             !table.CanAnchorSoftBreak(index)) ||
                         DocumentSection.Containing(document.Sections, index)?.Hidden == true))
-                        return "Choose nonempty body text or the first paragraph of a table row that can start a page.";
+                        return new("A page can only start with a paragraph that has text, or with the first one of a table row.", 3);
                 }
                 var delta = new ParagraphStyleDelta
                 {
@@ -389,45 +419,6 @@ internal static partial class WriterFormattingDialog
                     editor.ApplyParagraphStyleRange(selection, delta, selection);
                 return null;
             });
-
-    private static void PageForm(UiWindow owner, BSize viewport, UiRichEdit editor, string title, string description,
-        (string Label, string Value)[] fields, Func<RichTextDocument, RichTextRange, string[], string?> apply,
-        bool openAfterAccept = false, bool preserveWhitespace = false)
-    {
-        RichTextDocument document = editor.Document;
-        RichTextRange selection = editor.Selection;
-        var message = new StandardLabel { Text = description };
-        var rows = new List<UiElement> { message };
-        var inputs = new List<StandardEdit>();
-        var dialog = Create(title, 110 + fields.Length * 67);
-        foreach ((string label, string value) in fields)
-        {
-            var input = new StandardEdit { Text = value };
-            rows.Add(new StandardLabel { Text = label });
-            rows.Add(input);
-            inputs.Add(input);
-        }
-        dialog.AddChild(new WriterDialogFields(rows.ToArray(), [Button(openAfterAccept ? "Edit" : "Apply", Submit), Button("Cancel", () => dialog.Cancel())]));
-        Show(dialog, owner, viewport, inputs[0]);
-
-        void Submit()
-        {
-            if (!ReferenceEquals(document, editor.Document) || selection != editor.Selection)
-            {
-                message.Text = "The document or selection changed. Reopen the dialog.";
-                return;
-            }
-            string[] values = inputs.Select(input => preserveWhitespace ? input.Text : input.Text.Trim()).ToArray();
-            if (openAfterAccept && Enum.TryParse(values[0], true, out PageSelection variant) && Enum.IsDefined(variant) &&
-                values[1].ToLowerInvariant() is "header" or "footer")
-                dialog.Accept();
-            string? error = apply(document, selection, values);
-            if (error is not null)
-                message.Text = error;
-            else if (!openAfterAccept)
-                dialog.Accept();
-        }
-    }
 
     private static string PointsText(params double[] numbers) =>
         string.Join(", ", numbers.Select(number => number.ToString("0.###", CultureInfo.InvariantCulture)));

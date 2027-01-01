@@ -81,6 +81,7 @@
     <PackageVersion Include="Broiler.UI.PrintDialog.Standard" Version="0.1.0-preview.37" />
     <PackageVersion Include="Broiler.UI.RichEdit" Version="0.1.0-preview.37" />
     <PackageVersion Include="Broiler.UI.RichEdit.Standard" Version="0.1.0-preview.37" />
+    <PackageVersion Include="Broiler.UI.ScrollView.Standard" Version="0.1.0-preview.37" />
     <PackageVersion Include="Broiler.UI.Splitter.Standard" Version="0.1.0-preview.37" />
     <PackageVersion Include="Broiler.UI.Toolbar.Standard" Version="0.1.0-preview.37" />
     <PackageVersion Include="Broiler.UI.Tooltip.Standard" Version="0.1.0-preview.37" />

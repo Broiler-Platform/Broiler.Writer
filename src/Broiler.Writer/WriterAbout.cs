@@ -40,6 +40,7 @@ public static class WriterAbout
             // software rasterization in the browser. OK and Escape still dismiss it.
             dialog.CanClose = false;
         }
+        WriterDialogs.Style(dialog);
         dialog.Picture = Artwork.Value;
         dialog.PreferredSize = new BSize(820, 420);
         dialog.PictureAltText = "Broiler chicken writing at a desk";
@@ -57,11 +58,7 @@ public static class WriterAbout
             }
         };
 
-        double width = Math.Min(dialog.PreferredSize.Width, Math.Max(0, viewport.Width - 32));
-        double height = Math.Min(dialog.PreferredSize.Height, Math.Max(0, viewport.Height - 32));
-        _ = dialog.ShowModal(owner, new BRect(
-            Math.Max(0, (viewport.Width - width) / 2),
-            Math.Max(0, (viewport.Height - height) / 2), width, height));
+        _ = dialog.ShowModal(owner, WriterDialogs.Place(dialog, viewport));
     }
 
     internal static void OpenDesktopUrl(Uri url)

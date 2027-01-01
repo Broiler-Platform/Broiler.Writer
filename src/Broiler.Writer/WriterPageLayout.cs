@@ -5,6 +5,7 @@ using Broiler.Documents.Pagination;
 using Broiler.Graphics.Geometry;
 using Broiler.UI;
 using Broiler.UI.Button.Standard;
+using Broiler.UI.Dialog;
 using Broiler.UI.Dialog.Standard;
 using Broiler.UI.PrintPreview.Standard;
 using Broiler.UI.PrintPreview;
@@ -74,7 +75,7 @@ internal static partial class WriterPageLayout
     internal static void Show(UiWindow owner, BSize viewport, UiRichEdit editor, string fontFamily,
         Action<string>? reportPageText = null, bool editGraphics = false)
     {
-        var dialog = StandardPageLayoutDialog.Create(canClose: !OperatingSystem.IsBrowser());
+        StandardDialog dialog = WriterDialogs.Create("Page Layout");
         var content = new PageLayoutContent(Paginate(editor.Document, fontFamily), () => dialog.Accept(),
             selection =>
             {
@@ -87,10 +88,15 @@ internal static partial class WriterPageLayout
                 }
             }, editor, fontFamily, reportPageText);
         dialog.AddChild(content);
+
+        // Escape and the close button are for the text editor first, while that is open.
+        dialog.Closing += (_, e) => e.Cancel = e.Reason is UiWindowCloseReason.Programmatic or UiWindowCloseReason.User && content.LeaveDraft();
         dialog.ResultCompleted += (_, _) => reportPageText?.Invoke("");
         try
         {
-            StandardPageLayoutDialog.Show(dialog, owner, viewport);
+            // The pages can use all the height there is.
+            dialog.PreferredSize = new BSize(1000, double.PositiveInfinity);
+            WriterDialogs.Show(dialog, owner, viewport);
             content.FocusPreview();
             content.InitializeGraphics(owner, viewport);
             if (editGraphics) content.BeginGraphics();
@@ -109,6 +115,7 @@ internal static partial class WriterPageLayout
         private readonly StandardButton _previous;
         private readonly StandardButton _next;
         private readonly StandardButton _close;
+        private readonly WriterDialogKeyboard? _keyboard;
         private readonly StandardButton _go;
         private int? _bodyParagraph;
         private WriterPageOccurrence? _bodyLine;
@@ -387,6 +394,9 @@ internal static partial class WriterPageLayout
             AddChild(_close);
             if (!embedded)
             {
+                _close.IsDefault = true;
+                _keyboard = new WriterDialogKeyboard(this, () => _preview);
+
                 // In the order they are added above, which is the order Tab visits them in.
                 _actions = new WriterActionRows(
                     [_previous, _next, _go, _edit, _type, _objects, _objectProperties], [_close]);
@@ -428,6 +438,7 @@ internal static partial class WriterPageLayout
         protected override void OnAttached()
         {
             base.OnAttached();
+            _keyboard?.Follow(Session);
             if (Session is { } session)
                 session.InputDispatched += OnSessionInputDispatched;
         }
@@ -437,6 +448,7 @@ internal static partial class WriterPageLayout
             ClosePageContextMenu();
             CancelComposition();
             ReleaseStripImages();
+            _keyboard?.Follow(null);
             if (Session is { } session)
             {
                 session.InputDispatched -= OnSessionInputDispatched;
@@ -1189,9 +1201,42 @@ internal static partial class WriterPageLayout
             ReportPageText();
             _edit.Text = "Apply";
             _close.Text = "Discard";
+            (_edit.IsDefault, _close.IsDefault) = (true, false);
             UpdateNavigation();
             Invalidate(UiInvalidationKind.Measure | UiInvalidationKind.Arrange);
             Session?.SetFocus(_draft);
+        }
+
+        /// <summary>
+        /// Leaves the text editor and not the dialog. What was typed there is nowhere else yet, so that is asked
+        /// about first: Escape used to close all of it and drop the text. False when no text is being edited.
+        /// </summary>
+        internal bool LeaveDraft()
+        {
+            if (_draft is not { } draft)
+                return false;
+            if (ReferenceEquals(draft.Document, _snapshot) || _graphicsOwner is null)
+            {
+                EndDraft();
+                return true;
+            }
+
+            StandardDialog question = WriterDialogs.Create("Changed text");
+            question.ResultCompleted += (_, e) =>
+            {
+                if (!ReferenceEquals(draft, _draft))
+                    return;
+                if (e.Result.Kind == UiDialogResultKind.Accepted)
+                    EditOrApply();
+                else if (e.Result.Kind == UiDialogResultKind.Rejected)
+                    EndDraft();
+                else
+                    Session?.SetFocus(draft);
+            };
+            WriterDialogs.Show(question, new WriterForm("", "What you have changed here is not in the document yet. Discard will lose it.", [],
+                [Button("Apply", () => question.Accept()), Button("Discard", () => question.Reject()), Button("Cancel", () => question.Cancel())]),
+                _graphicsOwner, _graphicsViewport, WriterDialogs.QuestionWidth);
+            return true;
         }
 
         private void EndDraft()
@@ -1203,6 +1248,7 @@ internal static partial class WriterPageLayout
             draft.Dispose();
             _edit.Text = "Edit text";
             _close.Text = "Close";
+            (_edit.IsDefault, _close.IsDefault) = (false, true);
             UpdateNavigation();
             FocusPreview();
         }

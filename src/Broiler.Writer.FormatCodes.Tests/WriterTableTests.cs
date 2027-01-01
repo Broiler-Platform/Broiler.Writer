@@ -94,13 +94,8 @@ public sealed class WriterTableTests
                 IsExtended: false, WasDown: false)));
         void Submit(params string[] values)
         {
-            var dialog = Assert.IsType<StandardDialog>(app.Session.ModalElement);
-            var children = Assert.Single(dialog.Children).Children;
-            var inputs = children.OfType<StandardEdit>().ToArray();
-            Assert.Equal(values.Length, inputs.Length);
-            for (int index = 0; index < values.Length; index++)
-                inputs[index].Text = values[index];
-            Assert.Single(children.OfType<StandardButton>(), button => button.Text == "Apply").Click();
+            WriterForms.Fill(app.Session.ModalElement, values);
+            WriterForms.Button(app.Session.ModalElement, "Apply").Click();
             Assert.Null(app.Session.ModalElement);
         }
     }

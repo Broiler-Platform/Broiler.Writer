@@ -57,7 +57,7 @@ public sealed class WriterGraphicsTests
         Submit(app, "insert-shape", "textbox", "180, 90", "Box content");
         var inserted = app.Document;
         Assert.True(Assert.Single(inserted.Shapes).IsTextFrame);
-        Submit(app, "placement", "30, 40", "200, 100", "column", "2", "no", "7");
+        Submit(app, "placement", "column", "2", "30, 40", "200, 100", "no", "7");
         Submit(app, "wrap", "square", "right", "8");
         var shape = Assert.Single(app.Document.Shapes);
         Assert.Equal(1, shape.ParagraphIndex); Assert.True(shape.OffsetXFromColumn);
@@ -66,10 +66,9 @@ public sealed class WriterGraphicsTests
         Assert.Equal(8, shape.WrapDistance); Assert.False(shape.BehindText);
         Run(app, "graphics.text");
         var dialog = Assert.IsType<StandardDialog>(app.Session.ModalElement);
-        var content = Assert.Single(dialog.Children);
-        var edit = Assert.Single(content.Children.OfType<Broiler.UI.RichEdit.Standard.StandardRichEdit>());
+        var edit = Assert.Single(WriterSession.Visible([dialog]).OfType<Broiler.UI.RichEdit.Standard.StandardRichEdit>());
         edit.SetPlainText("Edited box\nSecond line");
-        Assert.Single(content.Children.OfType<StandardButton>(), button => button.Text == "Apply").Click();
+        WriterForms.Button(dialog, "Apply").Click();
         Assert.Equal(new[] { "Edited box", "Second line" }, app.Document.Shapes[0].Paragraphs.Select(paragraph => paragraph.Text));
         Run(app, "edit.undo"); Assert.Equal("Box content", app.Document.Shapes[0].Paragraphs[0].Text);
         Run(app, "edit.undo"); Run(app, "edit.undo"); Assert.Same(inserted, app.Document);
@@ -86,9 +85,9 @@ public sealed class WriterGraphicsTests
             RichTextParagraph.Create(InlineImage.PlaceholderText, InlineStyle.Default with { Image = picture })]);
         app.Editor.Selection = RichTextRange.Caret(app.Document.PositionAt(1, 0));
         Run(app, "graphics.float-picture");
-        Submit(app, "placement", "200, 0", "100, 50", "paragraph", "2", "no", "2");
+        Submit(app, "placement", "paragraph", "2", "200, 0", "100, 50", "no", "2");
         Submit(app, "insert-shape", "textbox", "120, 70", "Wrapped box");
-        Submit(app, "placement", "0, 0", "120, 70", "paragraph", "2", "no", "1");
+        Submit(app, "placement", "paragraph", "2", "0, 0", "120, 70", "no", "1");
         var before = app.Document;
         app.Editor.Selection = RichTextRange.Caret(app.Document.PositionAt(0, 3));
         app.Editor.ReplaceTextRange(app.Editor.Selection, "\n");
@@ -99,9 +98,9 @@ public sealed class WriterGraphicsTests
         // Move the anchors explicitly through the authoring controls as well as splitting text.
         // Automatic tracking of the split is covered by the Documents model regression tests.
         WriterGraphics.Select(app.Editor, app.Document.Shapes[0]);
-        Submit(app, "placement", "200, 0", "100, 50", "paragraph", "3", "no", "2");
+        Submit(app, "placement", "paragraph", "3", "200, 0", "100, 50", "no", "2");
         WriterGraphics.Select(app.Editor, app.Document.Shapes[1]);
-        Submit(app, "placement", "0, 0", "120, 70", "paragraph", "3", "no", "1");
+        Submit(app, "placement", "paragraph", "3", "0, 0", "120, 70", "no", "1");
         var split = app.Document;
         Assert.All(split.Shapes, shape => Assert.Equal(2, shape.ParagraphIndex));
         Run(app, "edit.undo"); Run(app, "edit.undo"); Run(app, "edit.undo"); Assert.Same(before, app.Document);
@@ -326,9 +325,7 @@ public sealed class WriterGraphicsTests
     { Run(app, "graphics." + command); Fill(app, values); Assert.Null(app.Session.ModalElement); }
     private static void Fill(WriterApp app, params string[] values)
     {
-        var children = Assert.Single(Assert.IsType<StandardDialog>(app.Session.ModalElement).Children).Children;
-        var edits = children.OfType<StandardEdit>().ToArray(); Assert.Equal(values.Length, edits.Length);
-        for (int index = 0; index < values.Length; index++) edits[index].Text = values[index];
-        Assert.Single(children.OfType<StandardButton>(), button => button.Text == "Apply").Click();
+        WriterForms.Fill(app.Session.ModalElement, values);
+        WriterForms.Button(app.Session.ModalElement, "Apply").Click();
     }
 }

@@ -25,6 +25,8 @@ public sealed class WriterSaveReviewTests
             RichTextDocument source = SetStyledDocument(app);
 
             OpenSavePicker(app).Accept(path);
+            Assert.Equal("previous file", File.ReadAllText(path));
+            WriterForms.ConfirmReplacing(app.Session.ModalElement);
             var review = Assert.IsType<StandardDialog>(app.Session.ModalElement);
             Assert.Contains("target.md", review.Title);
             Assert.Equal("previous file", File.ReadAllText(path));
@@ -77,6 +79,106 @@ public sealed class WriterSaveReviewTests
         }
     }
 
+    [Theory]
+    [InlineData("Replace", "taken.rtf")]
+    [InlineData("Cancel", "taken.rtf")]
+    [InlineData("Replace", "taken")]
+    public void Another_File_Is_Replaced_Only_When_That_Is_Said(string answer, string name)
+    {
+        using var session = new WriterSession();
+        using var folder = new WriterFixtures.TemporaryFolder();
+        File.WriteAllText(folder.File("taken.rtf"), "somebody else's");
+        session.Type("Mine");
+
+        session.Command("file.save-as");
+        Assert.IsType<StandardFileDialog>(session.Modal).Accept(folder.File(name));
+        Assert.Equal("somebody else's", File.ReadAllText(folder.File("taken.rtf")));
+        Assert.Contains(session.DrawnText(), text => text.Contains(Path.GetFileName(folder.Path), StringComparison.Ordinal));
+        WriterForms.Button(session.Modal, answer).Click();
+
+        Assert.Null(session.Modal);
+        bool isReplaced = answer == "Replace";
+        Assert.Equal(isReplaced, !session.App.IsModified);
+        Assert.Equal(!isReplaced, File.ReadAllText(folder.File("taken.rtf")) == "somebody else's");
+        Assert.Equal(folder.File("taken.rtf"), Assert.Single(Directory.GetFiles(folder.Path)));
+        Assert.Same(session.App.EditorSurface, session.App.Session.FocusedElement);
+    }
+
+    [Fact]
+    public void Enter_Leaves_The_Other_File_Alone_And_Asks_For_Another_Name()
+    {
+        using var session = new WriterSession();
+        using var folder = new WriterFixtures.TemporaryFolder();
+        File.WriteAllText(folder.File("taken.md"), "somebody else's");
+        session.Type("Mine");
+        session.Command("file.save-as");
+        Assert.IsType<StandardFileDialog>(session.Modal).Accept(folder.File("taken.md"));
+
+        session.Press("Enter");
+
+        // It goes on from where the first one was, with the format that was chosen there.
+        var picker = Assert.IsType<StandardFileDialog>(session.Modal);
+        Assert.Equal(folder.Path, picker.CurrentDirectory);
+        Assert.Equal("taken.md", picker.FileName);
+        Assert.Contains("Markdown", picker.FileTypeComboBox.SelectedItem!.Text);
+        Assert.Equal("somebody else's", File.ReadAllText(folder.File("taken.md")));
+
+        picker.Accept(folder.File("free.md"));
+        Assert.Null(session.Modal);
+        Assert.True(File.Exists(folder.File("free.md")));
+        Assert.Equal("somebody else's", File.ReadAllText(folder.File("taken.md")));
+    }
+
+    [Fact]
+    public void The_File_The_Document_Is_In_Is_Saved_Without_A_Question()
+    {
+        using var session = new WriterSession();
+        using var folder = new WriterFixtures.TemporaryFolder();
+        session.Type("Mine");
+        SaveAs();
+        session.Type(" and more");
+        SaveAs();
+        session.Type(" of it");
+        session.Press("S", Broiler.Input.Keyboard.KeyboardModifierState.Control);
+
+        Assert.Null(session.Modal);
+        Assert.False(session.App.IsModified);
+        Assert.Contains("Mine and more of it", File.ReadAllText(folder.File("mine.rtf")));
+
+        void SaveAs()
+        {
+            session.Command("file.save-as");
+            Assert.IsType<StandardFileDialog>(session.Modal).Accept(folder.File("mine.rtf"));
+            Assert.Null(session.Modal);
+            Assert.False(session.App.IsModified);
+        }
+    }
+
+    [Theory]
+    [InlineData("Cancel", 0)]
+    [InlineData("Replace", 1)]
+    public void A_Window_Closes_Only_After_Its_Document_Took_A_Files_Place(string answer, int expected)
+    {
+        int closes = 0;
+        using var session = new WriterSession(requestClose: () => closes++);
+        using var folder = new WriterFixtures.TemporaryFolder();
+        File.WriteAllText(folder.File("taken.rtf"), "somebody else's");
+        session.Type("Mine");
+        session.App.RequestClose();
+        WriterForms.Button(session.Modal, "Save").Click();
+        Assert.IsType<StandardFileDialog>(session.Modal).Accept(folder.File("taken.rtf"));
+        Assert.Equal(0, closes);
+
+        WriterForms.Button(session.Modal, answer).Click();
+
+        Assert.Equal(expected, closes);
+        Assert.Equal(expected == 0, session.App.IsModified);
+
+        // It can be asked again.
+        session.App.RequestClose();
+        Assert.Equal(expected == 0 ? "Unsaved changes" : null, (session.Modal as StandardDialog)?.Title);
+    }
+
     [Fact]
     public void Save_Policy_Rejects_Incomplete_Bytes_And_Reviews_Partial_Results()
     {
@@ -126,6 +228,7 @@ public sealed class WriterSaveReviewTests
             bool codecPreservesList = RtfReader.Read(probe.ToArray()).Document.Paragraphs[0].Style.ListKind == ListKind.Numbered;
 
             OpenSavePicker(app).Accept(rtf);
+            WriterForms.ConfirmReplacing(app.Session.ModalElement);
             if (codecPreservesList)
             {
                 Assert.Null(app.Session.ModalElement);

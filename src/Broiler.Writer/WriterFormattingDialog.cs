@@ -10,7 +10,6 @@ using Broiler.UI.ColorDialog.Standard;
 using Broiler.UI.Dialog;
 using Broiler.UI.Dialog.Standard;
 using Broiler.UI.Edit.Standard;
-using Broiler.UI.Label.Standard;
 using Broiler.UI.RichEdit;
 using Broiler.UI.Window;
 
@@ -18,6 +17,8 @@ namespace Broiler.Writer;
 
 internal static partial class WriterFormattingDialog
 {
+    private const string Changed = "The document or the selection has changed. Close this and open it again.";
+
     internal static void ShowLanguage(UiWindow owner, BSize viewport, UiRichEdit editor, Action refresh)
     {
         RichTextDocument document = editor.Document;
@@ -30,28 +31,33 @@ internal static partial class WriterFormattingDialog
             Text = languages.Length == 1 ? languages[0] ?? "" : "",
             PlaceholderText = languages.Length > 1 ? "Mixed languages" : "en-US",
         };
-        StandardDialog dialog = Create("Text language", 170);
-        var message = new StandardLabel { Text = "Enter a language tag such as en-US or tr." };
-        void Apply(string? language)
-        {
-            if (ReferenceEquals(document, editor.Document) && selection == editor.Selection)
-            {
-                editor.ApplyInlineStyleRange(selection, InlineStyleDelta.WithLanguage(language));
-                refresh();
-            }
-            dialog.Accept();
-        }
+        StandardDialog dialog = WriterDialogs.Create("Text language");
+        WriterForm form = null!;
+        form = new WriterForm("", "", [("Language tag, such as en-US or tr", input)],
+            [Button("Apply", Submit), Button("Cancel", () => dialog.Cancel())], Button("Clear language", () => Apply(null)));
+        WriterDialogs.Show(dialog, form, owner, viewport);
+
         void Submit()
         {
             string language = input.Text.Trim();
             if (WriterAdvancedCharacterFormatting.IsLanguageTag(language))
                 Apply(language);
             else
-                message.Text = "Enter a language tag such as en-US or tr.";
+                form.Refuse(language.Length == 0 ? "Enter a language tag, or press Clear language." : $"“{language}” is not a language tag.", 0);
         }
-        input.Submitted += (_, _) => Submit();
-        dialog.AddChild(new WriterDialogFields([message, input], [Button("Apply", Submit), Button("Clear language", () => Apply(null)), Button("Cancel", () => dialog.Cancel())]));
-        Show(dialog, owner, viewport, input);
+
+        void Apply(string? language)
+        {
+            if (!ReferenceEquals(document, editor.Document) || selection != editor.Selection)
+            {
+                form.Refuse(Changed);
+                return;
+            }
+
+            editor.ApplyInlineStyleRange(selection, InlineStyleDelta.WithLanguage(language));
+            refresh();
+            dialog.Accept();
+        }
     }
 
     internal static void ShowColor(UiWindow owner, BSize viewport, UiRichEdit editor, RichEditCommand command, Action refresh)
@@ -81,10 +87,9 @@ internal static partial class WriterFormattingDialog
             refresh();
         };
 
-        double width = Math.Min(dialog.PreferredSize.Width, Math.Max(1, viewport.Width - 24));
-        double height = Math.Min(dialog.PreferredSize.Height, Math.Max(1, viewport.Height - 24));
         WriterAccessibleNames.Apply(dialog);
-        dialog.ShowColorModal(owner, new BRect((viewport.Width - width) / 2, (viewport.Height - height) / 2, width, height));
+        WriterDialogs.Style(dialog);
+        dialog.ShowColorModal(owner, WriterDialogs.Place(dialog, viewport));
 
         BColor ColorOf(InlineStyle style) => highlight ? style.Background : style.Foreground;
     }
@@ -107,28 +112,49 @@ internal static partial class WriterFormattingDialog
             Text = targets.Length == 1 ? targets[0] : "",
             PlaceholderText = targets.Length > 1 ? "Mixed link targets" : "https://example.com",
         };
-        var message = new StandardLabel { Text = targets.Length > 1 ? "The selection has mixed link formatting." : "Enter an HTTP, HTTPS or mailto address." };
-        StandardDialog dialog = Create("Link", 255);
+        StandardDialog dialog = WriterDialogs.Create("Link");
+        WriterForm form = null!;
+        var open = Button("Open link", Open);
+        open.IsEnabled = targets.Length == 1 && WriterCharacterFormatting.TryGetExternalLink(targets[0], out _);
+        var remove = Button("Remove link", Remove);
+        remove.IsEnabled = selected.Paragraphs.Any(p => p.Runs.Any(r => !string.IsNullOrEmpty(r.Style.LinkHref)));
+        form = new WriterForm("", targets.Length > 1 ? "Not all of what is selected leads to the same address." : "",
+            [("Display text", text), ("Address, with http, https or mailto", target)],
+            [Button("Apply", Submit), Button("Cancel", () => dialog.Cancel())], remove, open)
+        {
+            Start = range.IsEmpty ? text : target,
+        };
+        WriterDialogs.Show(dialog, form, owner, viewport);
+
         bool IsCurrent() => ReferenceEquals(document, editor.Document) && selection == editor.Selection;
+
         void Submit()
         {
             if (!IsCurrent())
-            {
-                message.Text = "The document or selection changed. Reopen the link editor.";
-                return;
-            }
-            if (WriterCharacterFormatting.ApplyLink(editor, range, text.Text, target.Text.Trim()))
+                form.Refuse(Changed);
+            else if (text.Text.Length == 0)
+                form.Refuse("Enter the text that leads to the address.", 0);
+            else if (!WriterCharacterFormatting.TryGetExternalLink(target.Text.Trim(), out _))
+                form.Refuse(target.Text.Trim().Length == 0 ? "Enter an address, such as https://example.com." : "That is not a web or mail address. One begins with https:// or mailto:.", 1);
+            else if (WriterCharacterFormatting.ApplyLink(editor, range, text.Text, target.Text.Trim()))
                 dialog.Accept();
             else
-                message.Text = "Enter display text and a valid HTTP, HTTPS or mailto address.";
+                form.Refuse("This text cannot be a link.", 0);
         }
+
         void Remove()
         {
-            if (IsCurrent())
-                editor.ApplyInlineStyleRange(range, InlineStyleDelta.WithLink(null), selection);
+            if (!IsCurrent())
+            {
+                form.Refuse(Changed);
+                return;
+            }
+
+            editor.ApplyInlineStyleRange(range, InlineStyleDelta.WithLink(null), selection);
             dialog.Accept();
         }
-        var open = Button("Open link", () =>
+
+        void Open()
         {
             if (!WriterCharacterFormatting.TryGetExternalLink(targets[0], out Uri? url))
                 return;
@@ -138,36 +164,50 @@ internal static partial class WriterFormattingDialog
             }
             catch (Exception error) when (error is Win32Exception or InvalidOperationException or NotSupportedException)
             {
-                message.Text = "This host could not open the link.";
+                form.Refuse("The link could not be opened here.");
             }
-        });
-        open.IsEnabled = targets.Length == 1 && WriterCharacterFormatting.TryGetExternalLink(targets[0], out _);
-        var remove = Button("Remove link", Remove);
-        remove.IsEnabled = selected.Paragraphs.Any(p => p.Runs.Any(r => !string.IsNullOrEmpty(r.Style.LinkHref)));
-        text.Submitted += (_, _) => Submit();
-        target.Submitted += (_, _) => Submit();
-        dialog.AddChild(new WriterDialogFields([new StandardLabel { Text = "Display text" }, text,
-            new StandardLabel { Text = "Target address" }, target, message],
-            [Button("Apply", Submit), remove, open, Button("Cancel", () => dialog.Cancel())]));
-        Show(dialog, owner, viewport, range.IsEmpty ? text : target);
+        }
     }
 
-    private static StandardDialog Create(string title, double height) =>
-        new() { Title = title, PreferredSize = new BSize(560, height), CanClose = !OperatingSystem.IsBrowser() };
-
-    private static void Show(StandardDialog dialog, UiWindow owner, BSize viewport, UiElement focus)
+    /// <summary>A dialog with fields about what is selected.</summary>
+    /// <param name="introduction">What there is to know before filling it in, or nothing.</param>
+    /// <param name="apply">
+    /// Does what the fields say, which it is given as words in their order, or says why it cannot.
+    /// </param>
+    /// <param name="action">What the main button is called.</param>
+    /// <param name="afterwards">Goes on from here once the dialog is out of the way, such as to another one.</param>
+    /// <param name="keepSpaces">Whether spaces at the ends of what was typed are meant.</param>
+    private static void ShowForm(UiWindow owner, BSize viewport, UiRichEdit editor, string title, string introduction,
+        WriterFormField[] fields, Func<RichTextDocument, RichTextRange, string[], WriterRefusal?> apply,
+        string action = "Apply", Action<string[]>? afterwards = null, bool keepSpaces = false)
     {
-        BSize size = dialog.PreferredSize;
-        if (dialog.Children.OfType<WriterDialogFields>().SingleOrDefault() is { } fields)
-        {
-            // In a narrow window labels and buttons take more lines than the height was chosen for.
-            double width = StandardDialogPlacement.Center(viewport, size).Width - (2 * dialog.Padding);
-            double frame = dialog.TitleBarHeight + (2 * dialog.Padding);
-            size = new BSize(size.Width, Math.Max(size.Height, fields.HeightFor(width) + frame));
-        }
+        RichTextDocument document = editor.Document;
+        RichTextRange selection = editor.Selection;
+        UiElement[] inputs = [.. fields.Select(field => field.Create())];
+        StandardDialog dialog = WriterDialogs.Create(title);
+        WriterForm form = null!;
+        form = new WriterForm("", introduction, [.. fields.Zip(inputs, (field, input) => (field.Label, input))],
+            [Button(action, Submit), Button("Cancel", () => dialog.Cancel())]);
+        WriterDialogs.Show(dialog, form, owner, viewport);
 
-        dialog.ShowModal(owner, StandardDialogPlacement.Center(viewport, size));
-        focus.Session?.SetFocus(focus);
+        void Submit()
+        {
+            if (!ReferenceEquals(document, editor.Document) || selection != editor.Selection)
+            {
+                form.Refuse(Changed);
+                return;
+            }
+
+            string[] values = [.. inputs.Select(WriterFormField.Read).Select(value => keepSpaces ? value : value.Trim())];
+            if (apply(document, selection, values) is { } refusal)
+            {
+                form.Refuse(refusal.Text, refusal.Field);
+                return;
+            }
+
+            dialog.Accept();
+            afterwards?.Invoke(values);
+        }
     }
 
     private static StandardButton Button(string text, Action action)
@@ -176,5 +216,4 @@ internal static partial class WriterFormattingDialog
         button.Clicked += (_, _) => action();
         return button;
     }
-
 }

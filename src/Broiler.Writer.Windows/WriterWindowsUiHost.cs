@@ -62,7 +62,7 @@ internal sealed class WriterWindowsUiHost : WriterUiHost, IUiWindowHost
     /// <summary>
     /// Maps the requested placement from the owner's client coordinates onto the screen.
     ///
-    /// Broiler.UI positions a dialog against the window it belongs to — <c>GetDialogPlacement</c>
+    /// Broiler.UI positions a dialog against the window it belongs to — <c>WriterDialogs.Place</c>
     /// centers it in the main viewport — but a native window is placed on the desktop. Without the
     /// translation a dialog centered in a window that is itself halfway down a large monitor opens
     /// that far into the top-left corner of the screen instead. The client origin is in physical

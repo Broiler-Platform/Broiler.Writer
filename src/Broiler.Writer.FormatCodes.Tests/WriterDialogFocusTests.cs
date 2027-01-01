@@ -107,9 +107,10 @@ public sealed class WriterDialogFocusTests
         session.App.RequestClose();
         Assert.IsType<StandardDialog>(session.Modal);
 
+        Assert.Equal("Save", session.Front.FocusedElement!.GetSemanticNode().Name);
+
         // As numbers, which is how the keys reach a dialog's own window on Windows.
         const int tab = 0x09, enter = 0x0D;
-        session.PressWindows(tab);
         session.PressWindows(tab);
         Assert.Equal("Discard", session.Front.FocusedElement!.GetSemanticNode().Name);
         session.PressWindows(enter);

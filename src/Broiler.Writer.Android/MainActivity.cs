@@ -116,7 +116,7 @@ public sealed class MainActivity : Activity
         return base.DispatchKeyEvent(e);
     }
 
-    public override void OnBackPressed() => _app?.RequestClose();
+    public override void OnBackPressed() => _app?.GoBack();
 
     protected override void OnActivityResult(int requestCode, Result resultCode, Intent? data)
     {

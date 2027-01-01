@@ -4,10 +4,6 @@ using System.Globalization;
 using System.Text;
 using Broiler.Documents;
 using Broiler.Documents.Model;
-using Broiler.Graphics;
-using Broiler.Graphics.Geometry;
-using Broiler.Graphics.Text;
-using Broiler.UI;
 using Broiler.UI.Button.Standard;
 using Broiler.UI.Dialog.Standard;
 using Broiler.UI.RichEdit.Standard;
@@ -62,7 +58,7 @@ internal static class WriterNotes
                 buttons.Add(CreateButton("Try again", () => Choose(retry)));
             if (problem.ChooseAnother is { } another)
                 buttons.Add(CreateButton(problem.ChooseAnotherLabel, () => Choose(another)));
-            buttons.Add(CreateButton("Close", () => opened.Accept()));
+            buttons.Add(CreateButton("Close", () => opened.Cancel()));
             return [.. buttons];
 
             void Choose(Action action)
@@ -75,10 +71,11 @@ internal static class WriterNotes
         return dialog;
     }
 
+    // What loses something is never what Enter does. It has to be pressed for itself.
     private static StandardDialog CreateDialog(string title, string description, bool reviewSave, bool reviewImport = false) =>
         CreateDialog(title, description, dialog => reviewSave
-            ? [CreateButton("Save anyway", () => dialog.Accept()),
-               CreateButton("Save as...", () => dialog.Reject()),
+            ? [CreateButton("Save as...", () => dialog.Reject()),
+               CreateButton("Save anyway", () => dialog.Accept()),
                CreateButton("Cancel", () => dialog.Cancel())]
             : reviewImport
                 ? [CreateButton("Open anyway", () => dialog.Accept()),
@@ -87,12 +84,7 @@ internal static class WriterNotes
 
     private static StandardDialog CreateDialog(string title, string description, Func<StandardDialog, StandardButton[]> createButtons)
     {
-        var dialog = new StandardDialog
-        {
-            Title = title,
-            PreferredSize = new BSize(560, 320),
-            TitleFont = new BFontStyle("Segoe UI", 14, BFontWeight.SemiBold),
-        };
+        StandardDialog dialog = WriterDialogs.Create(title);
 
         // Read-only rather than a label so the list scrolls when a document
         // reports more notes than fit, and so a code can be selected and copied
@@ -101,16 +93,20 @@ internal static class WriterNotes
         {
             IsReadOnly = true,
             AccessibleName = title,
-            Font = new BFontStyle("Segoe UI", 13),
+            Font = WriterDialogs.LabelFont,
+
+            // The scrollbar lies over the margin.
+            PaddingX = 14,
+            PaddingY = 10,
         };
         text.SetPlainText(description);
-        dialog.AddChild(new NotesContent(text, createButtons(dialog)));
+        dialog.AddChild(new WriterForm("", "", [("", text)], createButtons(dialog)) { LeastHeight = 320 });
         return dialog;
     }
 
     private static StandardButton CreateButton(string label, Action action)
     {
-        var button = new StandardButton { Text = label, PreferredSize = new BSize(112, 30) };
+        var button = new StandardButton { Text = label };
         button.Clicked += (_, _) => action();
         return button;
     }
@@ -144,40 +140,4 @@ internal static class WriterNotes
     }
 
     private const string NL = "\n";
-
-    /// <summary>The dialog's body: the note list above, the buttons that close it below.</summary>
-    private sealed class NotesContent : UiElement
-    {
-        private const double Gap = 10;
-
-        private readonly StandardRichEdit _text;
-        private readonly WriterActionRows _actions;
-
-        public NotesContent(StandardRichEdit text, StandardButton[] buttons)
-        {
-            _text = text;
-            _actions = new WriterActionRows([], buttons) { Gap = Gap };
-            AddChild(_text);
-            foreach (StandardButton button in buttons)
-                AddChild(button);
-        }
-
-        protected override BSize MeasureCore(BSize availableSize)
-        {
-            _text.Measure(new BSize(availableSize.Width, TextHeight(availableSize)));
-            _actions.Measure(availableSize.Width);
-            return availableSize;
-        }
-
-        protected override void ArrangeCore(BRect finalRect)
-        {
-            double textHeight = TextHeight(finalRect.Size);
-            _text.Arrange(new BRect(finalRect.Left, finalRect.Top, finalRect.Width, textHeight));
-            _actions.Arrange(new BRect(finalRect.Left, finalRect.Top + textHeight + Gap,
-                finalRect.Width, _actions.HeightFor(finalRect.Width)));
-        }
-
-        private double TextHeight(BSize size) =>
-            Math.Max(0, size.Height - _actions.HeightFor(size.Width) - Gap);
-    }
 }

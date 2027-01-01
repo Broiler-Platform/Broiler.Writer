@@ -5,12 +5,14 @@ using Broiler.Graphics.Text;
 using Broiler.Input.Keyboard;
 using Broiler.UI;
 using Broiler.UI.Button.Standard;
+using Broiler.UI.ComboBox.Standard;
 using Broiler.UI.Dialog.Standard;
 using Broiler.UI.Label;
 using Broiler.UI.Label.Standard;
 using Broiler.UI.Menu;
 using Broiler.UI.PrintPreview.Standard;
 using Broiler.UI.RichEdit.Standard;
+using Broiler.UI.ScrollView.Standard;
 
 namespace Broiler.Writer.FormatCodes.Tests;
 
@@ -34,51 +36,33 @@ public sealed class WriterDialogActionTests
     [MemberData(nameof(Windows))]
     public void Every_Dialog_The_Menu_Opens_Shows_Its_Labels_To_The_End(double width, double height)
     {
-        string[] commands = MenuCommands();
         var opened = new HashSet<string>();
-        Open(SelectSomeText, commands);
-        Open(EnterATable, commands.Where(name => name.StartsWith("table.", StringComparison.Ordinal)));
-        Open(SelectAShape, commands.Where(name => name.StartsWith("graphics.", StringComparison.Ordinal)));
+        foreach ((string name, WriterSession session) in WriterForms.All(width, height))
+        {
+            opened.Add(name);
+            AssertReadable(session.Modal!, name);
+        }
 
         // A dialog that stops opening would otherwise pass for one that is laid out well.
         Assert.Superset(new HashSet<string>
         {
-            "file.new", "file.open", "file.save-as", "format.font", "format.language", "format.link", "format.text-color",
+            "file.new", "file.open", "file.save-as", "file.print", "format.font", "format.language", "format.link", "format.text-color",
             "page.setup", "page.section", "page.pagination", "paragraph.properties", "paragraph.tabs", "paragraph.numbering",
             "paragraph.named-styles", "table.insert", "table.properties", "table.cell-properties", "graphics.insert-shape",
-            "graphics.placement", "graphics.wrap", "graphics.text", "view.page-layout", "view.notes", "help.about",
+            "graphics.picture", "graphics.placement", "graphics.wrap", "graphics.text", "view.page-layout", "view.notes", "help.about",
+            "unsaved changes", "another file", "save notes", "save review", "import review", "problem", "password",
         }, opened);
-
-        void Open(Action<WriterSession> prepare, IEnumerable<string> names)
-        {
-            foreach (string name in names)
-            {
-                using var session = new WriterSession(width, height);
-                prepare(session);
-                if (!session.App.Menu.CommandDispatcher!.TryExecute(name) || session.Modal is not { } dialog)
-                    continue;
-
-                opened.Add(name);
-                session.App.RenderFrame();
-
-                // Broiler.UI lays this one out itself, in rows of one height, which cuts a label on a phone.
-                if (width < 600 && name is "page.setup" or "page.section-paper")
-                    AssertActionsReadable(dialog, name);
-                else
-                    AssertReadable(dialog, name);
-            }
-        }
     }
 
     [Theory]
-    [InlineData("format.link", "Display text", "Target address")]
-    [InlineData("format.language", "Enter a language tag such as en-US or tr.")]
+    [InlineData("format.link", "Display text", "Address, with http, https or mailto")]
+    [InlineData("format.language", "Language tag, such as en-US or tr")]
     [InlineData("table.insert", "Rows", "Columns")]
     [InlineData("paragraph.named-styles", "Style name")]
     public void The_Label_Above_A_Field_Names_It_To_A_Screen_Reader(string command, params string[] names)
     {
         using var session = new WriterSession();
-        SelectSomeText(session);
+        WriterForms.SelectSomeText(session);
         session.Command(command);
 
         Assert.Equal(names, WriterSession.Visible(session.Modal!.Children)
@@ -90,7 +74,7 @@ public sealed class WriterDialogActionTests
     public void Page_Layout_Actions_Stay_Readable_And_In_Place_In_Every_Mode(double width, double height)
     {
         using var session = new WriterSession(width, height);
-        SelectSomeText(session);
+        WriterForms.SelectSomeText(session);
         session.Command("view.page-layout");
         session.App.RenderFrame();
         UiElement dialog = session.Modal!;
@@ -155,7 +139,7 @@ public sealed class WriterDialogActionTests
     public void Tab_Visits_The_Page_Layout_Actions_In_Reading_Order()
     {
         using var session = new WriterSession(651, 511);
-        SelectSomeText(session);
+        WriterForms.SelectSomeText(session);
         session.Command("view.page-layout");
         session.App.RenderFrame();
 
@@ -227,6 +211,112 @@ public sealed class WriterDialogActionTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Leaving_Page_Layout_Leaves_Its_Text_Editor_First(bool withMouse)
+    {
+        using var session = new WriterSession();
+        session.Command("view.page-layout");
+        session.App.RenderFrame();
+        UiElement dialog = session.Modal!;
+        session.Find<StandardButton>("Edit text").Click();
+        session.App.RenderFrame();
+
+        Leave();
+        Assert.Same(dialog, session.Modal);
+        Assert.Empty(WriterSession.Visible([dialog]).OfType<StandardRichEdit>());
+
+        Leave();
+        Assert.Null(session.Modal);
+
+        void Leave()
+        {
+            if (withMouse)
+                session.Click(new BPoint(dialog.Bounds.Right - 16, dialog.Bounds.Top + 16));
+            else
+                session.Press("Escape");
+        }
+    }
+
+    [Theory]
+    [InlineData("Apply", "Typed")]
+    [InlineData("Discard", "")]
+    public void Text_Typed_In_Page_Layout_Is_Asked_About_Before_It_Is_Gone(string answer, string expected)
+    {
+        using var session = new WriterSession();
+        session.Command("file.new");
+        session.Command("view.page-layout");
+        session.App.RenderFrame();
+        UiElement dialog = session.Modal!;
+        session.Find<StandardButton>("Edit text").Click();
+        session.Type("Typed");
+
+        // It closed Page Layout here, and with it went the text.
+        session.Press("Escape");
+        Assert.Equal("Changed text", Assert.IsType<StandardDialog>(session.Modal).Title);
+        WriterForms.Button(session.Modal, answer).Click();
+
+        Assert.Same(dialog, session.Modal);
+        Assert.Equal(expected, session.App.Document.PlainText);
+        Assert.Empty(WriterSession.Visible([dialog]).OfType<StandardRichEdit>());
+        session.Press("Escape");
+        Assert.Null(session.Modal);
+    }
+
+    [Fact]
+    public void Text_Typed_In_Page_Layout_Can_Be_Gone_On_With()
+    {
+        using var session = new WriterSession();
+        session.Command("file.new");
+        session.Command("view.page-layout");
+        session.App.RenderFrame();
+        session.Find<StandardButton>("Edit text").Click();
+        session.Type("Typed");
+        session.Press("Escape");
+
+        session.Press("Escape");
+        session.Type(" on");
+        session.Press("Tab", KeyboardModifierState.Control);
+        session.Press("Enter");
+
+        Assert.Equal("Typed on", session.App.Document.PlainText);
+    }
+
+    [Fact]
+    public void A_Click_On_The_Frame_Of_Page_Layout_Leaves_The_Caret_In_The_Text()
+    {
+        using var session = new WriterSession();
+        session.Command("file.new");
+        session.Command("view.page-layout");
+        session.App.RenderFrame();
+        UiElement dialog = session.Modal!;
+        session.Find<StandardButton>("Edit text").Click();
+        session.Type("Typed");
+        session.App.RenderFrame();
+
+        session.Click(new BPoint(dialog.Bounds.Left + 5, dialog.Bounds.Bottom - 5));
+        session.Type(" on");
+        session.Find<StandardButton>("Apply").Click();
+
+        Assert.Equal("Typed on", session.App.Document.PlainText);
+    }
+
+    [Fact]
+    public void The_Main_Button_Of_Page_Layout_Ends_What_Is_Going_On()
+    {
+        using var session = new WriterSession();
+        session.Command("view.page-layout");
+        Assert.Equal("Close", Main());
+
+        session.Find<StandardButton>("Edit text").Click();
+        Assert.Equal("Apply", Main());
+        session.Find<StandardButton>("Discard").Click();
+        Assert.Equal("Close", Main());
+
+        string Main() => Assert.Single(Buttons(session.Modal!), button => button.IsDefault).Text;
+    }
+
+    [Theory]
     [InlineData("Type on page")]
     [InlineData("Edit text")]
     public void Objects_Wait_Until_The_Text_Is_Finished(string mode)
@@ -281,67 +371,6 @@ public sealed class WriterDialogActionTests
         AssertApart(answers, "two rows");
     }
 
-    [Fact]
-    public void A_Form_Short_Of_Height_Gives_Up_Its_Spacing_Before_Its_Text()
-    {
-        var label = new StandardLabel { Text = "A label that explains the field below it" };
-        var field = new Broiler.UI.Edit.Standard.StandardEdit();
-        var apply = new StandardButton { Text = "Apply" };
-        var form = new WriterDialogFields([label, field], [apply]);
-        double comfortable = form.HeightFor(400);
-        double text = BTextMeasurer.GetLineHeight(label.Font);
-
-        Arrange(comfortable);
-        Assert.Equal(30, label.Bounds.Height, 3);
-        Assert.Equal(30, field.Bounds.Height, 3);
-
-        Arrange(comfortable - 10);
-        Assert.InRange(label.Bounds.Height, text, 29.999);
-        Assert.InRange(field.Bounds.Height, text, 29.999);
-        Assert.True(field.Bounds.Bottom <= apply.Bounds.Top);
-        Assert.Equal(30, apply.Bounds.Height, 3);
-
-        void Arrange(double height)
-        {
-            form.Measure(new BSize(400, height));
-            form.Arrange(new BRect(0, 0, 400, height));
-        }
-    }
-
-    private static string[] MenuCommands()
-    {
-        using var session = new WriterSession();
-        return [.. Commands(session.App.Menu.Items).Distinct()];
-
-        static IEnumerable<string> Commands(IEnumerable<UiMenuItem> items) => items.SelectMany(item =>
-            (item.CommandName is { Length: > 0 } name ? [name] : Array.Empty<string>()).Concat(Commands(item.Children)));
-    }
-
-    private static void SelectSomeText(WriterSession session)
-    {
-        session.Command("file.new");
-        session.Type("Some words to work on");
-        session.Press("A", KeyboardModifierState.Control);
-    }
-
-    private static void EnterATable(WriterSession session)
-    {
-        RichTextDocument document = WriterFixtures.ThreePages;
-        session.App.Editor.Document = document;
-        session.App.Editor.Selection = RichTextRange.Caret(document.PositionAt(document.Tables[0].ParagraphIndex, 0));
-    }
-
-    private static void SelectAShape(WriterSession session)
-    {
-        var box = new DocumentShape(0, 30, 20, 100, 60, fill: ShapeFill.Solid(BColor.White),
-            paragraphs: [RichTextParagraph.Plain("In the box")], behindText: false)
-        {
-            IsTextFrame = true,
-        };
-        session.App.Editor.Document = RichTextDocument.FromPlainText("Anchor").WithShapes([box]);
-        WriterGraphics.Select(session.App.Editor, box);
-    }
-
     /// <summary>
     /// Every button and every label of a dialog is shown to its end, inside the dialog, and nothing
     /// lies on anything else.
@@ -375,6 +404,18 @@ public sealed class WriterDialogActionTests
         {
             AssertApart([.. content.Children.Where(child => child.Visibility == UiVisibility.Visible &&
                 !(child is StandardRichEdit && content.Children.OfType<StandardPrintPreview>().Any()))], what);
+
+            // The labels and the fields of a form scroll, and are its only child that does.
+            foreach (StandardScrollView fields in content.Children.OfType<StandardScrollView>())
+            {
+                UiElement rows = Assert.Single(fields.Children);
+                AssertApart([.. rows.Children], what);
+                Assert.All(rows.Children, row => Assert.True(row.Bounds.Left >= fields.Bounds.Left && row.Bounds.Right <= fields.Bounds.Right, what + " is cut at the side."));
+
+                // The name of every choice ends before the arrow.
+                Assert.All(rows.Children.OfType<StandardComboBox>().SelectMany(list => list.Items, (list, item) => (list, item)), choice =>
+                    Assert.True(BTextMeasurer.MeasureAdvance(choice.item.Text, choice.list.Font) <= choice.list.Bounds.Width - 30, $"{what}: '{choice.item.Text}' is cut."));
+            }
         }
     }
 

@@ -408,9 +408,8 @@ public sealed class WriterPageLayoutTests
         var original = app.Document;
         Run(app, "page.running-content");
         var picker = Assert.IsType<StandardDialog>(app.Session.ModalElement);
-        var choices = Assert.Single(picker.Children).Children;
-        choices.OfType<StandardEdit>().First().Text = "first";
-        Assert.Single(choices.OfType<StandardButton>(), button => button.Text == "Edit").Click();
+        WriterForms.Fill(picker, "first", "header");
+        WriterForms.Button(picker, "Edit").Click();
         Submit(app, "  Cover {page} ");
         Assert.True(app.Document.RunningContent.DifferentFirstPage);
         var band = Assert.Single(app.Document.RunningContent.Header(PageSelection.First));
@@ -430,10 +429,9 @@ public sealed class WriterPageLayoutTests
         app.Editor.Document = RichTextDocument.FromParagraphs([RichTextParagraph.Plain("Body")]).WithRunningContent(running);
         var original = app.Document;
         Run(app, "page.running-content");
-        var options = Assert.Single(Assert.IsType<StandardDialog>(app.Session.ModalElement).Children).Children;
-        options.OfType<StandardEdit>().Last().Text = "footer";
-        Assert.Single(options.OfType<StandardButton>(), button => button.Text == "Edit").Click();
-        var controls = Assert.Single(Assert.IsType<StandardDialog>(app.Session.ModalElement).Children).Children;
+        WriterForms.Fill(app.Session.ModalElement, "default", "footer");
+        WriterForms.Button(app.Session.ModalElement, "Edit").Click();
+        var controls = WriterSession.Visible([app.Session.ModalElement!]).ToArray();
         var input = Assert.Single(controls.OfType<Broiler.UI.RichEdit.Standard.StandardRichEdit>());
         input.Selection = new RichTextRange(RichTextDocument.Start, input.Document.End);
         Assert.Single(controls.OfType<StandardButton>(), button => button.Text == "Bold").Click();
@@ -621,13 +619,8 @@ public sealed class WriterPageLayoutTests
 
     private static void Submit(WriterApp app, params string[] values)
     {
-        var dialog = Assert.IsType<StandardDialog>(app.Session.ModalElement);
-        var content = Assert.Single(dialog.Children);
-        StandardEdit[] fields = content.Children.OfType<StandardEdit>().ToArray();
-        Assert.Equal(values.Length, fields.Length);
-        for (int index = 0; index < fields.Length; index++)
-            fields[index].Text = values[index];
-        Assert.Single(content.Children.OfType<StandardButton>(), button => button.Text == "Apply").Click();
+        WriterForms.Fill(app.Session.ModalElement, values);
+        WriterForms.Button(app.Session.ModalElement, "Apply").Click();
         Assert.Null(app.Session.ModalElement);
     }
 

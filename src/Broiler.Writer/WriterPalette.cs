@@ -24,6 +24,8 @@ internal static class WriterPalette
     // Neutral, not blue. The blue frame was the loudest thing in the window, and a border that is
     // already accent-coloured has nothing left to say when the editor actually takes focus.
     public static readonly BColor EditorBorder = BColor.FromArgb(0xFF, 0xCC, 0xD2, 0xD8);
+    /// <summary>The strip with the title of a dialog.</summary>
+    public static readonly BColor DialogTitle = BColor.FromArgb(0xFF, 0xF2, 0xF6, 0xFB);
     public static readonly BColor MenuSurface = BColor.FromArgb(0xFF, 0xFB, 0xFC, 0xFE);
     public static readonly BColor MenuPopup = BColor.FromArgb(0xFF, 0xFF, 0xFF, 0xFF);
     public static readonly BColor MenuSelected = BColor.FromArgb(0xFF, 0xDF, 0xEC, 0xFA);

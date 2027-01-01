@@ -108,9 +108,10 @@ New, Open and File → Exit ask what to do with unsaved edits: **Save**, **Disca
 **Cancel**. A document that has been undone back to the way it was saved has none, and nothing
 asks. Escape and the prompt's close button cancel the action. Saving continues the
 action only after the write succeeds; cancelling Save As or a platform picker keeps the
-document open. The Windows title-bar close button and Alt+F4 use the same prompt. Android
-Back also requests a guarded close. The browser uses the shared prompt for New/Open and
-the browser's own warning when leaving a modified document.
+document open. The Windows title-bar close button and Alt+F4 use the same prompt. On Android,
+Back closes what is open in front of the document, and where nothing is it requests a guarded
+close. The browser uses the shared prompt for New/Open and the browser's own warning when
+leaving a modified document.
 
 Broiler.UI's existing modal dialog, buttons and result events supply the prompt; no toolkit
 change is needed. Linux's File → Exit is guarded and Escape dismisses dialogs. Its native
@@ -121,13 +122,30 @@ Open and Save As start in the folder of the open document, then in the one a doc
 opened from or saved to, and otherwise in Documents. Pictures have a folder of their own. A folder is
 remembered once something has been read from it or written to it, and one that is gone is passed over.
 
+Saving under the name of another file asks before it is replaced, and a save that would lose
+something shows what. **Enter** never does either: it goes back to the picker, for another name or
+another format. **Replace** and **Save anyway** have to be pressed for themselves. On Android and in
+the browser, what happens to a file of the same name is left to their own pickers.
+
 A save is confirmed in the status line until the document changes. What goes wrong — a save, an
 open, a picture, a print job — is shown in a strip under the toolbar that stays until it is resolved
 or dismissed. It offers to try again or choose another file, and shows the whole message on request.
 
 Dialogs work without a mouse. **Tab** and **Shift+Tab** move between the controls, and **Ctrl+Tab**
-leaves a field that types its tabs, such as the text editor of Page Layout. Buttons are as wide as
-their labels and wrap in a narrow window rather than being cut.
+leaves a field that types its tabs, such as the text editor of Page Layout. What Tab arrives at is
+selected, so typing replaces it. **Enter** presses the main button, the one in blue, from every field
+and from every drop-down list, which opens with **Space** or an arrow. **Escape** leaves without
+changing anything. In Page Layout, Escape and the close button leave the text editor first, and ask
+if something was typed there.
+
+A form that cannot be applied says why under its fields, marks the one that is to blame and puts the
+keyboard there. It scrolls where the window is too low for it, and a dialog finds its place again
+when the window changes its size, as it does when the keyboard of a phone comes up. Buttons are as
+wide as their labels and wrap in a narrow window rather than being cut.
+
+`WriterForm` is what is in every dialog of the Writer's own, and `WriterDialogs` says how all of them
+look and where they go. Those that Broiler.UI brings get the same title, frame and labels, as far as
+they can be set from outside.
 
 Help → About Broiler Writer opens Broiler.UI's `StandardAboutDialog`, showing Writer's
 assembly informational version, the embedded `About.png` artwork, the

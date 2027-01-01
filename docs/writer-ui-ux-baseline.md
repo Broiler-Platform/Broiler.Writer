@@ -75,15 +75,22 @@ Fixed along the way, each with a test unless it says otherwise:
 - No head was told that the mouse had left the window. A control went on looking pointed at, and showed its tooltip half a second later. On Linux nothing counted the half second either, so a tooltip came with the next key or click at best.
 - Zooming with the keys or the wheel, and Ctrl+Shift+F3, left a tooltip standing.
 - The browser shell had the same faults in its own copy of the code. They were checked in Chromium and have no automated test.
+- Save As replaced an existing file without asking.
+- A click on an empty spot of a dialog left the keyboard on its frame. What was typed then went nowhere, and Enter closed the dialog as if it had been answered: a form without applying it, and the review of a save that loses something by saving anyway.
+- Escape in Page Layout's text editor closed all of it, and the text was gone.
+- A size typed in the Font dialog could not be confirmed with Enter, and Tab stopped on the frame of the box first, where a number typed did nothing. The same went for Print and for the color dialog.
+- Sixteen dialogs wanted words typed, such as `nextPage`, `topandbottom` or `upperRoman`, and an error took the place of the line that listed them.
+- On Android nothing came of Back while a dialog was open, and with a menu open it left the Writer. Found by reading, and not tried on a device.
+- A dialog kept its place when the window got lower. With the keyboard of a phone up, hardly more than the title and the buttons of a short form could be seen, and a long one was squeezed until its labels were cut.
 
 Still open:
 
 | Observation | Where it belongs |
 | --- | --- |
-| **Save As replaces an existing file without asking.** | Writer or Broiler.UI's picker. It can lose work and is not on the roadmap yet. |
-| Escape in Page Layout's text editor closes the dialog and drops the text without asking. | 6.6 |
-| With an on-screen keyboard over half of a phone, the longest forms are squeezed until their labels are cut. They need to scroll. | 6.6 |
-| Broiler.UI's Page setup form has rows of one height and cuts a label at 360 pixels. Its file picker leaves 46 pixels for the name there, and at 651 cuts the line that says what to do. | Broiler.UI, 6.6 |
+| A new table has no lines. Nothing is seen of it but the caret, until it is given borders. | Writer, and not on the roadmap yet |
+| Broiler.UI's file picker leaves 46 pixels for the name in a window of 360, and at 651 cuts the line that says what to do. | Broiler.UI |
+| The color dialog has Cancel before OK, where all others have the main button first, and paints its labels in a font and a color that cannot be set. Font, Print and the file picker draw no close button. | Broiler.UI |
+| A list that is open does not show that there is more to scroll to. The Writer's own lists show all they have. | Broiler.UI |
 | Without pages the menu of the right mouse button is the editor's own. Its entries are drawn and not exposed to UI Automation. | Broiler.UI, 2.2 |
 | On Linux the picker lists every mounted file system, all of them as "File system". | Broiler.UI |
 | A document file does not say what text was written in that names no font. It comes back in Calibri 11 from DOCX, in Times New Roman from DOC and in Liberation Serif from ODT. Text whose font and size were chosen comes back as it was. | Broiler.Documents |
@@ -111,5 +118,6 @@ To be done on Windows, on the published build. Those with a result were done und
 4. Press a button from the inspector. Wine's client cannot, so this has only been tried from inside the process.
 5. With Narrator, create a document, select and bold text, open Font, cancel it, save and reopen. Listen for the names, the menu entries, the results of a search and a failed save.
 6. Rest the mouse on Save until it says so, and leave the window in one movement: the tooltip and the mark on the button go. *Under Wine the frame without them is painted at once, and the virtual display shows it with the next event. On Linux both are gone at once.*
-7. Repeat at 150% and 200% display scale and with a high-contrast theme.
-8. Publish with NativeAOT. *The compiler step finishes for `win-x64` without a warning. The link step needs Windows.*
+7. Open **Insert table**, type a letter for the number of columns and press Enter: the field is marked, keeps the keyboard and says why. Put it right and press Enter. Type a size in the Font dialog and press Enter. Save under the name of a file that is there: Enter asks for another name, and only **Replace** writes. Type in Page Layout's text editor and press Escape: it asks. *Passed under Wine. The client read the field as "Columns", with the focus, described as "A table has 1 to 32 columns."*
+8. Repeat at 150% and 200% display scale and with a high-contrast theme.
+9. Publish with NativeAOT. *The compiler step finishes for `win-x64` without a warning. The link step needs Windows.*

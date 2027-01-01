@@ -190,6 +190,15 @@ public static class WriterIcons
         pen.Line(tip, 8, tail, 12.6, Stroke);
     }
 
+    /// <summary>Something is wrong, in front of what says so.</summary>
+    public static void Problem(BRenderList list, BRect box, BColor color)
+    {
+        new Pen(list, box, color).Dot(1, 1, 14);
+        var mark = new Pen(list, box, BColor.White);
+        mark.Column(7.1, 4, 5, 1.8);
+        mark.Dot(7, 10.4, 2);
+    }
+
     /// <summary>What is on, in front of its entry in a menu.</summary>
     public static void Check(BRenderList list, BRect box, BColor color)
     {

@@ -59,6 +59,7 @@
     <PackageReference Include="Broiler.UI.RichEdit" Condition="'$(UseBroilerUiSource)' != 'true'" />
     <PackageReference Include="Broiler.UI.RichEdit.Standard" Condition="'$(UseBroilerUiSource)' != 'true'" />
     <ProjectReference Include="$(BroilerUiSourceRoot)\src\Implementations\Standard\Text\Broiler.UI.RichEdit.Standard\Broiler.UI.RichEdit.Standard.csproj" Condition="'$(UseBroilerUiSource)' == 'true'" />
+    <PackageReference Include="Broiler.UI.ScrollView.Standard" />
     <PackageReference Include="Broiler.UI.Splitter.Standard" />
     <PackageReference Include="Broiler.UI.Toolbar.Standard" />
     <PackageReference Include="Broiler.UI.Tooltip.Standard" />

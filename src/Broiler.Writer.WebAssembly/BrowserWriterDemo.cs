@@ -132,6 +132,9 @@ internal sealed partial class BrowserWriterDemo : IDisposable
     private MouseButtons _buttons;
     private bool _disposed;
 
+    /// <summary>The size of the window that the dialogs are placed for.</summary>
+    private BSize _placedIn;
+
     internal BrowserWriterDemo(
         BrowserCanvasRenderer renderer,
         bool reducedMotion,
@@ -348,6 +351,7 @@ internal sealed partial class BrowserWriterDemo : IDisposable
         if (_tooltip.IsWaiting)
             BrowserInterop.ScheduleFrame();
 
+        WriterDialogs.Follow(_rootWindow, _host.ViewportSize, ref _placedIn);
         _session.RenderFrame();
         PublishFrameState();
         double elapsed = System.Diagnostics.Stopwatch.GetElapsedTime(frameStarted).TotalMilliseconds;
@@ -1199,8 +1203,6 @@ internal sealed partial class BrowserWriterDemo : IDisposable
             Underline = _editor.GetCommandState(RichEditCommand.Underline).IsToggled,
             Strikethrough = _editor.GetCommandState(RichEditCommand.Strikethrough).IsToggled,
             SampleText = "Broiler Writer font preview",
-            TitleFont = new BFontStyle("Segoe UI", 14, BFontWeight.SemiBold),
-            LabelFont = new BFontStyle("Segoe UI", 13),
         };
         dialog.ResultCompleted += (_, e) =>
         {
@@ -1209,7 +1211,8 @@ internal sealed partial class BrowserWriterDemo : IDisposable
         };
 
         WriterAccessibleNames.Apply(dialog);
-        dialog.ShowFontModal(_rootWindow, GetFontDialogPlacement());
+        WriterDialogs.Style(dialog);
+        dialog.ShowFontModal(_rootWindow, WriterDialogs.Place(dialog, _host.ViewportSize));
         _lastAction = "Font dialog";
         RefreshUi();
     }
@@ -1242,16 +1245,6 @@ internal sealed partial class BrowserWriterDemo : IDisposable
             return false;
 
         return _editor.ExecuteCommand(command);
-    }
-
-    private BRect GetFontDialogPlacement()
-    {
-        BSize viewport = _host.ViewportSize;
-        double width = FontDialogPreferredSize.Width;
-        double height = FontDialogPreferredSize.Height;
-        double x = Math.Max(12, (viewport.Width - width) / 2);
-        double y = Math.Max(72, (viewport.Height - height) / 2);
-        return new BRect(x, y, Math.Min(width, Math.Max(320, viewport.Width - 24)), Math.Min(height, Math.Max(220, viewport.Height - 84)));
     }
 
     private void ShowAbout()

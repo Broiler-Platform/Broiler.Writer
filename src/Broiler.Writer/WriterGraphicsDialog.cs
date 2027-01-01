@@ -64,13 +64,16 @@ internal static partial class WriterFormattingDialog
         ShowInsertShape(owner, viewport, editor);
 
     private static void ShowInsertShape(UiWindow owner, BSize viewport, UiRichEdit editor) =>
-        PageForm(owner, viewport, editor, "Insert shape or text box", "The object is anchored to the current paragraph. Edit its position in Page Layout.",
-            [("Kind (rectangle, ellipse, textbox)", "textbox"), ("Width, height in points", "240, 120"), ("Initial text", "Text box")],
+        ShowForm(owner, viewport, editor, "Insert shape or text box", "It belongs to the paragraph at the caret, and can be moved in Page Layout.",
+            [
+                WriterFormField.Choice("Kind", "textbox", ("textbox", "Text box"), ("rectangle", "Rectangle"), ("ellipse", "Ellipse")),
+                new("Width and height in points", "240, 120"), new("Text of a text box", "Text box"),
+            ],
             (document, selection, values) =>
             {
-                string kind = values[0].ToLowerInvariant();
-                if (kind is not ("rectangle" or "ellipse" or "textbox") || !GraphicsSize(values[1], out double[] size))
-                    return "Choose rectangle, ellipse or textbox and two positive sizes up to 2000 points.";
+                string kind = values[0];
+                if (!GraphicsSize(values[1], out double[] size))
+                    return new(WrongSize, 1);
                 var shape = new DocumentShape(document.ParagraphIndexAt(selection.Focus), 0, 0, size[0], size[1],
                     ShapeFill.Solid(BColor.White), BColor.Black, kind == "textbox" ? [RichTextParagraph.Plain(values[2])] : [],
                     behindText: false, wrap: ShapeWrap.Square,
@@ -96,6 +99,8 @@ internal static partial class WriterFormattingDialog
     private static (double Width, double Height) PictureSize(InlineImage image) =>
         image.TryGetDisplaySize(out double width, out double height) ? (width, height) : (120, 90);
 
+    private const string WrongSize = "These are two numbers above 0 and up to 2000, such as 240, 120.";
+
     private static bool GraphicsSize(string text, out double[] size) => Numbers(text, 2, out size) && size.All(value => value > 0 && value <= 2000);
 
     private static void ShowPictureProperties(UiWindow owner, BSize viewport, UiRichEdit editor, bool floatingOnly = false)
@@ -106,29 +111,37 @@ internal static partial class WriterFormattingDialog
         if (image is null) return;
         var intrinsic = WriterGraphics.Intrinsic(image);
         var size = shape is null ? PictureSize(image) : (shape.Width, shape.Height);
-        string description = image.IsMissingPayload ? "Picture unavailable: its payload is missing or was blocked. Metadata can still be edited."
-            : intrinsic is { } known ? $"Intrinsic size: {PointsText(known.Width, known.Height)} points. Crop values are percentages of the source."
-            : "Intrinsic size unavailable. Crop values are percentages of the source.";
-        PageForm(owner, viewport, editor, "Picture properties", description,
-            [("Width, height in points", PointsText(size.Item1, size.Item2)),
-             ("Keep aspect ratio when resizing (yes or no)", WriterGraphics.AspectLocked(editor) ? "yes" : "no"),
-             ("Alternative text", image.AltText),
-             ("Crop left, top, right, bottom (%)", PointsText(image.Presentation.CropLeft * 100, image.Presentation.CropTop * 100,
-                 image.Presentation.CropRight * 100, image.Presentation.CropBottom * 100))],
+        string description = image.IsMissingPayload ? "The picture itself is missing or was blocked. What belongs to it can still be changed."
+            : intrinsic is { } known ? $"Its own size is {PointsText(known.Width, known.Height)} points."
+            : "";
+        ShowForm(owner, viewport, editor, "Picture properties", description,
+            [
+                new("Width and height in points", PointsText(size.Item1, size.Item2)),
+                WriterFormField.YesOrNo("Keep the proportions", WriterGraphics.AspectLocked(editor)),
+                new("Alternative text, which is read out instead of the picture", image.AltText),
+                new("Cut off at the left, top, right and bottom in percent", PointsText(image.Presentation.CropLeft * 100, image.Presentation.CropTop * 100,
+                    image.Presentation.CropRight * 100, image.Presentation.CropBottom * 100)),
+            ],
             (document, selection, values) =>
             {
-                if (!GraphicsSize(values[0], out double[] next) || !Flag(values[1], out bool? locked) || locked is null ||
-                    !Numbers(values[3], 4, out double[] crop) || crop[0] + crop[2] >= 100 || crop[1] + crop[3] >= 100)
-                    return "Use positive sizes, yes or no, and crop edges that leave some of the source visible.";
-                if (locked.Value && size.Item1 > 0 && size.Item2 > 0)
+                if (!GraphicsSize(values[0], out double[] next))
+                    return new(WrongSize, 0);
+                _ = Flag(values[1], out bool? locked);
+                if (!Numbers(values[3], 4, out double[] crop))
+                    return new("These are four numbers, such as 0, 10, 0, 10.", 3);
+                if (crop[0] + crop[2] >= 100 || crop[1] + crop[3] >= 100)
+                    return new("That would cut off all of the picture.", 3);
+                if (locked!.Value && size.Item1 > 0 && size.Item2 > 0)
                 {
                     bool changedWidth = Math.Abs(next[0] - size.Item1) > .01, changedHeight = Math.Abs(next[1] - size.Item2) > .01;
                     if (changedWidth && !changedHeight) next[1] = next[0] * size.Item2 / size.Item1;
                     else if (changedHeight && !changedWidth) next[0] = next[1] * size.Item1 / size.Item2;
                     else if (Math.Abs(next[0] / next[1] - size.Item1 / size.Item2) > .005)
-                        return "Change one dimension, or enter dimensions with the same aspect ratio.";
-                    if (next.Any(value => value > 2000)) return "The locked dimensions exceed 2000 points.";
+                        return new("These are other proportions. Change only one of the two, or do not keep the proportions.", 0);
+                    if (next.Any(value => value > 2000))
+                        return new("With its proportions kept it would be larger than 2000 points.", 0);
                 }
+
                 var updated = image.WithSize(next[0], next[1]).WithAltText(values[2]).WithPresentation(image.Presentation with
                     { CropLeft = crop[0] / 100, CropTop = crop[1] / 100, CropRight = crop[2] / 100, CropBottom = crop[3] / 100 });
                 if (shape is not null)
@@ -157,29 +170,40 @@ internal static partial class WriterFormattingDialog
         if (WriterGraphics.Selected(editor) is not { } shape) return;
         bool running = !editor.Document.Shapes.Contains(shape);
         string mode = shape.IsPageAnchored ? "page" : shape.OffsetFromPage ? "paragraph-page" : shape.OffsetXFromColumn ? "column" : "paragraph";
-        PageForm(owner, viewport, editor, "Object size and position", running
-                ? "This object repeats with its header/footer. Keep its anchor; position changes apply to every occurrence."
-                : "X uses the text area/column; Y uses the paragraph or page top.",
-            [("X, Y in points", PointsText(shape.OffsetX, shape.OffsetY)), ("Width, height in points", PointsText(shape.Width, shape.Height)),
-             (running ? "Anchor (keep for header/footer objects)" : "Anchor (paragraph, column, paragraph-page or page)", running ? "keep" : mode),
-             (running ? "Existing anchor number (leave unchanged)" : "Anchor paragraph or physical page (1 based)", (shape.IsPageAnchored ? shape.AnchorPage : shape.ParagraphIndex + 1).ToString(CultureInfo.InvariantCulture)),
-             ("Behind text (yes or no)", shape.BehindText ? "yes" : "no"), ("Stacking order (0 to 1000000)", shape.ZOrder.ToString(CultureInfo.InvariantCulture))],
+        int current = shape.IsPageAnchored ? shape.AnchorPage : shape.ParagraphIndex + 1;
+        WriterFormField[] anchor = running ? [] :
+        [
+            WriterFormField.Choice("Placed from", mode, ("paragraph", "Its paragraph"), ("column", "Its paragraph and the column"),
+                ("paragraph-page", "The page its paragraph is on"), ("page", "A page by its number")),
+            new("Number of that paragraph or page", current.ToString(CultureInfo.InvariantCulture)),
+        ];
+        ShowForm(owner, viewport, editor, "Object size and position",
+            running ? "It is part of a header or footer, so this changes it on every page that has it." : "",
+            [
+                .. anchor,
+                new(running ? "Right and down in points" : "Right and down from there in points", PointsText(shape.OffsetX, shape.OffsetY)),
+                new("Width and height in points", PointsText(shape.Width, shape.Height)),
+                WriterFormField.YesOrNo("Behind the text", shape.BehindText),
+                new("Order among the objects, 0 for the lowest", shape.ZOrder.ToString(CultureInfo.InvariantCulture)),
+            ],
             (document, selection, values) =>
             {
-                if (!SignedPoints(values[0], 2, out double[] position) || !GraphicsSize(values[1], out double[] size) ||
-                    !int.TryParse(values[3], out int anchor) || anchor < 1 || anchor > 1_000_000 ||
-                    !Flag(values[4], out bool? behind) || behind is null ||
-                    !int.TryParse(values[5], out int z) || z is < 0 or > 1_000_000)
-                    return "Check the position, positive sizes, anchor number, behind-text flag and stacking order.";
-                string kind = values[2].ToLowerInvariant();
-                if (running ? kind != "keep" : kind is not ("paragraph" or "column" or "paragraph-page" or "page"))
-                    return "Choose a supported anchor mode. Running objects keep their existing anchor.";
-                if (running && anchor != (shape.IsPageAnchored ? shape.AnchorPage : shape.ParagraphIndex + 1))
-                    return "Keep the existing running-object anchor number. Change X and Y to reposition it.";
-                if (!running && kind != "page" && anchor > document.ParagraphCount) return "Choose an existing anchor paragraph.";
+                int rest = anchor.Length;
+                string kind = running ? "" : values[0];
+                int number = current;
+                if (!running && (!int.TryParse(values[1], out number) || number < 1 || number > (kind == "page" ? 1_000_000 : document.ParagraphCount)))
+                    return new(kind == "page" ? "The number of a page is 1 or more."
+                        : document.ParagraphCount == 1 ? "There is only one paragraph." : $"There are {document.ParagraphCount} paragraphs.", 1);
+                if (!SignedPoints(values[rest], 2, out double[] position))
+                    return new("These are two numbers from -2000 to 2000, such as 0, 36.", rest);
+                if (!GraphicsSize(values[rest + 1], out double[] size))
+                    return new(WrongSize, rest + 1);
+                _ = Flag(values[rest + 2], out bool? behind);
+                if (!int.TryParse(values[rest + 3], out int z) || z is < 0 or > 1_000_000)
+                    return new("The order is a whole number from 0 to 1000000.", rest + 3);
                 var replacement = WriterGraphics.Copy(shape, x: position[0], y: position[1], width: size[0], height: size[1],
-                    behind: behind, z: z, paragraph: running ? null : kind == "page" ? shape.ParagraphIndex : anchor - 1,
-                    page: running ? null : kind == "page" ? anchor : 0,
+                    behind: behind, z: z, paragraph: running ? null : kind == "page" ? shape.ParagraphIndex : number - 1,
+                    page: running ? null : kind == "page" ? number : 0,
                     fromPage: running ? null : kind == "paragraph-page", fromColumn: running ? null : kind == "column", resetAnchor: !running);
                 WriterGraphics.Apply(editor, document, shape, replacement);
                 return null;
@@ -200,15 +224,18 @@ internal static partial class WriterFormattingDialog
     private static void ShowShapeWrap(UiWindow owner, BSize viewport, UiRichEdit editor)
     {
         if (WriterGraphics.Selected(editor) is not { } shape) return;
-        PageForm(owner, viewport, editor, "Object text wrapping", "Page Layout and print use the shared document exclusion geometry.",
-            [("Wrap (none, square, topandbottom)", shape.Wrap.ToString()), ("Text side (largest, left, right)", shape.WrapSide.ToString()),
-             ("Clearance in points", PointsText(shape.WrapDistance))],
+        ShowForm(owner, viewport, editor, "Object text wrapping", "",
+            [
+                WriterFormField.Choice("The text goes", shape.Wrap.ToString(), ("Square", "Around it"), ("TopAndBottom", "Above and below it"), ("None", "On, as if it were not there")),
+                WriterFormField.Choice("Beside it", shape.WrapSide.ToString(), ("Largest", "Where there is more room"), ("Left", "At the left"), ("Right", "At the right")),
+                new("Distance to the text in points", PointsText(shape.WrapDistance)),
+            ],
             (document, selection, values) =>
             {
-                if (!Enum.TryParse(values[0], true, out ShapeWrap wrap) || !Enum.IsDefined(wrap) ||
-                    !Enum.TryParse(values[1], true, out WrapSide side) || !Enum.IsDefined(side) ||
-                    !Numbers(values[2], 1, out double[] distance) || distance[0] > 200)
-                    return "Choose valid wrap and side values, with clearance from 0 to 200 points.";
+                var wrap = Enum.Parse<ShapeWrap>(values[0], true);
+                var side = Enum.Parse<WrapSide>(values[1], true);
+                if (!Numbers(values[2], 1, out double[] distance) || distance[0] > 200)
+                    return new("The distance is a number from 0 to 200.", 2);
                 WriterGraphics.Apply(editor, document, shape, WriterGraphics.Copy(shape, wrap: wrap, side: side, distance: distance[0]));
                 return null;
             });

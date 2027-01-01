@@ -70,10 +70,8 @@ public sealed class WriterParagraphFormattingTests
         void Named(string button, string name)
         {
             Run(writer, "paragraph.named-styles");
-            var dialog = Assert.IsType<StandardDialog>(writer.Session.ModalElement);
-            var content = Assert.Single(dialog.Children);
-            Assert.Single(content.Children.OfType<StandardEdit>()).Text = name;
-            Assert.Single(content.Children.OfType<StandardButton>(), item => item.Text == button).Click();
+            WriterForms.Set(WriterForms.Fields(writer.Session.ModalElement)[^1], name);
+            WriterForms.Button(writer.Session.ModalElement, button).Click();
             Assert.Null(writer.Session.ModalElement);
         }
     }
@@ -178,10 +176,10 @@ public sealed class WriterParagraphFormattingTests
         Submit(writer, "new", "upperRoman", "1", "", "10");
         writer.Editor.Selection = RichTextRange.Caret(second);
         Run(writer, "paragraph.numbering");
-        Submit(writer, "restart", "", "1", "5", "");
+        Submit(writer, "restart", "Decimal", "1", "5", "");
         writer.Editor.Selection = RichTextRange.Caret(writer.Document.End);
         Run(writer, "paragraph.numbering");
-        Submit(writer, "continue", "", "1", "", "");
+        Submit(writer, "continue", "Decimal", "1", "", "");
         var numberer = new ListNumberer();
         Assert.Equal(["I.", "V.", null, "VI."], writer.Document.Paragraphs.Select(item => numberer.Advance(item.Style)));
         Assert.Same(writer.Document.Paragraphs[0].Style.List?.Definition, writer.Document.Paragraphs[3].Style.List?.Definition);
@@ -197,6 +195,23 @@ public sealed class WriterParagraphFormattingTests
     }
 
     [Fact]
+    public void A_New_List_Counts_From_The_Number_Given_At_Its_Own_Level_Only()
+    {
+        using var host = Host();
+        using var writer = new WriterApp(host, () => { });
+        writer.Editor.SetPlainText("first\nsecond");
+        writer.Editor.Selection = new RichTextRange(RichTextDocument.Start, writer.Document.End);
+        Run(writer, "paragraph.numbering");
+        Submit(writer, "new", "Decimal", "1", "5", "");
+        var numberer = new ListNumberer();
+        Assert.Equal(["5.", "6."], writer.Document.Paragraphs.Select(item => numberer.Advance(item.Style)));
+
+        ListDefinition list = writer.Document.Paragraphs[0].Style.List!.Value.Definition;
+        Assert.Equal(5, list.LevelAt(0).Start);
+        Assert.Equal(1, list.LevelAt(1).Start);
+    }
+
+    [Fact]
     public void Markdown_Save_Notes_Report_That_Paragraph_Borders_Are_Lost()
     {
         using var host = Host();
@@ -208,7 +223,7 @@ public sealed class WriterParagraphFormattingTests
         Assert.True(writer.WriteDocument(output, "paragraph.md"));
         Run(writer, "help.save-notes");
         var notes = Assert.IsType<StandardDialog>(writer.Session.ModalElement);
-        var text = Assert.Single(Assert.Single(notes.Children).Children.OfType<StandardRichEdit>());
+        var text = Assert.Single(WriterSession.Visible([notes]).OfType<StandardRichEdit>());
         Assert.Contains("changes border in paragraph 1", text.Document.PlainText);
     }
 
@@ -266,13 +281,8 @@ public sealed class WriterParagraphFormattingTests
     private static void Run(WriterApp writer, string command) => Assert.True(writer.Menu.CommandDispatcher!.TryExecute(command));
     private static void Submit(WriterApp writer, params string[] values)
     {
-        var dialog = Assert.IsType<StandardDialog>(writer.Session.ModalElement);
-        var content = Assert.Single(dialog.Children);
-        StandardEdit[] fields = content.Children.OfType<StandardEdit>().ToArray();
-        Assert.Equal(fields.Length, values.Length);
-        for (int i = 0; i < values.Length; i++)
-            fields[i].Text = values[i];
-        Assert.Single(content.Children.OfType<StandardButton>(), button => button.Text == "Apply").Click();
+        WriterForms.Fill(writer.Session.ModalElement, values);
+        WriterForms.Button(writer.Session.ModalElement, "Apply").Click();
         Assert.Null(writer.Session.ModalElement);
     }
 }

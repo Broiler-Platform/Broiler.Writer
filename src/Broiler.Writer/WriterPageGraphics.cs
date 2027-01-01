@@ -194,7 +194,11 @@ internal static partial class WriterPageLayout
         {
             if (input.Kind != UiInputEventKind.KeyboardKey || input.KeyTransition != KeyboardKeyTransition.Down || Session?.FocusedElement != this) return false;
             if (input.KeyName == "Escape")
-            { _objectDrag = null; _objectGhost = null; Invalidate(UiInvalidationKind.Render); return true; }
+            {
+                // Without a drag to give up it is for the dialog.
+                if (_objectDrag is null) return false;
+                _objectDrag = null; _objectGhost = null; Invalidate(UiInvalidationKind.Render); return true;
+            }
             if (input.KeyName == "Tab" && !input.KeyModifiers.HasFlag(KeyboardModifierState.Control))
             { WriterGraphics.Next(_body, input.KeyModifiers.HasFlag(KeyboardModifierState.Shift) ? -1 : 1); RevealSelectedObject(); UpdateNavigation(); Invalidate(UiInvalidationKind.Render | UiInvalidationKind.Semantic); return true; }
             if (input.KeyName is "PageUp" or "PageDown")

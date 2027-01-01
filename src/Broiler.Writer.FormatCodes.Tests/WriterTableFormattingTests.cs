@@ -39,7 +39,7 @@ public sealed class WriterTableFormattingTests
         Assert.Same(original, app.Document);
         Assert.True(app.Menu.CommandDispatcher.TryExecute("edit.redo"));
         Assert.True(app.Menu.CommandDispatcher.TryExecute("edit.redo"));
-        Submit(app, "properties", "percent, 75", "center", "yes", "12", "yes");
+        Submit(app, "properties", "75%", "center", "yes", "12", "yes");
         Submit(app, "row-properties", "1", "no", "yes");
         foreach (var codec in new Broiler.Documents.DocumentCodec[]
                  { new Broiler.Documents.Docx.DocxDocumentCodec(), new Broiler.Documents.Odt.OdtDocumentCodec() })
@@ -76,7 +76,7 @@ public sealed class WriterTableFormattingTests
         app.Editor.Document = RichTextDocument.FromPlainText("Before\nInside\nAfter").WithTables([parent]);
         app.Editor.Selection = RichTextRange.Caret(app.Document.PositionAt(1, 0));
         var original = app.Document;
-        Submit(app, "properties", "points, 80", "end", "no", "4", "no");
+        Submit(app, "properties", "80 points", "end", "no", "4", "no");
         Submit(app, "column-width", "70");
         Submit(app, "row-height", "18", "exact");
         Submit(app, "cell-properties", "3, 4, 5, 6", "center", "none");
@@ -182,12 +182,7 @@ public sealed class WriterTableFormattingTests
 
     private static void Fill(WriterApp app, params string[] values)
     {
-        var dialog = Assert.IsType<StandardDialog>(app.Session.ModalElement);
-        var children = Assert.Single(dialog.Children).Children;
-        var inputs = children.OfType<StandardEdit>().ToArray();
-        Assert.Equal(values.Length, inputs.Length);
-        for (int index = 0; index < values.Length; index++)
-            inputs[index].Text = values[index];
-        Assert.Single(children.OfType<StandardButton>(), button => button.Text == "Apply").Click();
+        WriterForms.Fill(app.Session.ModalElement, values);
+        WriterForms.Button(app.Session.ModalElement, "Apply").Click();
     }
 }
