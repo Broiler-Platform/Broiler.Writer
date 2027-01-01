@@ -148,9 +148,12 @@ public sealed class WriterAccessibilityTests
         session.Press("Down");
         session.Press("Shift");
         session.Press("Escape");
-        session.Press("Down");
+        Assert.Equal(["File menu", "New document, Ctrl+N", "Edit menu", "Format menu", "Font"], said);
 
-        Assert.Equal(["File menu", "New document, Ctrl+N", "Edit menu", "Format menu", "Font", "Format menu"], said);
+        session.Press("F6", KeyboardModifierState.Shift);
+        session.Press("Down");
+        Assert.Equal("File menu", said[^1]);
+        Assert.Equal(6, said.Count);
     }
 
     [Fact]

@@ -173,6 +173,12 @@ internal sealed class WriterHostWindow : Direct2DWindow, IUiHostWindow, IUiWindo
 
     protected override void OnTextInput(BTextInputEventArgs e) => Dispatch(_legacyInput.FromText(e));
 
+    protected override void OnNativeWindowMessage(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam)
+    {
+        base.OnNativeWindowMessage(hwnd, message, wParam, lParam);
+        WriterNativeFocus.OnMessage(NativeHandle, RenderNativeHandle, hwnd, message, wParam);
+    }
+
     protected override void Dispose(bool disposing)
     {
         if (disposing)
