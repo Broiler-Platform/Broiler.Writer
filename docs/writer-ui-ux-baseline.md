@@ -28,7 +28,7 @@ Three ways of looking at it were used, because each shows something the others c
 - **The Windows build under Wine 9.** Published for `win-x64` on the ordinary runtime, driven by real key presses, and read by a UI Automation client in a process of its own. It has the message loop, the Direct2D windows and the native focus that the first way leaves out.
 - **The browser build in Chromium.** Driven through its page.
 
-None of these is Windows. Narrator, high contrast, display scales other than 100%, touch, and any Android device are still to be checked, and the roadmap keeps those items open.
+None of these is Windows. Narrator, high contrast, display scales other than 100%, touch, and any Android device are still to be checked, and the roadmap keeps those items open. The Android head was compiled against Android's reference assemblies and not built into an app.
 
 ## The review's findings
 
@@ -60,7 +60,7 @@ Fixed along the way, each with a test unless it says otherwise:
 - After a command from the menu or the toolbar the keyboard stayed with the menu or the button, and the next thing typed was lost.
 - Page Layout's three editing modes take Tab for themselves, which left Apply and the Finish buttons to the mouse. Ctrl+Tab reaches them.
 - "Clear language" was cut at every size, and so were two instructions that list what may be typed.
-- The Formatting Codes of a long document were written into the window from another thread.
+- The Formatting Codes of a long document were written into the window from another thread. On Android that thread also asked for the next frame, which fails there and would leave the window without any. Found by reading, and not tried on a device.
 - The tooltips of the alignment buttons named keys that nothing answered.
 - The browser shell had the same faults in its own copy of the code. They were checked in Chromium and have no automated test.
 

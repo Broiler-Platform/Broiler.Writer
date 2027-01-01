@@ -65,7 +65,10 @@ public sealed class MainActivity : Activity
             RequestSaveDocument,
             compactMode: true,
             printHost: new AndroidPrintHost(this),
-            openUrl: url => StartActivity(new Intent(Intent.ActionView, global::Android.Net.Uri.Parse(url.AbsoluteUri))));
+            openUrl: url => StartActivity(new Intent(Intent.ActionView, global::Android.Net.Uri.Parse(url.AbsoluteUri))),
+            // Android schedules a frame for the thread that asks, and a thread of the pool has no
+            // frames. A long document's Formatting Codes are ready on one of those.
+            wakeUiThread: () => _view.PostToUiThread(_view.InvalidateFrame));
 
         _view.RenderFrame = _app.RenderFrame;
         _view.DispatchInput = _app.Dispatch;
