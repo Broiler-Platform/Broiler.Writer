@@ -76,6 +76,7 @@ Fixed along the way, each with a test unless it says otherwise:
 - Zooming with the keys or the wheel, and Ctrl+Shift+F3, left a tooltip standing.
 - The browser shell had the same faults in its own copy of the code. They were checked in Chromium and have no automated test.
 - Save As replaced an existing file without asking. So did **Try again** after a failed save, where a file of that name had turned up since, such as on a drive that was not there before, and **Save anyway**, where one had turned up while the format changes were being read.
+- Save As wrote the old format again when another was chosen for a document that had a file: DOCX for `report.rtf` wrote `report.rtf`. And it suggested `Report 31.12.rtf` as `Report 31.12`, which the save then refused.
 - A click on an empty spot of a dialog left the keyboard on its frame. What was typed then went nowhere, and Enter closed the dialog as if it had been answered: a form without applying it, and the review of a save that loses something by saving anyway.
 - Escape in Page Layout's text editor closed all of it, and the text was gone.
 - A size typed in the Font dialog could not be confirmed with Enter, and Tab stopped on the frame of the box first, where a number typed did nothing. The same went for Print and for the color dialog.

@@ -1302,12 +1302,24 @@ internal sealed class WriterApp : IDisposable
             // The folder that was chosen a moment ago, where there is one.
             CurrentDirectory = Path.GetDirectoryName(name) is { Length: > 0 } folder && Directory.Exists(folder)
                 ? folder : _folders.ForDocuments(_currentDocumentPath),
-            FileName = fileName,
             PreferredSize = FileDialogPreferredSize,
         };
         dialog.SetFileTypeFilters(
             _saveDocumentFileFilters,
             GetFileTypeFilterIndex(_saveDocumentFileFilters, extension ?? _currentDocumentPath));
+
+        // The picker adds the extension of the chosen format to a name without one, and takes the end of
+        // "Report 31.12" for one. A save under that name is refused.
+        dialog.FileName = Path.HasExtension(fileName) ? fileName + dialog.DefaultExtension : fileName;
+
+        // It also completes a name that the folder has a file of, and leaves that alone when another format is
+        // chosen. What was written then was the old format again.
+        dialog.FileTypeComboBox.SelectionChanged += (_, _) =>
+        {
+            string typed = dialog.FileNameEdit.Text.Trim();
+            if (_documentFormats.FindForSave(Path.GetExtension(typed)) is not null)
+                dialog.FileName = Path.ChangeExtension(typed, dialog.DefaultExtension);
+        };
         dialog.ResultCompleted += (_, e) =>
         {
             if (e.Result.Kind == UiDialogResultKind.Accepted && !string.IsNullOrWhiteSpace(e.Result.Value))

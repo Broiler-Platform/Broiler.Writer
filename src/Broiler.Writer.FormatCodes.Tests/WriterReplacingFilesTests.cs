@@ -425,6 +425,71 @@ public sealed class WriterReplacingFilesTests
         Assert.Contains("Mine", File.ReadAllText(copy));
     }
 
+    // --- The picker it goes back to ----------------------------------------------------
+
+    /// <summary>The list completes a name with the extension of the file that is there, which has to give way again.</summary>
+    [Fact]
+    public void Another_Format_Can_Be_Chosen_Instead_Of_Another_Name()
+    {
+        using var folder = new WriterFixtures.TemporaryFolder();
+        using WriterSession session = Write("Mine");
+        string taken = Put(folder, "taken.md");
+        SaveAs(session, taken);
+        WriterForms.Button(session.Modal, "Cancel").Click();
+
+        var picker = Assert.IsType<StandardFileDialog>(session.Modal);
+        ChooseFormat(picker, ".rtf");
+        Assert.Equal("taken.rtf", picker.FileNameEdit.Text);
+        session.Press("Enter");
+
+        Assert.Null(session.Modal);
+        Assert.Contains(@"{\rtf", File.ReadAllText(folder.File("taken.rtf")));
+        Assert.Equal(Theirs, File.ReadAllText(taken));
+    }
+
+    /// <summary>The end of a date looks like an extension, and was suggested as the last part of the name.</summary>
+    [Theory]
+    [InlineData("report.rtf", "report.docx")]
+    [InlineData("Report 31.12.rtf", "Report 31.12.docx")]
+    public void Another_Format_For_The_Documents_Own_Name_Is_Another_File(string own, string converted)
+    {
+        using var folder = new WriterFixtures.TemporaryFolder();
+        using WriterSession session = Write("Mine");
+        SaveAs(session, folder.File(own));
+        string taken = Put(folder, converted);
+        byte[] before = File.ReadAllBytes(folder.File(own));
+        session.Type(" and more");
+
+        session.Command("file.save-as");
+        var picker = Assert.IsType<StandardFileDialog>(session.Modal);
+        Assert.Equal(own, picker.FileName);
+        ChooseFormat(picker, ".docx");
+        Assert.Equal(converted, picker.FileNameEdit.Text);
+        session.Press("Enter");
+
+        Assert.Equal(Theirs, File.ReadAllText(taken));
+        WriterForms.ConfirmReplacing(session.Modal);
+        Assert.Equal(converted, session.App.DocumentName);
+        Assert.Equal("PK"u8.ToArray(), File.ReadAllBytes(taken)[..2]);
+        Assert.Equal(before, File.ReadAllBytes(folder.File(own)));
+    }
+
+    /// <summary>The picker completes the first by itself, and the second is refused with the formats there are.</summary>
+    [Theory]
+    [InlineData("letter")]
+    [InlineData("letter.txt")]
+    public void A_Format_Leaves_A_Name_Alone_That_Has_None_Of_The_Extensions(string typed)
+    {
+        using WriterSession session = Write("Mine");
+        session.Command("file.save-as");
+        session.Type(typed);
+        var picker = Assert.IsType<StandardFileDialog>(session.Modal);
+
+        ChooseFormat(picker, ".md");
+
+        Assert.Equal(typed, picker.FileNameEdit.Text);
+    }
+
     private static WriterSession Write(string text, WriterSession? session = null)
     {
         session ??= new WriterSession();
