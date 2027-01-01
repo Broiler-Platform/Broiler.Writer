@@ -2,6 +2,8 @@ using System.Diagnostics;
 using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.Win32;
+using Windows.Win32.Foundation;
+using Windows.Win32;
 
 namespace Broiler.Writer.Windows.Tests;
 
@@ -116,12 +118,28 @@ internal sealed class WindowsNarrator : IDisposable
 {
     public WindowsNarrator()
     {
-        // No tour, no window of its own in front, and no notices, which it would read.
-        foreach ((string key, string name) in new[] { ("QuickStart", "RunQuickStart"), ("NarratorHome", "AutoStart") })
-            Registry.SetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Narrator\" + key, name, 0);
-        Registry.SetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\PushNotifications", "ToastEnabled", 0);
+        // No tour, and no window of its own in front, for somebody who starts it for the first time.
+        if (WindowsDesktop.IsNobodys)
+        {
+            foreach ((string key, string name) in new[] { ("QuickStart", "RunQuickStart"), ("NarratorHome", "AutoStart") })
+                Registry.SetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Narrator\" + key, name, 0);
+        }
+
         Process.Start(new ProcessStartInfo("narrator.exe") { UseShellExecute = true });
-        Thread.Sleep(6000);
+
+        // Some seconds later it shows what is new in it, and that takes the front.
+        for (var patience = Stopwatch.StartNew(); patience.Elapsed < TimeSpan.FromSeconds(25); Thread.Sleep(500))
+        {
+            HWND front = WindowsInput.Foreground().Window;
+            if (!IsNews(front))
+                continue;
+            WindowsInput.Press("Escape");
+            Thread.Sleep(700);
+            if (IsNews(WindowsInput.Foreground().Window))
+                PInvoke.PostMessage(front, PInvoke.WM_CLOSE, default, default);
+        }
+
+        static bool IsNews(HWND window) => WindowsInput.TitleOf(window) is "Narrator updates" or "Speech recap";
     }
 
     /// <summary>

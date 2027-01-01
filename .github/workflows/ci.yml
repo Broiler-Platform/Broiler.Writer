@@ -88,6 +88,7 @@ jobs:
         if: matrix.test
         env:
           BROILER_WRITER_PICTURES: ${{ runner.temp }}/pictures
+          BROILER_NARRATOR: '1'
         run: dotnet test ${{ matrix.solution }} -c Release --no-build
 
       # What the Writer looked like on Windows while it was checked, for somebody to look at.
@@ -171,11 +172,6 @@ jobs:
           name: android-pictures
           path: ${{ runner.temp }}/pictures
           if-no-files-found: ignore
-
-      # Temporary, for somebody who can read this log and not the artifact.
-      - name: Show the pictures
-        if: always()
-        run: cd "$RUNNER_TEMP/pictures" && for f in *.png; do echo "PICTURE $f"; base64 -w 3000 "$f"; echo "PICTURE END"; done
 
   # Disabled until WebAssembly head is migrated from submodules to NuGet packages:
   # webassembly:

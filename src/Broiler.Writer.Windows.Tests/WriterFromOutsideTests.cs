@@ -283,7 +283,8 @@ public sealed class WriterFromOutsideTests(ITestOutputHelper output) : IDisposab
     [Fact]
     public void Narrator_Is_Told_Enough_To_Make_A_Document()
     {
-        Assert.SkipUnless(WindowsDesktop.IsNobodys, "Starts Narrator, which speaks, and is left to the machines of the continuous integration.");
+        Assert.SkipUnless(Environment.GetEnvironmentVariable("BROILER_NARRATOR") == "1",
+            "Starts Narrator, which speaks, and shows windows of its own when it likes. Set BROILER_NARRATOR to 1 for it.");
         string file = Path.Combine(_writer.Folder, "told.rtf");
         using var narrator = new WindowsNarrator();
 

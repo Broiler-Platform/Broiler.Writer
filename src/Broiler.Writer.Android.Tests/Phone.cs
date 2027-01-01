@@ -94,10 +94,19 @@ internal sealed class Phone
     /// <summary>Starts it, or comes back to it.</summary>
     public static void Start()
     {
-        Shell($"am start -n {Activity.Value}");
-        Until(() => Shell("dumpsys window | grep mCurrentFocus || true").Contains(Writer + "/"), "The Writer in front", 60);
+        // Android may still be about to end it after its data was cleared, and then the start is lost with it.
+        for (int attempt = 1; !IsInFront; attempt++)
+        {
+            Assert.True(attempt <= 4, "The Writer did not come to the front.\n" + Describe());
+            Shell($"am start -n {Activity.Value}");
+            for (var patience = Stopwatch.StartNew(); !IsInFront && patience.Elapsed < TimeSpan.FromSeconds(15);)
+                Thread.Sleep(300);
+        }
+
         Thread.Sleep(2000);
     }
+
+    private static bool IsInFront => Shell("dumpsys window | grep mCurrentFocus || true").Contains(Writer + "/");
 
     /// <summary>Goes to the home screen.</summary>
     public static void Leave()
