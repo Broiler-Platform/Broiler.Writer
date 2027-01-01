@@ -95,6 +95,7 @@ public sealed class WriterShortcutTests
     public void Ctrl_N_Starts_A_New_Document_And_Guards_Unsaved_Changes_First(Spelling spelling)
     {
         using var session = new WriterSession();
+        session.Command("help.sample");
         Assert.NotEqual(string.Empty, session.App.Document.PlainText);
 
         Press(session, 'N', spelling);
@@ -222,8 +223,11 @@ public sealed class WriterShortcutTests
     [InlineData("O", KeyboardModifierState.Alt)]
     public void Another_Chord_On_The_Same_Letter_Is_Left_Alone(string letter, KeyboardModifierState modifiers)
     {
+        // A document that New would replace without asking.
         using var session = new WriterSession();
+        session.Command("help.sample");
         string text = session.App.Document.PlainText;
+        Assert.NotEqual(string.Empty, text);
 
         session.Press(letter, modifiers);
 

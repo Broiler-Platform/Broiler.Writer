@@ -29,6 +29,7 @@ public sealed class WriterPdfPasswordTests
     public void A_Password_Protected_Pdf_Asks_For_Its_Password()
     {
         using WriterApp app = WriterPdfFormatTests.CreateApp(WriterPdfFormatTests.DesktopFormats());
+        app.Editor.Document = WriterFixtures.Letter;
         string before = app.Document.PlainText;
 
         Assert.False(Load(app, LockedPdf("user-pw", "owner-pw"), "locked.pdf"));
@@ -76,6 +77,7 @@ public sealed class WriterPdfPasswordTests
     public void Escape_Cancels_Like_The_Cancel_Button()
     {
         using WriterApp app = WriterPdfFormatTests.CreateApp(WriterPdfFormatTests.DesktopFormats());
+        app.Editor.Document = WriterFixtures.Letter;
         string before = app.Document.PlainText;
         Load(app, LockedPdf("user-pw", "owner-pw"), "locked.pdf");
 
@@ -90,6 +92,7 @@ public sealed class WriterPdfPasswordTests
     public void A_Wrong_Password_Asks_Again_Until_The_Right_One()
     {
         using WriterApp app = WriterPdfFormatTests.CreateApp(WriterPdfFormatTests.DesktopFormats());
+        app.Editor.Document = WriterFixtures.Letter;
         string before = app.Document.PlainText;
         Load(app, LockedPdf("user-pw", "owner-pw"), "locked.pdf");
 
@@ -108,6 +111,7 @@ public sealed class WriterPdfPasswordTests
     public void Cancelling_Leaves_The_Open_Document_Alone()
     {
         using WriterApp app = WriterPdfFormatTests.CreateApp(WriterPdfFormatTests.DesktopFormats());
+        app.Editor.Document = WriterFixtures.Letter;
         string before = app.Document.PlainText;
         Load(app, LockedPdf("user-pw", "owner-pw"), "locked.pdf");
 

@@ -51,6 +51,9 @@ dotnet build Broiler.Windows.Writer.slnx -c Release
 dotnet run --project src/Broiler.Writer.Windows/Broiler.Writer.Windows.csproj -c Release
 ```
 
+It opens an empty page. **Help → Open sample document** has something to try it on: the keys that
+work, and what the Formatting Codes are for.
+
 Run the tests:
 
 ```bash

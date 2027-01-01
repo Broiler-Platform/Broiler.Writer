@@ -149,8 +149,7 @@ internal sealed class WriterApp : IDisposable
     /// document is opened, and added to when one is inserted, so a save writes
     /// exactly the resources this session decided on.
     /// </summary>
-    private DocumentConversionContextBuilder _resources =
-        new(DocumentResourcePolicy.AllowOwnDocuments);
+    private DocumentConversionContextBuilder _resources = CreateResources();
 
     /// <summary>
     /// PNG encodings of the pictures an opened PDF left as decoded samples, made
@@ -379,8 +378,6 @@ internal sealed class WriterApp : IDisposable
         _rootWindow.OpenOwnedWindow(_tooltip, new BRect(0, 0, 1, 1));
         _tooltip.Deactivate();
 
-        SeedDocument();
-        UpdateWindowTitle();
         _formatCodesController = new WriterFormatCodesController(
             _editor, _formatCodesView, _session.Dispatcher);
         _session.AddRoot(_rootWindow);
@@ -433,7 +430,9 @@ internal sealed class WriterApp : IDisposable
             RefreshUi();
         };
 
-        RefreshUi();
+        // The same empty page as File, New. A head that was asked for a document, or that has a draft
+        // to bring back, puts it in this one's place.
+        StartUntitled(CreateBlank(), "Ready");
     }
 
     public UiSession Session => _session;
@@ -704,10 +703,12 @@ internal sealed class WriterApp : IDisposable
     internal void WriteRecoveryCheckpoint(string path)
     {
         RichTextDocument document = _pictureEncoding.EncodeDecodedPictures(_editor.Document, _resources, out _);
-        var candidate = WriterRecoveryCheckpoint.Capture(document,
-            new DocumentWriteOptions(resources: _resources.Build()), CreateRecoveryReadOptions());
-        WriterSavePolicy.CommitFile(path, candidate.Bytes);
+        WriterSavePolicy.CommitFile(path, CaptureCheckpoint(document, _resources));
     }
+
+    private static byte[] CaptureCheckpoint(RichTextDocument document, DocumentConversionContextBuilder resources) =>
+        WriterRecoveryCheckpoint.Capture(document,
+            new DocumentWriteOptions(resources: resources.Build()), CreateRecoveryReadOptions()).Bytes;
 
     internal void RestoreRecoveryCheckpoint(string path, bool legacyRtf)
     {
@@ -717,6 +718,15 @@ internal sealed class WriterApp : IDisposable
             throw new InvalidDataException("The recovery file exceeds the size limit.");
         byte[] bytes = new byte[(int)input.Length];
         input.ReadExactly(bytes);
+
+        // An empty page nobody had touched is kept like any other when the application is left. It comes
+        // back as the empty page it was, and not as a draft with changes to save. What it was read back
+        // as would not say so: the format gives every document a page size, whether it stated one or not.
+        if (bytes.AsSpan().SequenceEqual(CaptureCheckpoint(CreateBlank(), CreateResources())))
+        {
+            NewDocumentCore();
+            return;
+        }
 
         string format = !legacyRtf && WriterRecoveryCheckpoint.IsDocx(bytes)
             ? WriterRecoveryCheckpoint.DocxV1
@@ -987,6 +997,9 @@ internal sealed class WriterApp : IDisposable
         view.Children.Add(new UiMenuItem("view-notes", "Editing view notes...") { CommandName = "view.notes" });
 
         var help = new UiMenuItem("help", "Help") { AccessKey = 'H' };
+        help.Children.Add(new UiMenuItem("sample", "Open sample document") { CommandName = "help.sample", AccessKey = 'S' });
+        dispatcher.Add(new StandardCommand("help.sample", AfterMenu(OpenSampleDocument)));
+        help.Children.Add(new UiMenuItem("sample-separator", "") { IsSeparator = true });
         help.Children.Add(new UiMenuItem("notes", "Notes for this document...") { CommandName = "help.notes", AccessKey = 'N' });
         dispatcher.Add(new StandardCommand("help.notes", AfterMenu(ShowDocumentNotes), () => _lastReadDiagnostics.Count > 0));
         help.Children.Add(new UiMenuItem("save-notes", "Last save notes...") { CommandName = "help.save-notes" });
@@ -1340,13 +1353,34 @@ internal sealed class WriterApp : IDisposable
 
     private void NewDocument() => _documentChanges.Run(NewDocumentCore);
 
-    private void NewDocumentCore()
+    private void NewDocumentCore() => StartUntitled(CreateBlank(), "New document");
+
+    private static RichTextDocument CreateBlank() => RichTextDocument.FromPlainText(string.Empty);
+
+    /// <summary>The picture decisions of a document that has none yet.</summary>
+    private static DocumentConversionContextBuilder CreateResources() => new(DocumentResourcePolicy.AllowOwnDocuments);
+
+    /// <summary>Opens a copy of the sample, once the document before it has been saved or given up.</summary>
+    internal void OpenSampleDocument() => _documentChanges.Run(() =>
+        StartUntitled(WriterSampleDocument.Create(canPrint: _printHost is not null), "Sample document"));
+
+    /// <summary>
+    /// Puts a document without a file in the editor, with the caret at its start. It counts as saved
+    /// as it stands, because nothing in it is the user's yet.
+    /// </summary>
+    private void StartUntitled(RichTextDocument document, string action)
     {
         _currentDocumentPath = null;
-        ReplaceDocument(() => _editor.SetPlainText(string.Empty));
+        _resources = CreateResources();
+        _lastReadDiagnostics = [];
+        ReplaceDocument(() =>
+        {
+            _editor.Document = document;
+            _editor.Selection = RichTextRange.Caret(RichTextDocument.Start);
+        });
         SetDocumentName(UntitledDocumentName);
         ShowProblem(null);
-        _lastAction = "New document";
+        _lastAction = action;
         FocusEditor();
         RefreshUi();
     }
@@ -1910,24 +1944,6 @@ internal sealed class WriterApp : IDisposable
     {
         FocusEditor();
         WriterAbout.Show(_rootWindow, _host.ViewportSize, typeof(WriterApp).Assembly, _openUrl);
-    }
-
-    private void SeedDocument()
-    {
-        ReplaceDocument(() =>
-        {
-            _editor.SetPlainText(
-                "Broiler Writer\n" +
-                "This preview is a Broiler.UI window with a Broiler-rendered menu and StandardRichEdit document surface.\n" +
-                "Use the Edit and Format menus, or keyboard shortcuts such as Ctrl+B, Ctrl+I, Ctrl+U, Ctrl+Z, and Ctrl+Y. The editor is drawn through Broiler.Graphics rather than a native RICHEDIT control.");
-
-            RichTextPosition start = RichTextDocument.Start;
-            RichTextPosition end = _editor.Document.ParagraphEnd(start);
-            _editor.Selection = new RichTextRange(start, end);
-            _editor.ExecuteCommand(RichEditCommand.Bold);
-            _editor.Selection = RichTextRange.Caret(_editor.Document.End);
-        });
-        _lastAction = "Ready";
     }
 
     /// <summary>

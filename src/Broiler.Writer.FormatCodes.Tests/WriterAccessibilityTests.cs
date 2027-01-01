@@ -83,7 +83,7 @@ public sealed class WriterAccessibilityTests
     [Fact]
     public void The_Print_Dialog_Names_Every_Control_In_Words()
     {
-        using var session = new WriterSession(printHost: new PrintHost());
+        using var session = new WriterSession(printHost: new WriterFixtures.IdlePrinter());
         session.Press("P", KeyboardModifierState.Control);
         session.App.RenderFrame();
         Assert.IsType<StandardPrintDialog>(session.Modal);
@@ -206,16 +206,4 @@ public sealed class WriterAccessibilityTests
     }
 
     private static IEnumerable<UiSemanticNode> Nodes(UiSemanticNode node) => node.Children.SelectMany(Nodes).Prepend(node);
-
-    private sealed class PrintHost : IUiPrintHost
-    {
-        public bool ShowsSystemPrintDialog => false;
-
-        public IReadOnlyList<UiPrinterInfo> GetPrinters() => [new("Office printer", IsDefault: true)];
-
-        public UiPrinterCapabilities GetCapabilities(string printerName) => UiPrinterCapabilities.Unknown;
-
-        public Task<UiPrintResult> PrintAsync(UiPrintJob job, CancellationToken cancellationToken = default) =>
-            Task.FromResult(UiPrintResult.Cancelled);
-    }
 }

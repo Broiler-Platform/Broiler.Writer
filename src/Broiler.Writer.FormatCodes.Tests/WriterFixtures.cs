@@ -1,6 +1,7 @@
 using Broiler.Documents.Model;
 using Broiler.Graphics.Color;
 using Broiler.Graphics.Imaging;
+using Broiler.UI;
 
 namespace Broiler.Writer.FormatCodes.Tests;
 
@@ -28,6 +29,14 @@ internal static class WriterFixtures
     public static RichTextDocument Blank => RichTextDocument.FromPlainText(string.Empty);
 
     public static RichTextDocument SingleLongLine => RichTextDocument.FromPlainText(LongLine);
+
+    /// <summary>A bold heading and two paragraphs, for a check that only needs there to be something on the page.</summary>
+    public static RichTextDocument Letter => RichTextDocument.FromParagraphs(
+    [
+        RichTextParagraph.Create("A letter", InlineStyle.Default with { Bold = true }),
+        RichTextParagraph.Plain("Thank you for the chart, which arrived this morning."),
+        RichTextParagraph.Plain("We sail on Friday if the weather holds."),
+    ]);
 
     public static RichTextDocument Unicode => RichTextDocument.FromPlainText(MixedScripts);
 
@@ -98,6 +107,19 @@ internal static class WriterFixtures
         public string BlockedFileAfterUnblocking(string name) => System.IO.Path.Combine(File("not-a-folder"), name);
 
         public void Dispose() => Directory.Delete(Path, recursive: true);
+    }
+
+    /// <summary>A printer that is there to be chosen and never prints.</summary>
+    internal sealed class IdlePrinter : IUiPrintHost
+    {
+        public bool ShowsSystemPrintDialog => false;
+
+        public IReadOnlyList<UiPrinterInfo> GetPrinters() => [new("Office printer", IsDefault: true)];
+
+        public UiPrinterCapabilities GetCapabilities(string printerName) => UiPrinterCapabilities.Unknown;
+
+        public Task<UiPrintResult> PrintAsync(UiPrintJob job, CancellationToken cancellationToken = default) =>
+            Task.FromResult(UiPrintResult.Cancelled);
     }
 
     /// <summary>A destination that takes <paramref name="capacity"/> bytes and then fails, like a disk filling up.</summary>

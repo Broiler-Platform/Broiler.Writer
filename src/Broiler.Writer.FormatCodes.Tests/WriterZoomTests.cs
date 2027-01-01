@@ -355,12 +355,13 @@ public sealed class WriterZoomTests
     public void Zooming_Is_How_The_Document_Is_Read_And_Never_Changes_It()
     {
         using WriterApp app = CreateApp();
-        string before = app.Document.PlainText;
+        app.Editor.Document = WriterFixtures.Letter;
+        Broiler.Documents.Model.RichTextDocument before = app.Document;
 
         app.Menu.CommandDispatcher!.TryExecute("view.zoom.400");
         app.RenderFrame();
 
-        Assert.Equal(before, app.Document.PlainText);
+        Assert.Same(before, app.Document);
     }
 
     [Fact]

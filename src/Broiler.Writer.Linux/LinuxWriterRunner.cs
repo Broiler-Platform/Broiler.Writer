@@ -85,6 +85,10 @@ internal static class LinuxWriterRunner
             // Without libcups there is nothing to print to, and File, Print is not offered.
             printHost: LinuxCupsPrintHost.IsAvailable ? new LinuxCupsPrintHost(new PdfRasterPageWriter()) : null);
 
+        // Without a window the run is a picture to look at, and there is nothing to see on an empty page.
+        if (!options.OpenWindow)
+            app.OpenSampleDocument();
+
         await using LinuxInputCoordinator input = new(canUseEvdev, Console.WriteLine, externalPointer: x11Window is not null, applicationName: "Broiler Writer");
         await input.InitializeAsync(cancellationToken).ConfigureAwait(false);
 

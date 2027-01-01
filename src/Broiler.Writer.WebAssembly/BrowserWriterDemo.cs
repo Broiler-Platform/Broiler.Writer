@@ -270,8 +270,6 @@ internal sealed partial class BrowserWriterDemo : IDisposable
         _rootWindow.OpenOwnedWindow(_tooltip, new BRect(0, 0, 1, 1));
         _tooltip.Deactivate();
 
-        SeedDocument();
-        UpdateWindowTitle();
         _formatCodesController = new WriterFormatCodesController(
             _editor, _formatCodesView, _session.Dispatcher);
         _session.AddRoot(_rootWindow);
@@ -311,7 +309,8 @@ internal sealed partial class BrowserWriterDemo : IDisposable
             RefreshUi();
         };
 
-        RefreshUi();
+        // The same empty page as File, New. Drafts are offered beside it and replace it when asked to.
+        StartUntitled(RichTextDocument.FromPlainText(string.Empty), "Ready");
     }
 
     internal double ViewportWidth => _host.ViewportSize.Width;
@@ -676,6 +675,8 @@ internal sealed partial class BrowserWriterDemo : IDisposable
         _zoomControls.AddTo(view);
 
         var help = new UiMenuItem("help", "Help") { AccessKey = 'H' };
+        help.Children.Add(new UiMenuItem("sample", "Open sample document") { CommandName = "help.sample", AccessKey = 'S' });
+        dispatcher.Add(new StandardCommand("help.sample", OpenSampleDocument));
         help.Children.Add(new UiMenuItem("about", "About Broiler Writer") { CommandName = "help.about", AccessKey = 'A' });
         dispatcher.Add(new StandardCommand("help.about", ShowAbout));
 
@@ -981,12 +982,32 @@ internal sealed partial class BrowserWriterDemo : IDisposable
 
     private void NewDocumentCore()
     {
-        _currentDocumentName = "Untitled document";
+        StartUntitled(RichTextDocument.FromPlainText(string.Empty), "New document");
+        ReportOperation("New", "New document");
+    }
+
+    private void OpenSampleDocument() => ConfirmDocumentChange(() =>
+    {
+        StartUntitled(WriterSampleDocument.Create(inBrowser: true), "Sample document");
+        ReportOperation("New", "Sample document");
+    });
+
+    /// <summary>
+    /// Puts a document without a file in the editor, with the caret at its start. Nothing in it is the
+    /// user's yet, so nothing in it is unsaved.
+    /// </summary>
+    private void StartUntitled(RichTextDocument document, string action)
+    {
+        _currentDocumentName = UntitledDocumentName;
         _hasSavedName = false;
         _resources = DocumentConversionContext.Empty;
-        ReplaceDocument(() => _editor.SetPlainText(string.Empty));
+        ReplaceDocument(() =>
+        {
+            _editor.Document = document;
+            _editor.Selection = RichTextRange.Caret(RichTextDocument.Start);
+        });
         SetDocumentName(UntitledDocumentName, modified: false);
-        ReportOperation("New", "New document");
+        _lastAction = action;
         FocusEditor();
         RefreshUi();
     }
@@ -1427,23 +1448,6 @@ internal sealed partial class BrowserWriterDemo : IDisposable
             focusedIsText,
             _statusBar.Status.Everything,
             darkTheme: false);
-    }
-
-    // ---- Status + seeding -------------------------------------------------------------------
-
-    private void SeedDocument()
-    {
-        ReplaceDocument(() => _editor.SetPlainText(
-            "Broiler Writer\n" +
-            "This browser build uses a Broiler.UI window, a paginated document editor, and the direct-Canvas 2D backend.\n" +
-            "Use the Edit and Format menus, or keyboard shortcuts such as Ctrl+B, Ctrl+I, Ctrl+U, Ctrl+Z, and Ctrl+Y. Open and Save round-trip through the Broiler.Documents RTF, DOCX, ODT, HTML, and Markdown codecs."));
-
-        RichTextPosition start = RichTextDocument.Start;
-        RichTextPosition end = _editor.Document.ParagraphEnd(start);
-        _editor.Selection = new RichTextRange(start, end);
-        _editor.ExecuteCommand(RichEditCommand.Bold);
-        _editor.Selection = RichTextRange.Caret(_editor.Document.End);
-        _lastAction = "Ready";
     }
 
     private void ToggleFormattingCodes()

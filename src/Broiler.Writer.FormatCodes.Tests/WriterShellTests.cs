@@ -89,6 +89,7 @@ public sealed class WriterShellTests
     public void The_Status_Line_Is_Two_Halves_And_Not_Seven_Segments()
     {
         using WriterApp app = CreateApp();
+        app.Editor.Document = WriterFixtures.Letter;
 
         string[] drawn = DrawnText(app);
 

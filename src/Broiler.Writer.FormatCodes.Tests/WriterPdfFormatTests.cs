@@ -115,8 +115,8 @@ public sealed class WriterPdfFormatTests
     public void A_Rejected_Read_Leaves_The_Open_Document_Alone()
     {
         using WriterApp app = CreateApp(DesktopFormats());
+        app.Editor.Document = WriterFixtures.Letter;
         string before = app.Document.PlainText;
-        Assert.NotEqual(string.Empty, before);
 
         // A PDF header and then nothing a reader can use: the codec recognizes the
         // file and rejects it, which must not cost the user the open document.
