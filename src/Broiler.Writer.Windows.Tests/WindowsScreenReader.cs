@@ -131,14 +131,18 @@ internal sealed class WindowsNarrator : IDisposable
     {
         action();
         var patience = Stopwatch.StartNew();
-        string heard;
+        string heard = string.Empty;
         do
         {
             Thread.Sleep(2000);
             WindowsDesktop.Copied = string.Empty;
             WindowsInput.Press("Insert+Ctrl+X");
             Thread.Sleep(600);
-            heard = WindowsDesktop.Copied.Trim().TrimEnd(',');
+
+            // That it has copied something is what it says last from then on, until there is something new.
+            string last = WindowsDesktop.Copied.Trim().TrimEnd(',');
+            if (!last.StartsWith("Copied last phrase", StringComparison.Ordinal))
+                heard = last;
         }
         while (heard.Length > 0 && !heard.Contains(expected) && patience.Elapsed < TimeSpan.FromSeconds(30));
         return heard;

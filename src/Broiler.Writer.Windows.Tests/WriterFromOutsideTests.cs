@@ -291,8 +291,8 @@ public sealed class WriterFromOutsideTests(ITestOutputHelper output) : IDisposab
         Assert.SkipWhen(start.Length == 0, "Narrator does not copy what it has said in this version of Windows.");
         output.WriteLine("the start: " + start);
 
-        // Create a document, select and bold text.
-        Hears("new line", "Ctrl+N");
+        // Create a document, select and bold text. The page is empty and untouched, so there is nothing new to hear.
+        _writer.Press("Ctrl+N");
         _writer.Type("Plain and bold");
         Hears("bold selected", "Ctrl+Shift+Left");
         Hears("Bold on", "Ctrl+B");
