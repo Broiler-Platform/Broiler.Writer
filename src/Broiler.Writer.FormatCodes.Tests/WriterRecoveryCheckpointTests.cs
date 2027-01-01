@@ -32,6 +32,48 @@ public sealed class WriterRecoveryCheckpointTests
         Assert.All(read.Document.Paragraphs, paragraph => Assert.Equal(listKind, paragraph.Style.ListKind));
     }
 
+    [Theory]
+    [InlineData(2, 1, false)]
+    [InlineData(2, 2, false)]
+    [InlineData(2, 1, true)]
+    [InlineData(2, 2, true)]
+    public void Checkpoint_Restores_Cells_Merged_Downwards(int rows, int columns, bool docx)
+    {
+        RichTextDocument document = WriterTableTests.MergedDocument(rows, columns);
+        if (docx)
+            document = document.InsertText(document.End, LongListItem).Document;
+        var options = docx ? new DocumentReadOptions(limits: FallbackLimits) : new DocumentReadOptions();
+
+        var checkpoint = WriterRecoveryCheckpoint.Capture(document, new DocumentWriteOptions(), options);
+        Assert.Equal(docx ? WriterRecoveryCheckpoint.DocxV1 : WriterRecoveryCheckpoint.Rtf, checkpoint.Format);
+        RichTextDocument restored = WriterRecoveryCheckpoint.Read(checkpoint.Format, checkpoint.Bytes, options).Document;
+
+        Assert.Equal(document.PlainText, restored.PlainText);
+        Assert.Null(WriterTables.DescribeFirstSaveChange(document, restored));
+        Assert.True(WriterTables.CanEdit(restored, WriterTables.At(restored, restored.PositionAt(1, 0))!));
+    }
+
+    [Theory]
+    [InlineData(".rtf")]
+    [InlineData(".docx")]
+    public void Checkpoint_Validation_Rejects_A_Paragraph_Lost_Or_Gained_Beside_A_Merge(string extension)
+    {
+        RichTextDocument document = WriterTableTests.MergedDocument(2, 1);
+        Validate(document);
+        Assert.Throws<InvalidDataException>(() => Validate(document.MergeParagraphs(1).Document));
+        Assert.Throws<InvalidDataException>(() => Validate(document.SplitParagraph(document.PositionAt(4, 0)).Document));
+        Assert.Throws<InvalidDataException>(() => Validate(document.SplitParagraph(document.End).Document));
+
+        void Validate(RichTextDocument written)
+        {
+            DocumentCodec codec = WriterTableTests.Codec(extension);
+            using var stream = new MemoryStream();
+            DocumentWriteResult write = codec.Write(written, stream);
+            stream.Position = 0;
+            WriterRecoveryCheckpoint.Validate(document, write, codec.Read(stream));
+        }
+    }
+
     [Fact]
     public void Legacy_Rtf_And_Corrupt_Or_Mislabeled_Payloads_Are_Distinguished()
     {
@@ -141,6 +183,31 @@ public sealed class WriterRecoveryCheckpointTests
             DocumentDestinationState.Committed);
         Assert.Contains("A property was lost.",
             Assert.Throws<InvalidDataException>(() => WriterRecoveryCheckpoint.Validate(document, partial, read)).Message);
+    }
+
+    [Fact]
+    public void Writer_Recovers_Cells_Merged_Downwards_And_Can_Split_Them()
+    {
+        var host = new WriterUiHost(() => new BSize(1200, 800), () => 1, () => { }, _ => { });
+        using var app = new WriterApp(host, () => { });
+        DirectoryInfo directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            string path = Path.Combine(directory.FullName, "checkpoint-v1");
+            RichTextDocument document = WriterTableTests.MergedDocument(2, 1);
+            app.Editor.Document = document;
+            app.WriteRecoveryCheckpoint(path);
+            app.RestoreRecoveryCheckpoint(path, legacyRtf: false);
+
+            Assert.Equal(document.PlainText, app.Document.PlainText);
+            app.Editor.Selection = RichTextRange.Caret(app.Document.PositionAt(1, 0));
+            Assert.True(app.Menu.CommandDispatcher!.TryExecute("table.split"));
+            Assert.Equal("Before\ncell1\ncell3\ncell2\n\ncell4\nAfter", app.Document.PlainText);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
     }
 
     [Fact]

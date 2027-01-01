@@ -38,8 +38,10 @@ internal static class WriterSavePolicy
         // Check the actual output so a codec update that preserves lists can
         // pass without requiring a Writer-side version check.
         DocumentReadResult readBack = RtfReader.Read(bytes, readOptions);
+        document = WriterTables.NormalizeContinuationCells(document);
+        RichTextDocument saved = WriterTables.NormalizeContinuationCells(readBack.Document);
         if (!WriterDocumentLoadPolicy.MayReplace(readBack, rejectLimits: true) ||
-            readBack.Document.ParagraphCount != document.ParagraphCount)
+            saved.ParagraphCount != document.ParagraphCount)
             return WithWarning(result, "writer.save.rtf.list-unverified", "Writer could not verify list formatting in the generated RTF. Choose another format to preserve more of the document.");
 
         for (int index = 0; index < document.ParagraphCount; index++)
@@ -48,7 +50,7 @@ internal static class WriterSavePolicy
             if (source.Style.ListKind == ListKind.None)
                 continue;
 
-            RichTextParagraph written = readBack.Document.Paragraphs[index];
+            RichTextParagraph written = saved.Paragraphs[index];
             if (!string.Equals(source.Text, written.Text, StringComparison.Ordinal))
                 return WithWarning(result, "writer.save.rtf.list-unverified", $"Writer could not verify list formatting in paragraph {index + 1} of the generated RTF.");
             if (source.Style.ListKind != written.Style.ListKind)
@@ -166,14 +168,16 @@ internal static class WriterSavePolicy
         {
             using var stream = new MemoryStream(bytes, writable: false);
             DocumentReadResult reopened = codec.Read(stream, readOptions);
+            document = WriterTables.NormalizeContinuationCells(document);
+            RichTextDocument saved = WriterTables.NormalizeContinuationCells(reopened.Document);
             change = WriterDocumentLoadPolicy.MayReplace(reopened, rejectLimits: true)
-                ? WriterParagraphFidelity.DescribeFirstChange(document, reopened.Document) : unverified;
+                ? WriterParagraphFidelity.DescribeFirstChange(document, saved) : unverified;
             if (change is null && WriterPageFidelity.HasStructure(document))
-                change = WriterPageFidelity.DescribeFirstChange(document, reopened.Document);
+                change = WriterPageFidelity.DescribeFirstChange(document, saved);
             if (change is null && document.Tables.Count > 0)
-                change = WriterTables.DescribeFirstSaveChange(document, reopened.Document);
+                change = WriterTables.DescribeFirstSaveChange(document, saved);
             if (change is null && WriterGraphicsFidelity.HasGraphics(document))
-                change = WriterGraphicsFidelity.DescribeFirstChange(document, reopened.Document);
+                change = WriterGraphicsFidelity.DescribeFirstChange(document, saved);
         }
         catch (Exception error) when (error is DocumentException or InvalidDataException or XmlException)
         {

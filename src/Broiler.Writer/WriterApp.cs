@@ -1970,7 +1970,7 @@ internal sealed class WriterApp : IDisposable
         _lastAction = DescribeOpen(Path.GetFileName(documentPath), selection.Result);
         ReplaceDocument(() =>
         {
-            _editor.Document = selection.Result.Document;
+            _editor.Document = WriterTables.NormalizeContinuationCells(selection.Result.Document);
             _editor.Selection = RichTextRange.Caret(RichTextDocument.Start);
         });
         FocusEditor();
