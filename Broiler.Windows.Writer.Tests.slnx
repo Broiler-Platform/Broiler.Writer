@@ -1,0 +1,6 @@
+<Solution>
+  <Project Path="src/Broiler.Writer.FormatCodes/Broiler.Writer.FormatCodes.csproj" />
+  <Project Path="src/Broiler.Writer.Windows.Tests/Broiler.Writer.Windows.Tests.csproj" />
+  <Project Path="src/Broiler.Writer.Windows/Broiler.Writer.Windows.csproj" />
+  <Project Path="src/Broiler.Writer/Broiler.Writer.Core.csproj" />
+</Solution>

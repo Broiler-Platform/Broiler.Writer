@@ -1,0 +1,42 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <RootNamespace>Broiler.Writer.Windows.Tests</RootNamespace>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <OutputType>Exe</OutputType>
+    <IsTestingPlatformApplication>false</IsTestingPlatformApplication>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+
+    <!-- For its UI Automation client and nothing else. -->
+    <UseWPF>true</UseWPF>
+
+    <!-- What the client read is worth seeing when the checks pass, too. -->
+    <VSTestLogger>console%3Bverbosity=detailed</VSTestLogger>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="xunit.runner.visualstudio" PrivateAssets="all" />
+  </ItemGroup>
+
+  <!--
+    The Writer is built before its checks and then started from where it was built. Nothing of it is
+    compiled in here: what these checks know of it is what Windows shows to any other program.
+  -->
+  <ItemGroup>
+    <ProjectReference Include="..\Broiler.Writer.Windows\Broiler.Writer.Windows.csproj" ReferenceOutputAssembly="false" />
+    <AssemblyMetadata Include="Writer" Value="$(MSBuildThisFileDirectory)..\Broiler.Writer.Windows\bin\$(Configuration)\net10.0-windows\Broiler.Writer.Windows.exe" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+    <!-- WPF takes it out of the usual ones, for a Path of its own. -->
+    <Using Include="System.IO" />
+  </ItemGroup>
+
+</Project>

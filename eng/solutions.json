@@ -68,6 +68,18 @@
         "(?i)(^|[./])[^/]*(Windows|Win32|MediaFoundation|Linux|WebAssembly)[^/]*\\.csproj$",
         "(?i)(^|[./])[^/]*Android[^/]*\\.csproj$"
       ]
+    },
+    {
+      "path": "Broiler.Windows.Writer.Tests.slnx",
+      "description": "The Windows Writer and the checks that reach it from outside, with keys, the mouse and UI Automation.",
+      "roots": [
+        "src/Broiler.Writer.Windows.Tests/Broiler.Writer.Windows.Tests.csproj"
+      ],
+      "forbiddenProjectPatterns": [
+        "(?i)(^|[./])[^/]*Linux[^/]*\\.csproj$",
+        "(?i)(^|[./])[^/]*WebAssembly[^/]*\\.csproj$",
+        "(?i)(^|[./])[^/]*Android[^/]*\\.csproj$"
+      ]
     }
   ]
 }

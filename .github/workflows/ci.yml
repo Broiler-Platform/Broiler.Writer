@@ -49,6 +49,12 @@ jobs:
             os: windows-latest
             solution: Broiler.Writer.Tests.slnx
             test: true
+          # The Writer itself, started on the runner's desktop and reached with keys, the mouse
+          # and UI Automation, which is all that somebody with a screen reader has of it.
+          - name: Windows head from outside
+            os: windows-latest
+            solution: Broiler.Windows.Writer.Tests.slnx
+            test: true
 
     steps:
       - name: Check out
@@ -153,4 +159,12 @@ jobs:
 
       - name: Publish
         run: dotnet publish ${{ matrix.project }} -c ${{ matrix.configuration }} -p:PublishAot=true
+
+      # Trimming takes away what nothing seems to call, and what calls the accessibility of a window
+      # is Windows. Only the program that is released shows whether that is still there.
+      - name: Check the published Writer from outside
+        if: runner.os == 'Windows'
+        env:
+          BROILER_WRITER_EXE: ${{ github.workspace }}\src\Broiler.Writer.Windows\bin\Release-Windows\net10.0-windows\win-x64\publish\Broiler.Writer.Windows.exe
+        run: dotnet test src/Broiler.Writer.Windows.Tests/Broiler.Writer.Windows.Tests.csproj -c Release
 
