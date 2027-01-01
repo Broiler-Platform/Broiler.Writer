@@ -1,25 +1,35 @@
 using System.ComponentModel;
+using System.Drawing;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
-using System.Text;
+using global::Windows.Win32;
+using global::Windows.Win32.Foundation;
+using global::Windows.Win32.UI.HiDpi;
+using global::Windows.Win32.UI.Input.KeyboardAndMouse;
+using global::Windows.Win32.UI.WindowsAndMessaging;
 
 namespace Broiler.Writer.Windows.Tests;
 
 /// <summary>The keyboard, the mouse and the windows of the desktop, as Windows has them.</summary>
-internal static class WindowsInput
+internal static unsafe class WindowsInput
 {
-    private const uint KeyUp = 0x0002, Extended = 0x0001, Scancode = 0x0008;
+    /// <summary>Without this, Windows would tell these checks what pixels there were if nothing was enlarged.</summary>
+    [ModuleInitializer]
+    internal static void SeeRealPixels() => PInvoke.SetProcessDpiAwarenessContext((DPI_AWARENESS_CONTEXT)(nint)(-4)); // PER_MONITOR_AWARE_V2
 
-    private static readonly Dictionary<string, ushort> Keys = new(StringComparer.OrdinalIgnoreCase)
+    private static readonly Dictionary<string, VIRTUAL_KEY> Keys = new(StringComparer.OrdinalIgnoreCase)
     {
-        ["Ctrl"] = 0x11, ["Shift"] = 0x10, ["Alt"] = 0x12, ["Enter"] = 0x0D, ["Tab"] = 0x09, ["Escape"] = 0x1B, ["Space"] = 0x20,
-        ["Left"] = 0x25, ["Up"] = 0x26, ["Right"] = 0x27, ["Down"] = 0x28, ["Home"] = 0x24, ["End"] = 0x23, ["Delete"] = 0x2E,
-        ["Backspace"] = 0x08, ["PageUp"] = 0x21, ["PageDown"] = 0x22, ["Plus"] = 0xBB, ["Minus"] = 0xBD,
+        ["Ctrl"] = VIRTUAL_KEY.VK_CONTROL, ["Shift"] = VIRTUAL_KEY.VK_SHIFT, ["Alt"] = VIRTUAL_KEY.VK_MENU,
+        ["Enter"] = VIRTUAL_KEY.VK_RETURN, ["Tab"] = VIRTUAL_KEY.VK_TAB, ["Escape"] = VIRTUAL_KEY.VK_ESCAPE, ["Space"] = VIRTUAL_KEY.VK_SPACE,
+        ["Left"] = VIRTUAL_KEY.VK_LEFT, ["Up"] = VIRTUAL_KEY.VK_UP, ["Right"] = VIRTUAL_KEY.VK_RIGHT, ["Down"] = VIRTUAL_KEY.VK_DOWN,
+        ["Home"] = VIRTUAL_KEY.VK_HOME, ["End"] = VIRTUAL_KEY.VK_END, ["Delete"] = VIRTUAL_KEY.VK_DELETE, ["Backspace"] = VIRTUAL_KEY.VK_BACK,
+        ["Plus"] = VIRTUAL_KEY.VK_OEM_PLUS, ["Minus"] = VIRTUAL_KEY.VK_OEM_MINUS,
     };
 
     /// <summary>Presses keys together, such as "Ctrl+Shift+F3".</summary>
     public static void Press(string keys)
     {
-        ushort[] codes = [.. keys.Split('+').Select(Code)];
+        VIRTUAL_KEY[] codes = [.. keys.Split('+').Select(Code)];
         Send([.. codes.Select(code => Key(code, isUp: false)), .. codes.Reverse().Select(code => Key(code, isUp: true))]);
     }
 
@@ -28,121 +38,133 @@ internal static class WindowsInput
     {
         foreach (char letter in text)
         {
-            short key = VkKeyScanW(letter);
+            short key = PInvoke.VkKeyScan(letter);
             if (key == -1)
                 throw new InvalidOperationException($"This keyboard has no '{letter}'.");
-            ushort code = (ushort)(key & 0xFF);
-            ushort[] held = [.. new (int Bit, ushort Code)[] { (1, 0x10), (2, 0x11), (4, 0x12) }.Where(one => (key >> 8 & one.Bit) != 0).Select(one => one.Code)];
-            Send([.. held.Select(one => Key(one, isUp: false)), Key(code, isUp: false), Key(code, isUp: true), .. held.Reverse().Select(one => Key(one, isUp: true))]);
+            var code = (VIRTUAL_KEY)(key & 0xFF);
+            var held = new List<VIRTUAL_KEY>();
+            if ((key & 0x100) != 0)
+                held.Add(VIRTUAL_KEY.VK_SHIFT);
+            if ((key & 0x200) != 0)
+                held.Add(VIRTUAL_KEY.VK_CONTROL);
+            if ((key & 0x400) != 0)
+                held.Add(VIRTUAL_KEY.VK_MENU);
+            Send([.. held.Select(one => Key(one, isUp: false)), Key(code, isUp: false), Key(code, isUp: true), .. held.Select(one => Key(one, isUp: true))]);
         }
     }
 
-    public static void Click(double x, double y)
+    public static void Click(int x, int y)
     {
-        if (!SetCursorPos((int)x, (int)y))
-            throw new Win32Exception();
-        Send([Mouse(0x0002), Mouse(0x0004)]);
+        Send([To(x, y), Mouse(MOUSE_EVENT_FLAGS.MOUSEEVENTF_LEFTDOWN), Mouse(MOUSE_EVENT_FLAGS.MOUSEEVENTF_LEFTUP)]);
+    }
+
+    /// <summary>Draws something from one place to another, by way of some between them, as a hand does.</summary>
+    public static void Drag(Point from, Point to)
+    {
+        const int steps = 8;
+        Send([To(from.X, from.Y)]);
+        Thread.Sleep(50);
+        Send([Mouse(MOUSE_EVENT_FLAGS.MOUSEEVENTF_LEFTDOWN)]);
+        for (int step = 1; step <= steps; step++)
+        {
+            Thread.Sleep(30);
+            Send([To(from.X + ((to.X - from.X) * step / steps), from.Y + ((to.Y - from.Y) * step / steps))]);
+        }
+
+        Thread.Sleep(50);
+        Send([Mouse(MOUSE_EVENT_FLAGS.MOUSEEVENTF_LEFTUP)]);
     }
 
     /// <summary>The visible windows of a process with their titles, the front one first.</summary>
-    public static IReadOnlyList<(IntPtr Handle, string Title)> WindowsOf(int process)
+    public static IReadOnlyList<(HWND Handle, string Title)> WindowsOf(int process)
     {
-        var found = new List<(IntPtr, string)>();
-        EnumWindows((handle, _) =>
+        var found = new List<(HWND, string)>();
+        PInvoke.EnumWindows((handle, _) =>
         {
-            GetWindowThreadProcessId(handle, out int owner);
-            if (owner == process && IsWindowVisible(handle))
+            if (ProcessOf(handle) == process && PInvoke.IsWindowVisible(handle))
                 found.Add((handle, TitleOf(handle)));
             return true;
-        }, IntPtr.Zero);
+        }, default);
         return found;
     }
 
-    public static string TitleOf(IntPtr window)
+    public static string TitleOf(HWND window)
     {
-        var title = new StringBuilder(512);
-        _ = GetWindowTextW(window, title, title.Capacity);
-        return title.ToString();
+        Span<char> title = stackalloc char[512];
+        int length;
+        fixed (char* start = title)
+            length = PInvoke.GetWindowText(window, start, title.Length);
+        return new string(title[..length]);
     }
 
-    public static (IntPtr Window, int Process) Foreground()
+    public static (HWND Window, int Process) Foreground()
     {
-        IntPtr window = GetForegroundWindow();
-        GetWindowThreadProcessId(window, out int process);
-        return (window, process);
+        HWND window = PInvoke.GetForegroundWindow();
+        return (window, ProcessOf(window));
     }
 
     /// <summary>Brings a window to the front. Windows lets a program do that which has had the last key.</summary>
-    public static void BringToFront(IntPtr window)
+    public static void BringToFront(HWND window)
     {
-        Send([Key(0x12, isUp: false), Key(0x12, isUp: true)]);
-        _ = SetForegroundWindow(window);
+        Send([Key(VIRTUAL_KEY.VK_MENU, isUp: false), Key(VIRTUAL_KEY.VK_MENU, isUp: true)]);
+        PInvoke.SetForegroundWindow(window);
     }
 
-    public static void Place(IntPtr window, int x, int y, int width, int height) =>
-        _ = SetWindowPos(window, IntPtr.Zero, x, y, width, height, 0x0004 | 0x0010);
+    public static void Place(HWND window, int width, int height) =>
+        PInvoke.SetWindowPos(window, default, 0, 0, width, height, SET_WINDOW_POS_FLAGS.SWP_NOZORDER | SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE);
 
-    private static ushort Code(string name) =>
-        Keys.TryGetValue(name, out ushort code) ? code
-            : name.Length == 1 ? (ushort)char.ToUpperInvariant(name[0])
-            : name[0] is 'F' or 'f' && int.TryParse(name.AsSpan(1), out int number) ? (ushort)(0x6F + number)
+    /// <summary>How large Windows makes a window: 96 dots per inch at 100%.</summary>
+    public static uint DotsOf(HWND window) => PInvoke.GetDpiForWindow(window);
+
+    public static void Maximize(HWND window) => PInvoke.ShowWindow(window, SHOW_WINDOW_CMD.SW_MAXIMIZE);
+
+    public static Rectangle PlaceOf(HWND window) => PInvoke.GetWindowRect(window, out RECT place) ? place : throw new Win32Exception();
+
+    private static int ProcessOf(HWND window)
+    {
+        uint process = 0;
+        _ = PInvoke.GetWindowThreadProcessId(window, &process);
+        return (int)process;
+    }
+
+    private static VIRTUAL_KEY Code(string name) =>
+        Keys.TryGetValue(name, out VIRTUAL_KEY code) ? code
+            : name.Length == 1 ? (VIRTUAL_KEY)char.ToUpperInvariant(name[0])
+            : name[0] is 'F' or 'f' && int.TryParse(name.AsSpan(1), out int number) ? (VIRTUAL_KEY)((int)VIRTUAL_KEY.VK_F1 + number - 1)
             : throw new ArgumentException("No key is called " + name + ".", nameof(name));
 
-    private static Input Key(ushort code, bool isUp)
+    private static INPUT Key(VIRTUAL_KEY code, bool isUp)
     {
-        uint flags = (isUp ? KeyUp : 0) | (code is >= 0x21 and <= 0x2E ? Extended : 0);
-        return new Input { Kind = 1, Data = new InputData { Key = new KeyInput { Code = code, Scan = (ushort)MapVirtualKeyW(code, 0), Flags = flags & ~Scancode } } };
+        KEYBD_EVENT_FLAGS flags = isUp ? KEYBD_EVENT_FLAGS.KEYEVENTF_KEYUP : 0;
+
+        // The arrows and their neighbors, which the number block has too.
+        if (code is >= VIRTUAL_KEY.VK_PRIOR and <= VIRTUAL_KEY.VK_DELETE)
+            flags |= KEYBD_EVENT_FLAGS.KEYEVENTF_EXTENDEDKEY;
+        var input = new INPUT { type = INPUT_TYPE.INPUT_KEYBOARD };
+        input.Anonymous.ki = new KEYBDINPUT { wVk = code, wScan = (ushort)PInvoke.MapVirtualKey((uint)code, MAP_VIRTUAL_KEY_TYPE.MAPVK_VK_TO_VSC), dwFlags = flags };
+        return input;
     }
 
-    private static Input Mouse(uint flags) => new() { Kind = 0, Data = new InputData { Mouse = new MouseInput { Flags = flags } } };
-
-    private static void Send(Input[] inputs)
+    /// <summary>A movement to a pixel, which Windows wants as a part of 65,536 of the screen.</summary>
+    private static INPUT To(int x, int y)
     {
-        if (SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<Input>()) != inputs.Length)
+        Rectangle screen = WindowsDesktop.Screen;
+        INPUT input = Mouse(MOUSE_EVENT_FLAGS.MOUSEEVENTF_MOVE | MOUSE_EVENT_FLAGS.MOUSEEVENTF_ABSOLUTE);
+        input.Anonymous.mi.dx = (int)(((x * 65536L) + (screen.Width / 2)) / screen.Width);
+        input.Anonymous.mi.dy = (int)(((y * 65536L) + (screen.Height / 2)) / screen.Height);
+        return input;
+    }
+
+    private static INPUT Mouse(MOUSE_EVENT_FLAGS flags)
+    {
+        var input = new INPUT { type = INPUT_TYPE.INPUT_MOUSE };
+        input.Anonymous.mi = new MOUSEINPUT { dwFlags = flags };
+        return input;
+    }
+
+    private static void Send(INPUT[] inputs)
+    {
+        if (PInvoke.SendInput(inputs, sizeof(INPUT)) != inputs.Length)
             throw new Win32Exception(Marshal.GetLastWin32Error(), "Windows took none of the input. Is there a desktop, and is it unlocked?");
     }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct Input
-    {
-        public uint Kind;
-        public InputData Data;
-    }
-
-    [StructLayout(LayoutKind.Explicit)]
-    private struct InputData
-    {
-        [FieldOffset(0)] public MouseInput Mouse;
-        [FieldOffset(0)] public KeyInput Key;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct MouseInput
-    {
-        public int X, Y;
-        public uint Data, Flags, Time;
-        public IntPtr Extra;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct KeyInput
-    {
-        public ushort Code, Scan;
-        public uint Flags, Time;
-        public IntPtr Extra;
-    }
-
-    private delegate bool EachWindow(IntPtr window, IntPtr parameter);
-
-    [DllImport("user32.dll", SetLastError = true)] private static extern uint SendInput(uint count, Input[] inputs, int size);
-    [DllImport("user32.dll")] private static extern uint MapVirtualKeyW(uint code, uint kind);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern short VkKeyScanW(char letter);
-    [DllImport("user32.dll", SetLastError = true)] private static extern bool SetCursorPos(int x, int y);
-    [DllImport("user32.dll")] private static extern bool EnumWindows(EachWindow each, IntPtr parameter);
-    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, out int process);
-    [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr window);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowTextW(IntPtr window, StringBuilder text, int length);
-    [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
-    [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr window);
-    [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
 }

@@ -217,11 +217,16 @@ internal sealed class WriterSearchBar : UiElement
         base.RenderCore(context);
     }
 
-    protected override UiSemanticNode GetSemanticNodeCore() => base.GetSemanticNodeCore() with
+    protected override UiSemanticNode GetSemanticNodeCore()
     {
-        Role = UiSemanticRole.Group,
-        Name = _showsReplace ? "Find and replace" : "Find",
-    };
+        UiSemanticNode node = base.GetSemanticNodeCore();
+        return node with
+        {
+            Role = UiSemanticRole.Group,
+            Name = _showsReplace ? "Find and replace" : "Find",
+            State = node.State | UiSemanticState.Enabled,
+        };
+    }
 
     /// <summary>
     /// Gives every control its place in a strip of a width, measured from its corner, and returns the

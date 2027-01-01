@@ -24,6 +24,10 @@ internal static class WriterFonts
     /// <summary>The font of a document that names none.</summary>
     private const string DefaultFamily = "Segoe UI";
 
+    /// <summary>Windows 11 and every Windows, then what the usual Linux systems and Android have.</summary>
+    private static readonly string[] Monospaced =
+        ["Cascadia Mono", "Consolas", "Liberation Mono", "DejaVu Sans Mono", "Noto Sans Mono", "Ubuntu Mono", "Droid Sans Mono", "Courier New"];
+
     private static readonly double[] UsualSizes = [8, 9, 10, 11, 12, 14, 16, 18, 20, 22, 24, 26, 28, 36, 48, 72];
 
     private static IReadOnlyList<string>? _families;
@@ -61,6 +65,31 @@ internal static class WriterFonts
     }
 
     public static string DescribeSize(double points) => points.ToString("0.##", CultureInfo.InvariantCulture);
+
+    /// <summary>A font in which every letter is as wide as every other, for what is counted in letters.</summary>
+    /// <remarks>
+    /// It is measured and not looked up, because a font that is missing is answered with one that is there, whose
+    /// letters have widths of their own. That is also why it is asked for with every layout: before the first
+    /// frame Windows does not measure with the fonts it draws with.
+    /// </remarks>
+    public static BFontStyle OneWidth(double size) => OneWidth(size, BTextMeasurer.MeasureAdvance, () => Families(null));
+
+    /// <param name="measure">How wide a text is in a font.</param>
+    /// <param name="installed">The names of all fonts, for a machine that has none of the usual ones.</param>
+    internal static BFontStyle OneWidth(double size, Func<string, BFontStyle, double> measure, Func<IEnumerable<string>> installed)
+    {
+        string? family = Monospaced.FirstOrDefault(IsOneWidth) ??
+            installed().FirstOrDefault(name => name.Contains("Mono", StringComparison.OrdinalIgnoreCase) && IsOneWidth(name));
+        return new BFontStyle(family ?? "monospace", size);
+
+        bool IsOneWidth(string name)
+        {
+            var font = new BFontStyle(name, 100);
+            BFontStyle bold = font with { Weight = BFontWeight.SemiBold };
+            double width = measure("M", font);
+            return Math.Abs(measure("i", font) - width) < 0.5 && Math.Abs(measure("M", bold) - width) < 0.5 && Math.Abs(measure("i", bold) - width) < 0.5;
+        }
+    }
 
     /// <summary>The fonts of the Font dialog, and <paramref name="current"/> if it is not one of them.</summary>
     public static IReadOnlyList<string> Families(string? current)

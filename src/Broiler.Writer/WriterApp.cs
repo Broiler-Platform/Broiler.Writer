@@ -311,7 +311,6 @@ internal sealed class WriterApp : IDisposable
         _formatCodesView = new StandardFormatCodeView
         {
             PreferredSize = new BSize(760, 160),
-            Font = new BFontStyle("Cascadia Mono", 14),
             Background = WriterPalette.FormatCodesSurface,
             Foreground = WriterPalette.Title,
             InlineCodeForeground = WriterPalette.FormatCodesInline,
@@ -1246,10 +1245,11 @@ internal sealed class WriterApp : IDisposable
             PreferredSize = FileDialogPreferredSize,
         };
         dialog.SetFileTypeFilters(_openDocumentFileFilters);
+        WriterTypedPath typed = WriterTypedPath.In(dialog);
         dialog.ResultCompleted += (_, e) =>
         {
             if (e.Result.Kind == UiDialogResultKind.Accepted && !string.IsNullOrWhiteSpace(e.Result.Value))
-                OpenDocument(e.Result.Value);
+                OpenDocument(typed.Or(e.Result.Value));
         };
 
         dialog.ShowOpenModal(_rootWindow, WriterDialogs.Place(dialog, _host.ViewportSize));
@@ -1316,16 +1316,35 @@ internal sealed class WriterApp : IDisposable
         // chosen. What was written then was the old format again.
         dialog.FileTypeComboBox.SelectionChanged += (_, _) =>
         {
-            string typed = dialog.FileNameEdit.Text.Trim();
-            if (_documentFormats.FindForSave(Path.GetExtension(typed)) is not null)
-                dialog.FileName = Path.ChangeExtension(typed, dialog.DefaultExtension);
+            string entered = dialog.FileNameEdit.Text.Trim().Trim('"').Trim();
+            if (_documentFormats.FindForSave(Path.GetExtension(entered)) is null)
+                return;
+
+            // Of a typed path the picker would keep the name alone, so the box gets all of it again.
+            entered = Path.ChangeExtension(entered, dialog.DefaultExtension);
+            dialog.FileName = entered;
+            dialog.FileNameEdit.Text = entered;
         };
+        WriterTypedPath typed = WriterTypedPath.In(dialog);
         dialog.ResultCompleted += (_, e) =>
         {
-            if (e.Result.Kind == UiDialogResultKind.Accepted && !string.IsNullOrWhiteSpace(e.Result.Value))
-                SaveDocumentAs(e.Result.Value, completed);
-            else
+            if (e.Result.Kind != UiDialogResultKind.Accepted || string.IsNullOrWhiteSpace(e.Result.Value))
+            {
                 completed(false);
+                return;
+            }
+
+            string path = typed.Or(e.Result.Value);
+            if (typed.Value is not null && Path.GetDirectoryName(path) is { Length: > 0 } missing && !Directory.Exists(missing))
+            {
+                // A slip of the finger is not a wish for another folder.
+                FailSave("There is no folder " + missing, path, retry: null, () => ShowSaveDialog(static _ => { }, path, Path.GetExtension(path)));
+                completed(false);
+            }
+            else
+            {
+                SaveDocumentAs(path, completed);
+            }
         };
 
         dialog.ShowSaveModal(_rootWindow, WriterDialogs.Place(dialog, _host.ViewportSize));
@@ -1572,10 +1591,11 @@ internal sealed class WriterApp : IDisposable
             PreferredSize = FileDialogPreferredSize,
         };
         dialog.SetFileTypeFilters(OpenPictureFileFilters);
+        WriterTypedPath typed = WriterTypedPath.In(dialog);
         dialog.ResultCompleted += (_, e) =>
         {
             if (e.Result.Kind == UiDialogResultKind.Accepted && !string.IsNullOrWhiteSpace(e.Result.Value))
-                InsertPicture(e.Result.Value);
+                InsertPicture(typed.Or(e.Result.Value));
         };
 
         dialog.ShowOpenModal(_rootWindow, WriterDialogs.Place(dialog, _host.ViewportSize));
@@ -2682,6 +2702,7 @@ internal sealed class WriterApp : IDisposable
             {
                 _formatCodesSplitter.Measure(new BSize(contentWidth, WriterFormatCodesLayout.SplitterThickness));
                 _paneHeader.Measure(new BSize(contentWidth, _paneHeader.LineHeight));
+                _formatCodesView.Font = WriterFonts.OneWidth(14);
                 _formatCodesView.Measure(new BSize(contentWidth, Math.Max(WriterFormatCodesLayout.MinimumPaneHeight, height * 0.25)));
             }
             _statusBar.Measure(new BSize(contentWidth, _statusBar.LineHeight));

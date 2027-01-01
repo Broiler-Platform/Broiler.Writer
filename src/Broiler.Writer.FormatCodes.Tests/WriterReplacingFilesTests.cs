@@ -474,6 +474,36 @@ public sealed class WriterReplacingFilesTests
         Assert.Equal(before, File.ReadAllBytes(folder.File(own)));
     }
 
+    /// <summary>The picker makes a name of a typed path, and that is not all there is to it. Explorer copies one in quotes.</summary>
+    [Theory]
+    [InlineData("")]
+    [InlineData("\"")]
+    public void Another_Format_And_Another_Answer_Keep_The_Folder_That_Was_Typed(string quote)
+    {
+        using var shown = new WriterFixtures.TemporaryFolder();
+        using var other = new WriterFixtures.TemporaryFolder();
+        using WriterSession session = Write("Mine");
+        string taken = Put(other, "June.docx");
+        session.Command("file.save-as");
+        var picker = Assert.IsType<StandardFileDialog>(session.Modal);
+        picker.CurrentDirectory = shown.Path;
+        session.Type(quote + other.File("June.rtf") + quote);
+
+        ChooseFormat(picker, ".docx");
+        session.Press("Enter");
+
+        WriterForms.Button(session.Modal, "Cancel").Click();
+        picker = Assert.IsType<StandardFileDialog>(session.Modal);
+        Assert.Equal((other.Path, "June.docx"), (picker.CurrentDirectory, picker.FileName));
+        Assert.Equal(Theirs, File.ReadAllText(taken));
+
+        session.Press("Enter");
+        WriterForms.ConfirmReplacing(session.Modal);
+        Assert.Equal("PK"u8.ToArray(), File.ReadAllBytes(taken)[..2]);
+        Assert.Equal(taken, Assert.Single(Directory.GetFiles(other.Path)));
+        Assert.Empty(Directory.GetFiles(shown.Path));
+    }
+
     /// <summary>The picker completes the first by itself, and the second is refused with the formats there are.</summary>
     [Theory]
     [InlineData("letter")]

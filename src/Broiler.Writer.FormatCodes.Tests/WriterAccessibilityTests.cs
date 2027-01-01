@@ -62,6 +62,37 @@ public sealed class WriterAccessibilityTests
         AssertNamed(session.Modal!, command);
     }
 
+    /// <summary>
+    /// A screen reader says "unavailable" after everything that does not say it can be used, and that is also what an
+    /// element says that has never thought of it. Windows showed the status line that way.
+    /// </summary>
+    [Fact]
+    public void Only_What_Cannot_Be_Used_Is_Said_To_Be_Unavailable()
+    {
+        using (var session = new WriterSession())
+        {
+            session.App.Editor.Document = WriterFixtures.ThreePages;
+            session.Command("edit.replace");
+            Assert.False(session.App.InsertPicture("no such picture.png"));
+            session.App.RenderFrame();
+            AssertAvailable(session.App.Session.Roots[0], "the window");
+        }
+
+        foreach ((string name, WriterSession session) in WriterForms.All())
+        {
+            using (session)
+                AssertAvailable(session.Modal!, name);
+        }
+
+        // The Writer's own. Broiler.UI's labels say so as well, and only Broiler.UI can change that.
+        static void AssertAvailable(UiElement root, string where) => Assert.Empty(WriterSession.Visible([root])
+            .Where(element => !element.IsHiddenFromAccessibility && element.GetType().Assembly == typeof(WriterApp).Assembly)
+            .Select(element => (Element: element, Node: element.GetSemanticNode()))
+            .Where(one => one.Node.Name.Length > 0 && !one.Node.State.HasFlag(UiSemanticState.Enabled)
+                && one.Element.GetType().GetProperty("IsEnabled")?.GetValue(one.Element) is not false)
+            .Select(one => $"{where}: {one.Node.Role} '{one.Node.Name}' ({one.Element.GetType().Name})"));
+    }
+
     [Fact]
     public void A_Name_Keeps_Up_With_The_Value_It_Carries()
     {

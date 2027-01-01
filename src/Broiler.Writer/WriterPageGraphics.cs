@@ -258,7 +258,8 @@ internal static partial class WriterPageLayout
                 if (string.IsNullOrWhiteSpace(label)) label = item.Source.Geometry.ToString();
                 if (label.Length > 200) label = label[..200];
                 yield return new UiSemanticNode(UiSemanticRole.ImageView, label, bounds,
-                    UiSemanticState.Visible | (ReferenceEquals(item.Source, WriterGraphics.Selected(_body)) ? UiSemanticState.Selected : UiSemanticState.None), [])
+                    UiSemanticState.Visible | UiSemanticState.Enabled |
+                        (ReferenceEquals(item.Source, WriterGraphics.Selected(_body)) ? UiSemanticState.Selected : UiSemanticState.None), [])
                 { Description = "Floating object. Tab selects objects; arrows move; Alt+arrows resize; Enter opens properties." };
             }
         }

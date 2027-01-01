@@ -6,6 +6,7 @@ using Broiler.UI;
 using Broiler.UI.ColorDialog.Standard;
 using Broiler.UI.ComboBox;
 using Broiler.UI.Edit.Standard;
+using Broiler.UI.FileDialog.Standard;
 using Broiler.UI.FontDialog.Standard;
 using Broiler.UI.ListView.Standard;
 using Broiler.UI.PrintDialog.Standard;
@@ -54,6 +55,8 @@ internal static class WriterWindowInput
             // It opens with the key, and with Space and the arrows too.
             case UiComboBox { IsDropDownOpen: false }:
             case StandardListView when dialog is StandardFontDialog:
+            // The picker is told of a typed path by its button.
+            case StandardEdit when dialog is StandardFileDialog:
                 break;
 
             // The field has the key first, for what was typed. If it had to put that right, that is to be seen
