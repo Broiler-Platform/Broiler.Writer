@@ -138,7 +138,7 @@ public sealed class WriterScreenKeyboardTests
     }
 
     [Fact]
-    public void Enter_And_Backspace_Are_The_Keys_They_Look_Like()
+    public void Enter_And_Backspace_Do_What_The_Keys_Do()
     {
         using WriterSession session = Open();
         WriterScreenKeyboard keyboard = Keyboard(session);
@@ -155,6 +155,11 @@ public sealed class WriterScreenKeyboardTests
         for (int i = 0; i < "second ".Length; i++)
             keyboard.Delete(1, 0);
         Assert.Equal("first\n", session.App.Document.PlainText);
+
+        // All of them are one step, as they are with the key.
+        session.Command("edit.undo");
+        Assert.Equal("first\nsecond ", session.App.Document.PlainText);
+        session.Command("edit.redo");
         keyboard.Commit("😀");
         keyboard.Delete(2, 0);
         Assert.Equal("first\n", session.App.Document.PlainText);
@@ -173,6 +178,22 @@ public sealed class WriterScreenKeyboardTests
         }
 
         Assert.NotEqual("first\n", session.App.Document.PlainText);
+    }
+
+    [Fact]
+    public void A_Word_Belongs_To_The_Field_It_Was_Typed_In()
+    {
+        // Both say the same in the same place, and the keyboard is only told later that it is at another one.
+        var first = new StandardEdit { Text = "word" };
+        var second = new StandardEdit { Text = "word" };
+        StandardEdit field = first;
+        var keyboard = new WriterScreenKeyboard(() => field, input => field.DispatchInput(input));
+        keyboard.Mark(0, 4);
+        Assert.Equal(4, keyboard.Where.WordEnd);
+
+        field = second;
+
+        Assert.Equal(-1, keyboard.Where.WordEnd);
     }
 
     [Fact]

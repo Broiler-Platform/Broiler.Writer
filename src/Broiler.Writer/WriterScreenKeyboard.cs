@@ -152,7 +152,7 @@ internal sealed class WriterScreenKeyboard(Func<IUiTextEditor?> getEditor, Actio
         (int Start, int End)? word = WordIn(editor);
         if (word is null && at.SelectionStart == at.SelectionEnd)
         {
-            // One is what the key would take, and that knows more: it ends a list, and works in the Formatting Codes.
+            // One is what the key takes, and several of those in a row are one step for Undo.
             if ((before, after) is (1, 0) or (0, 1))
                 Press(before == 1 ? "Backspace" : "Delete");
             else

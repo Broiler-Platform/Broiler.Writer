@@ -31,6 +31,9 @@ public sealed class WriterPageTouchTests
         for (int i = 0; i < 20; i++)
             phone.Swipe(200, 600, 200, 130);
         Assert.Equal($"Page {phone.Pages} of {phone.Pages}", phone.Session.PageShown());
+
+        // The caret is out of sight and what is typed still goes there, so the keyboard has to stay.
+        Assert.NotNull(phone.Session.Host.LastCaret);
         for (int i = 0; i < 20; i++)
             phone.Swipe(200, 130, 200, 600);
         Assert.Equal(before, phone.Caret);

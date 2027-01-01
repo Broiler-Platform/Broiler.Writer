@@ -30,7 +30,7 @@ internal sealed class Phone
     };
 
     private static readonly Lazy<string?> Missing = new(FindWhatIsMissing);
-    private static readonly Lazy<string> Activity = new(() => Shell("cmd package resolve-activity --brief " + Writer).Split('\n')[^1].Trim());
+    private static readonly Lazy<string> Activity = new(() => Shell("cmd package resolve-activity --brief " + Writer).Trim().Split('\n')[^1].Trim());
 
     /// <summary>Why these checks cannot run, or null where they can.</summary>
     public static string? WhyNot => Missing.Value;
