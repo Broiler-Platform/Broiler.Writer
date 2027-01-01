@@ -304,7 +304,6 @@ internal sealed class WriterApp : IDisposable
         _formatCodesView = new StandardFormatCodeView
         {
             PreferredSize = new BSize(760, 160),
-            Font = new BFontStyle("Cascadia Mono", 14),
             Background = WriterPalette.FormatCodesSurface,
             Foreground = WriterPalette.Title,
             InlineCodeForeground = WriterPalette.FormatCodesInline,
@@ -2647,6 +2646,7 @@ internal sealed class WriterApp : IDisposable
             {
                 _formatCodesSplitter.Measure(new BSize(contentWidth, WriterFormatCodesLayout.SplitterThickness));
                 _paneHeader.Measure(new BSize(contentWidth, _paneHeader.LineHeight));
+                _formatCodesView.Font = WriterFonts.OneWidth(14);
                 _formatCodesView.Measure(new BSize(contentWidth, Math.Max(WriterFormatCodesLayout.MinimumPaneHeight, height * 0.25)));
             }
             _statusBar.Measure(new BSize(contentWidth, _statusBar.LineHeight));

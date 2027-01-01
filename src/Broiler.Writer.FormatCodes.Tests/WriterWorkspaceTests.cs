@@ -1,5 +1,6 @@
 using Broiler.Documents.Model;
 using Broiler.Graphics.Geometry;
+using Broiler.Graphics.Text;
 using Broiler.Input;
 using Broiler.Input.Keyboard;
 using Broiler.Input.Mouse;
@@ -104,6 +105,34 @@ public sealed class WriterWorkspaceTests
         Assert.Same(session.App.EditorSurface, session.App.Session.FocusedElement);
         session.Type("s");
         Assert.Equal("words", session.App.Document.PlainText);
+    }
+
+    /// <summary>
+    /// The pane counts in characters, so all of them have to be equally wide. The font it asked for comes with
+    /// Windows 11. Elsewhere another stood in for it, and the caret, the selection and the mouse were beside the text.
+    /// </summary>
+    [Theory]
+    [InlineData("Cascadia Mono", "Cascadia Mono", "Consolas", "Liberation Mono")]
+    [InlineData("Consolas", "Consolas", "Courier New")]
+    [InlineData("DejaVu Sans Mono", "DejaVu Sans Mono")]
+    [InlineData("Some Mono", "Some Mono")]
+    [InlineData("monospace")]
+    public void The_Codes_Are_In_A_Font_Whose_Letters_Are_Equally_Wide(string expected, params string[] equallyWide)
+    {
+        // One that is missing is answered with one that is there, and one is equally wide as long as it is not bold.
+        BFontStyle font = WriterFonts.OneWidth(14,
+            (text, style) => equallyWide.Contains(style.FamilyName) ? 60 : style.FamilyName == "Liberation Mono" && style.Weight == BFontWeight.Normal ? 60 : text == "M" ? 86 : 28,
+            () => ["Arial", "Monotype Corsiva", "Some Mono"]);
+
+        Assert.Equal(new BFontStyle(expected, 14), font);
+    }
+
+    [Fact]
+    public void The_Font_Of_The_Codes_Is_Chosen_When_They_Are_Laid_Out()
+    {
+        using var session = new WriterSession();
+
+        Assert.Equal(WriterFonts.OneWidth(14), Assert.Single(WriterSession.Visible(session.App.Session.Roots).OfType<StandardFormatCodeView>()).Font);
     }
 
     [Fact]
