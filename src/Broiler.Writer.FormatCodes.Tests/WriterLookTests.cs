@@ -5,6 +5,7 @@ using Broiler.Graphics.Geometry;
 using Broiler.Graphics.Imaging;
 using Broiler.Graphics.RenderList;
 using Broiler.Graphics.Text;
+using Broiler.Input.Keyboard;
 using Broiler.UI;
 using Broiler.UI.Button.Standard;
 using Broiler.UI.FormatCodeView.Standard;
@@ -51,6 +52,33 @@ public sealed class WriterLookTests
         Assert.True(Contrast(paper, outside) > 1.15, $"The page has {Contrast(paper, outside):0.00}.");
         Assert.True(Contrast(codes, outside) < Contrast(paper, outside) - 0.05, $"The pane has {Contrast(codes, outside):0.00}.");
         Assert.True(Contrast(WriterPalette.FormatCodesBorder, codes) < Contrast(WriterPalette.EditorBorder, paper));
+    }
+
+    /// <summary>A color that lets the text through is darker where it is laid on twice, which was between all words.</summary>
+    [Theory]
+    [InlineData(1)]
+    [InlineData(1.25)]
+    public void Several_Selected_Words_Are_Marked_In_One_Piece(double zoom)
+    {
+        using var session = new WriterSession();
+        session.App.Editor.Document = RichTextDocument.FromParagraphs([RichTextParagraph.Create("One two three four five",
+            InlineStyle.Default with { FontSize = 20.5f }).InsertText(13, " bold", InlineStyle.Default with { FontSize = 20.5f, Bold = true })]);
+        session.Command("view.zoom." + (zoom == 1 ? "100" : "125"));
+        session.Press("A", KeyboardModifierState.Control);
+        using BBitmap picture = session.Picture();
+
+        // Under the line the words stand on, where there is nothing of them but the mark.
+        (string Text, BRect Bounds)[] words = [.. WriterRenderCoordinates.ScreenTextBounds(session.App.RenderFrame())
+            .Where(word => session.App.EditorSurface.Bounds.Contains(new BPoint(word.Bounds.Left, word.Bounds.Top)) &&
+                (word.Text.Trim() is "One" or "two" or "three" or "bold" or "four" or "five"))];
+        int y = (int)(words[0].Bounds.Top + (words[0].Bounds.Height * 0.82));
+        int left = (int)words.Min(word => word.Bounds.Left) + 2;
+        int right = (int)words.Max(word => word.Bounds.Right) - 2;
+        Assert.Equal(6, words.Length);
+        Assert.True(right - left > 200);
+
+        BColor mark = Assert.Single(Enumerable.Range(left, right - left).Select(x => picture.GetPixel(x, y)).Distinct());
+        Assert.NotEqual(BColor.White, mark);
     }
 
     /// <summary>

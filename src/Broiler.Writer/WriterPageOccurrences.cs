@@ -161,7 +161,35 @@ internal static class WriterPageOccurrences
     }
 #endif
 
+    /// <summary>Where a range of the text is on a page: a box for each line, or for each part of one that lies apart.</summary>
+    /// <remarks>
+    /// The page is made of pieces as long as a word. Boxes of that size are laid over the text one by one, and where
+    /// two of them share a pixel it is darker: there was a line between all words that were selected.
+    /// </remarks>
     internal static IEnumerable<BRect> SelectionBoxes(LayoutPage page, RichTextDocument document, RichTextRange range)
+    {
+        const double touching = 0.05;
+        BRect whole = BRect.Empty;
+        foreach (BRect box in PieceBoxes(page, document, range))
+        {
+            if (!whole.IsEmpty && box.Top == whole.Top && box.Height == whole.Height &&
+                (Math.Abs(box.Left - whole.Right) < touching || Math.Abs(whole.Left - box.Right) < touching))
+            {
+                double left = Math.Min(whole.Left, box.Left);
+                whole = new BRect(left, whole.Top, Math.Max(whole.Right, box.Right) - left, whole.Height);
+                continue;
+            }
+
+            if (!whole.IsEmpty)
+                yield return whole;
+            whole = box;
+        }
+
+        if (!whole.IsEmpty)
+            yield return whole;
+    }
+
+    private static IEnumerable<BRect> PieceBoxes(LayoutPage page, RichTextDocument document, RichTextRange range)
     {
         int first = document.ParagraphIndexAt(range.Start);
         int last = document.ParagraphIndexAt(range.End);
