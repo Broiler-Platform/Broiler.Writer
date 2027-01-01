@@ -30,7 +30,7 @@ internal sealed class WindowsWriter : IDisposable
         // Somebody's own settings are put back when the check is over.
         _settings = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Broiler", "writer.settings.json");
         _ownSettings = File.Exists(_settings) ? File.ReadAllBytes(_settings) : null;
-        File.Delete(_settings);
+        ForgetSettings();
 
         Folder = Directory.CreateTempSubdirectory("writer-check-").FullName;
         _process = Process.Start(new ProcessStartInfo(Executable) { UseShellExecute = false, WorkingDirectory = Folder })
@@ -71,12 +71,12 @@ internal sealed class WindowsWriter : IDisposable
     public AutomationElement Find(AutomationElement within, string name, params ControlType[] kinds) =>
         Until(() => within.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.NameProperty, name)).Cast<AutomationElement>()
             .FirstOrDefault(element => kinds.Contains(element.Current.ControlType)),
-            element => element is not null, $"{string.Join(" or ", kinds.Select(Kind))} '{name}'\n{Describe(within)}")!;
+            element => element is not null, () => $"{string.Join(" or ", kinds.Select(Kind))} '{name}' in\n{Describe(within)}\n")!;
 
     /// <summary>The window of a dialog, by its title.</summary>
     public AutomationElement Dialog(string title) =>
         AutomationElement.FromHandle(Until(() => WindowsInput.WindowsOf(_process.Id).FirstOrDefault(window => window.Title == title).Handle,
-            handle => handle != IntPtr.Zero, $"A window called '{title}' beside {string.Join(", ", Titles)}"));
+            handle => handle != IntPtr.Zero, () => $"A window called '{title}' beside {string.Join(", ", Titles)}"));
 
     public IReadOnlyList<string> Titles => [.. WindowsInput.WindowsOf(_process.Id).Select(window => window.Title)];
 
@@ -88,7 +88,7 @@ internal sealed class WindowsWriter : IDisposable
     public AutomationElement Focus(string name)
     {
         AutomationElement? last = null;
-        return Until(() => last = AutomationElement.FocusedElement, element => Name(element) == name, "The keyboard at '" + name + "' and not at '" + Name(last) + "'")!;
+        return Until(() => last = AutomationElement.FocusedElement, element => Name(element) == name, () => $"The keyboard at '{name}' and not at '{Name(last)}'")!;
     }
 
     /// <summary>The names of what the keyboard went to since the last time this was asked, as they were announced.</summary>
@@ -142,8 +142,10 @@ internal sealed class WindowsWriter : IDisposable
         Thread.Sleep(60);
     }
 
+    public static T Until<T>(Func<T> read, Func<T, bool> isRight, string what) => Until(read, isRight, () => what);
+
     /// <summary>Waits until something is as it has to be, and says what was waited for if it never is.</summary>
-    public static T Until<T>(Func<T> read, Func<T, bool> isRight, string what)
+    public static T Until<T>(Func<T> read, Func<T, bool> isRight, Func<string> what)
     {
         long start = Stopwatch.GetTimestamp();
         Exception? error = null;
@@ -165,7 +167,7 @@ internal sealed class WindowsWriter : IDisposable
         }
         while (Stopwatch.GetElapsedTime(start) < Patience);
 
-        throw new TimeoutException(what + " was waited for in vain. The last that was seen: " + last + (error is null ? "" : "\n" + error));
+        throw new TimeoutException(what() + " was waited for in vain. The last that was seen: " + last + (error is null ? "" : "\n" + error));
     }
 
     /// <summary>Everything there is to see of the Writer from here, for a check that did not pass.</summary>
@@ -225,8 +227,14 @@ internal sealed class WindowsWriter : IDisposable
         if (_ownSettings is not null)
             File.WriteAllBytes(_settings, _ownSettings);
         else
-            File.Delete(_settings);
+            ForgetSettings();
         Directory.Delete(Folder, recursive: true);
+    }
+
+    private void ForgetSettings()
+    {
+        if (File.Exists(_settings))
+            File.Delete(_settings);
     }
 
     private void Front() => Until(() =>
