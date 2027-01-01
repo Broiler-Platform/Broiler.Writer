@@ -28,7 +28,7 @@ Three ways of looking at it were used, because each shows something the others c
 - **The Windows build under Wine 9.** Published for `win-x64` on the ordinary runtime, driven by real key presses, and read by a UI Automation client in a process of its own. It has the message loop, the Direct2D windows and the native focus that the first way leaves out.
 - **The browser build in Chromium.** Driven through its page.
 
-None of these is Windows. Narrator, high contrast, display scales other than 100%, touch, and any Android device are still to be checked, and the roadmap keeps those items open. The Android head was compiled against Android's reference assemblies and not built into an app.
+None of these is Windows. Narrator, high contrast, display scales other than 100%, touch, and any Android device are still to be checked, and the roadmap keeps those items open. The Linux head was opened in a window of 651 × 511 and drew what the suite expects, but it reads its keys from devices that machine did not have. The Android head was compiled against Android's reference assemblies and not built into an app.
 
 ## The review's findings
 
