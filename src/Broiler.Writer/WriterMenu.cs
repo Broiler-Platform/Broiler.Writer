@@ -40,6 +40,9 @@ internal sealed class WriterMenu : UiMenu, IUiExpandable
     private readonly HashSet<UiMenuItem> _partlyOn = [];
     private UiElement? _focusBefore;
     private BPoint _anchor;
+
+    /// <summary>Where the mouse was seen last, or null while it has not been since a menu opened.</summary>
+    private BPoint? _mouse;
     private bool _showsMore;
     private Press _press;
     private (long Contact, WriterMenuPopup Popup, double Start, double Last, bool Scrolls)? _touch;
@@ -211,6 +214,7 @@ internal sealed class WriterMenu : UiMenu, IUiExpandable
             return false;
 
         _focusBefore = session.FocusedElement;
+        _mouse = null;
         SetSelectedPath([title]);
         _showsMore = true;
         session.CaptureInput(this);
@@ -420,6 +424,9 @@ internal sealed class WriterMenu : UiMenu, IUiExpandable
             _ => false,
         };
 
+        if (input.Kind == UiInputEventKind.PointerButton)
+            _mouse = input.Position;
+
         // An open menu has the input for itself. What it has no use for would go on to the page that the menu
         // is a part of, and that lets go of a selected picture at any key. A finger comes again as the mouse.
         return isDone || IsOpen && input.Kind != UiInputEventKind.TouchContact;
@@ -555,6 +562,13 @@ internal sealed class WriterMenu : UiMenu, IUiExpandable
             _titles[index].IsPointedAt = index == title && !_isCompact;
         if (!IsOpen)
             return false;
+
+        // Windows reports a mouse that lies still, too, whenever something has changed under it. Whoever goes
+        // through a menu with the arrows would be taken back to where it lies each time.
+        bool hasMoved = _mouse is { } last && last != point;
+        _mouse = point;
+        if (!hasMoved)
+            return true;
 
         int depth = PopupAt(point);
         if (depth >= 0)

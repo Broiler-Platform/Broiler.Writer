@@ -231,6 +231,58 @@ public sealed class WriterMenuTests
         }
     }
 
+    /// <summary>
+    /// Windows reports a mouse that lies still, too, whenever something has changed under it. In a menu that opened
+    /// there, the arrows got no further than the entry under the mouse.
+    /// </summary>
+    [Fact]
+    public void A_Mouse_That_Lies_Still_Leaves_The_Arrows_Alone()
+    {
+        using var session = new WriterSession();
+        session.Type("words");
+        session.Press("F6");
+        if (session.App.Session.FocusedElement != session.App.Menu)
+            session.Press("F6");
+        session.Press("Down");
+        session.Press("Right");
+        session.Press("Right");
+        BPoint mouse = Middle(Entry(session, "Underline"));
+        session.PointAt(mouse);
+        foreach (string expected in new[] { "Font...", "Bold", "Italic", "Underline", "Strikethrough" })
+        {
+            session.Press("Down");
+            session.PointAt(mouse);
+            Assert.Equal(expected, session.App.Menu.Highlighted!.Text);
+        }
+
+        // Once it is moved it is meant, and the arrows go on from there.
+        session.PointAt(new BPoint(mouse.X + 1, mouse.Y));
+        Assert.Equal("Underline", session.App.Menu.Highlighted!.Text);
+        session.Press("Down");
+        session.PointAt(new BPoint(mouse.X + 1, mouse.Y));
+        Assert.Equal("Strikethrough", session.App.Menu.Highlighted!.Text);
+
+        // After a click on a title, the first movement counts.
+        session.Press("Escape");
+        session.Click(Title(session, "Format"));
+        session.PointAt(mouse);
+        Assert.Equal("Underline", session.App.Menu.Highlighted!.Text);
+
+        // It has been somewhere else since, and lies there when the keys open the menu over it.
+        BPoint elsewhere = Middle(Entry(session, "Strikethrough"));
+        session.Press("Escape");
+        session.PointAt(elsewhere);
+        session.Press("F6");
+        if (session.App.Session.FocusedElement != session.App.Menu)
+            session.Press("F6");
+        session.Press("Down");
+        session.Press("Right");
+        session.Press("Right");
+        session.Press("Down");
+        session.PointAt(elsewhere);
+        Assert.Equal("Font...", session.App.Menu.Highlighted!.Text);
+    }
+
     [Fact]
     public void The_Last_Entry_Of_A_Long_Menu_Works_In_A_Low_Window()
     {
