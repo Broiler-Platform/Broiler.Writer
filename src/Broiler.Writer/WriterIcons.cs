@@ -66,7 +66,9 @@ public static class WriterIcons
         // A capital is some seven tenths of its size tall. That is put in the middle, and not the line it
         // stands on, which has room below for letters that reach down.
         double top = box.Top + ((8 + (13 * 0.35)) * scale) - metrics.Baseline;
-        list.DrawText(new BTextRun(letter, font, color), new BPoint(left, top));
+
+        // Said, because Windows otherwise goes by the font, whose line is lower.
+        list.DrawText(new BTextRun(letter, font, color) { Baseline = metrics.Baseline }, new BPoint(left, top));
         if (isUnderlined)
             list.FillRect(new BRect(left, top + metrics.Baseline + (1.5 * scale), metrics.Size.Width, scale), color);
         if (isStruck)
@@ -421,7 +423,7 @@ public static class WriterIcons
         }
 
         public void Text(string text, double x, double y, BFontStyle font) =>
-            list.DrawText(new BTextRun(text, font, color), new BPoint(X(x), Y(y)));
+            list.DrawText(new BTextRun(text, font, color) { Baseline = BTextMeasurer.Measure(text, font).Baseline }, new BPoint(X(x), Y(y)));
 
         public void Clip(double x, double y, double width, double height) =>
             list.PushClip(new BRect(X(x), Y(y), S(width), S(height)));

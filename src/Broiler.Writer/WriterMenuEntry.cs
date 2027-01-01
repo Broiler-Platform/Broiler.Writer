@@ -145,7 +145,7 @@ internal sealed class WriterMenuEntry : UiButton, IUiExpandable
         void Draw(string text, double left, BColor color)
         {
             if (text.Length > 0)
-                StandardControlPaint.DrawText(list, text, _font, color, new BPoint(left, top), context.Host.Scale);
+                WriterCaption.Draw(list, text, _font, color, new BPoint(left, top), context.Host.Scale);
         }
 
         BRect Square(double left, double extent) => new(left, Bounds.Top + ((Bounds.Height - extent) / 2), extent, extent);
