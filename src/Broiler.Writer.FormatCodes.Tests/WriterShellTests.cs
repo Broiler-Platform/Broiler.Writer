@@ -212,8 +212,8 @@ public sealed class WriterShellTests
             .Select(child => child.GetSemanticNode().Name)
             .ToArray();
 
-        Assert.Equal(["New", "Open", "Save", "Undo", "B", "I", "U"], names);
-        Assert.DoesNotContain("Font...", names);
+        Assert.Equal(["New document", "Open", "Save", "Undo", "Bold", "Italic", "Underline"], names);
+        Assert.DoesNotContain("Font", names);
 
         // Every break the compact bar sets has to be for a control it actually has.
         foreach (UiElement child in app.Toolbar.Children)

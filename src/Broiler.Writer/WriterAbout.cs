@@ -43,6 +43,7 @@ public static class WriterAbout
         dialog.Picture = Artwork.Value;
         dialog.PreferredSize = new BSize(820, 420);
         dialog.PictureAltText = "Broiler chicken writing at a desk";
+        dialog.ComponentList.AccessibleName = "Component versions";
         dialog.ProductUrl = new Uri("https://broiler-platform.github.io/");
         dialog.ProductUrlRequested += (_, url) =>
         {

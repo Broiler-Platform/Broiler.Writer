@@ -9,6 +9,7 @@ using Broiler.Graphics.RenderList;
 using Broiler.Graphics.Resources;
 using Broiler.Graphics.Windowing;
 using Broiler.Graphics.Windows;
+using Broiler.Hosting.Windows.Accessibility;
 using Broiler.Input.Keyboard;
 using Broiler.UI;
 using Broiler.UI.Standard;
@@ -38,6 +39,7 @@ internal sealed class WriterHostWindow : Direct2DWindow, IUiHostWindow, IUiWindo
 {
     private readonly WriterUiHost _host;
     private UiSession? _session;
+    private WindowsAutomationBridge? _automation;
 
 #pragma warning disable CS0618
     private readonly StandardLegacyGraphicsInputAdapter _legacyInput = new("broiler-writer-dialog");
@@ -96,6 +98,12 @@ internal sealed class WriterHostWindow : Direct2DWindow, IUiHostWindow, IUiWindo
     public void Bind(UiSession session)
     {
         _session = session ?? throw new ArgumentNullException(nameof(session));
+
+        // The dialog is the session's one root and its window is on screen by now, so a screen
+        // reader finds the dialog itself and not an empty window. The session hands the questions
+        // to the main window's dispatcher, which it shares.
+        _automation?.Dispose();
+        _automation = new WindowsAutomationBridge(RenderNativeHandle, session, session.Roots[0], () => DpiScale);
         InvalidateIfAlive();
     }
 
@@ -167,6 +175,9 @@ internal sealed class WriterHostWindow : Direct2DWindow, IUiHostWindow, IUiWindo
 
     protected override void Dispose(bool disposing)
     {
+        if (disposing)
+            _automation?.Dispose();
+
         // Destroy the native window when the framework disposes this host window.
         if (disposing && !IsDisposed)
             Close();

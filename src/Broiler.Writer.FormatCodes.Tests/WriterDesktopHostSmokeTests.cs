@@ -56,9 +56,9 @@ public sealed class WriterDesktopHostSmokeTests
             .Select(child => child.GetSemanticNode().Name)
             .ToArray();
 
-        Assert.Contains("Left", names);
-        Assert.Contains("Center", names);
-        Assert.Contains("Right", names);
+        Assert.Contains("Align left", names);
+        Assert.Contains("Align center", names);
+        Assert.Contains("Align right", names);
         Assert.Contains("Justify", names);
     }
 

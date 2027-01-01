@@ -100,6 +100,7 @@ internal static class WriterNotes
         var text = new StandardRichEdit
         {
             IsReadOnly = true,
+            AccessibleName = title,
             Font = new BFontStyle("Segoe UI", 13),
         };
         text.SetPlainText(description);

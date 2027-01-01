@@ -276,32 +276,40 @@ public sealed class WriterShortcutTests
     }
 
     [Fact]
-    public void Every_Key_A_Tooltip_Advertises_Is_Answered()
+    public void Every_Key_A_Tooltip_Or_The_Menu_Advertises_Is_Answered()
     {
         string[] tips;
-        using (var session = new WriterSession())
-            tips = [.. session.App.Toolbar.Children.Select(child => child.ToolTipText).OfType<string>()];
+        using (var session = new WriterSession(printHost: new NoPrinters()))
+        {
+            tips = [.. session.App.Toolbar.Children.Select(child => child.ToolTipText).OfType<string>()
+                .Concat(Items(session.App.Menu.Items).Where(item => item.Accelerator is not null)
+                    .Select(item => item.Text + " (" + item.Accelerator + ")"))];
+        }
+
         (string Tip, string Key, KeyboardModifierState Modifiers)[] advertised = [.. tips
             .Select(tip => (Tip: tip, Match: Regex.Match(tip, @"\(Ctrl\+(Shift\+)?(\w+)\)$")))
             .Where(tip => tip.Match.Success)
             .Select(tip => (tip.Tip, tip.Match.Groups[2].Value switch { "plus" => "+", "minus" => "-", var key => key },
                 tip.Match.Groups[1].Success ? CtrlShift : Ctrl))];
-        Assert.True(advertised.Length >= 15, "The tooltips stopped naming their keys: " + string.Join(", ", tips));
+        Assert.True(advertised.Length >= 30, "The window stopped naming its keys: " + string.Join(", ", tips));
 
         foreach ((string tip, string key, KeyboardModifierState modifiers) in advertised)
         {
-            // Two words make two undo steps, so after one undo both Undo and Redo have work to do.
-            using var session = new WriterSession();
+            // Two words make two undo steps, so after one undo both Undo and Redo have work to do,
+            // and one selected letter of what is left gives every other command some.
+            using var session = new WriterSession(printHost: new NoPrinters());
             session.Command("file.new");
             session.Type("two words");
             session.Command("edit.undo");
-            session.Command("edit.select-all");
+            RichTextDocument document = session.App.Document;
+            session.App.Editor.Selection = new RichTextRange(document.PositionAt(0, 1), document.PositionAt(0, 2));
+            session.Command("edit.copy");
             session.Command("view.zoom.150");
-            string before = session.App.LastAction;
+            (string, RichTextRange) before = (session.App.LastAction, session.App.Editor.Selection);
 
             session.Press(key, modifiers);
 
-            Assert.True(session.Modal is not null || session.App.LastAction != before,
+            Assert.True(session.Modal is not null || (session.App.LastAction, session.App.Editor.Selection) != before,
                 "Nothing answered the key in \"" + tip + "\".");
         }
     }

@@ -28,6 +28,10 @@ internal static partial class WriterPageLayout
                 if (_body is StandardRichEdit editor && Enum.TryParse(e.Item.Id, out RichEditCommand command))
                     editor.InvokeContextMenuCommand(command);
             };
+            // Closed, it is an empty menu at the corner of the window.
+            _legacyContextMenu.OpenStateChanged += (_, _) =>
+                SetHiddenFromAccessibility(_legacyContextMenu, !_legacyContextMenu.IsOpen);
+            SetHiddenFromAccessibility(_legacyContextMenu, true);
             AddChild(_legacyContextMenu);
         }
 

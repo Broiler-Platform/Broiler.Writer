@@ -83,6 +83,7 @@ internal static partial class WriterFormattingDialog
 
         double width = Math.Min(dialog.PreferredSize.Width, Math.Max(1, viewport.Width - 24));
         double height = Math.Min(dialog.PreferredSize.Height, Math.Max(1, viewport.Height - 24));
+        WriterAccessibleNames.Apply(dialog);
         dialog.ShowColorModal(owner, new BRect((viewport.Width - width) / 2, (viewport.Height - height) / 2, width, height));
 
         BColor ColorOf(InlineStyle style) => highlight ? style.Background : style.Foreground;

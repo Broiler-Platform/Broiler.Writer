@@ -59,6 +59,7 @@ internal sealed class WriterApp : IDisposable
     private readonly WriterDocumentChanges _documentChanges;
     private readonly bool _compactMode;
     private readonly UiSession _session;
+    private readonly WriterUiDispatcher _uiDispatcher;
     private readonly StandardWindow _rootWindow;
     private readonly StandardRichEdit _editor;
     private readonly WriterPageLayout.PageLayoutContent _pageEditor;
@@ -75,6 +76,9 @@ internal sealed class WriterApp : IDisposable
     private readonly StandardTooltip _tooltip;
     private readonly StandardTooltipController _tooltips;
     private bool _isTicking;
+
+    /// <summary>The menu entry last said aloud, so that no key repeats it.</summary>
+    private UiMenuItem? _saidMenuItem;
     private readonly WriterDocumentFormats _documentFormats;
     private readonly DocumentCodecCatalog _documentCatalog;
     private readonly UiFileDialogFilter[] _openDocumentFileFilters;
@@ -212,6 +216,11 @@ internal sealed class WriterApp : IDisposable
     /// desktop heads register the PDF codec for opening) passes its own set here,
     /// which is what keeps that codec out of the heads that did not ask for it.
     /// </param>
+    /// <param name="wakeUiThread">
+    /// Makes the window call <see cref="RunPosted"/> soon, whether or not it is being drawn. It is
+    /// called on any thread. Null where asking for a frame is enough, because every frame does it
+    /// first.
+    /// </param>
     public WriterApp(
         WriterUiHost host,
         Action requestClose,
@@ -222,7 +231,8 @@ internal sealed class WriterApp : IDisposable
         Action<string>? setWindowTitle = null,
         Action<bool>? setTicking = null,
         IUiPrintHost? printHost = null,
-        Action<Uri>? openUrl = null)
+        Action<Uri>? openUrl = null,
+        Action? wakeUiThread = null)
     {
         _host = host ?? throw new ArgumentNullException(nameof(host));
         _printHost = printHost;
@@ -237,8 +247,9 @@ internal sealed class WriterApp : IDisposable
         _documentCatalog = _documentFormats.CreateOpenCatalog();
         _openDocumentFileFilters = _documentFormats.CreateOpenFilters();
         _saveDocumentFileFilters = _documentFormats.CreateSaveFilters();
+        _uiDispatcher = new WriterUiDispatcher(wakeUiThread ?? _host.RequestInvalidate);
         _session = new StandardUiSessionBuilder()
-            .WithDispatcher(new ImmediateUiDispatcher())
+            .WithDispatcher(_uiDispatcher)
             .Build(_host);
 
         _editor = new StandardRichEdit
@@ -247,6 +258,7 @@ internal sealed class WriterApp : IDisposable
             UseSharedParagraphComposition = true,
 #endif
             ToolTipText = "Document editor",
+            AccessibleName = WriterPageLayout.DocumentName,
             PreferredSize = new BSize(760, 520),
             PlaceholderText = "Start writing in Broiler Writer...",
             Font = new BFontStyle("Segoe UI", 17),
@@ -437,6 +449,9 @@ internal sealed class WriterApp : IDisposable
     /// <summary>The line along the bottom.</summary>
     internal WriterStatusBar StatusBar => _statusBar;
 
+    /// <summary>What keeps the Formatting Codes pane in step with the document.</summary>
+    internal WriterFormatCodesController FormatCodesController => _formatCodesController;
+
     /// <summary>The size the document is being read at, which nothing but the view depends on.</summary>
     internal double Zoom => _zoom;
 
@@ -457,9 +472,15 @@ internal sealed class WriterApp : IDisposable
 
     public BRenderList RenderFrame()
     {
+        RunPosted();
         ReportFinishedPrint();
         return _session.RenderFrame();
     }
+
+    /// <summary>
+    /// Does what other threads have asked of the window. Only the loop that draws it may call this.
+    /// </summary>
+    internal void RunPosted() => _uiDispatcher.RunPosted();
 
     public void Dispatch(UiInputEvent input)
     {
@@ -496,7 +517,24 @@ internal sealed class WriterApp : IDisposable
         if (WriterWindowInput.Dispatch(_session, input))
             _host.RequestInvalidate();
 
+        SayMenuSelection(input);
         UpdateTooltip(input);
+    }
+
+    /// <summary>
+    /// Says which menu entry the keyboard has reached. Broiler.UI draws the entries of a menu bar
+    /// but does not describe them, so without this a screen reader says "Menu bar" and then nothing,
+    /// whatever the arrows do.
+    /// </summary>
+    private void SayMenuSelection(UiInputEvent input)
+    {
+        UiMenuItem? selected = _menu.IsOpen ? WriterAccessibleNames.SelectedIn(_menu) : null;
+        if (ReferenceEquals(selected, _saidMenuItem))
+            return;
+
+        _saidMenuItem = selected;
+        if (selected is not null && input.Kind is UiInputEventKind.KeyboardKey or UiInputEventKind.TextInput)
+            _session.AnnounceStatus(_menu, WriterAccessibleNames.Describe(selected, isTopLevel: _menu.SelectedPath.Count == 1));
     }
 
     /// <summary>
@@ -795,22 +833,22 @@ internal sealed class WriterApp : IDisposable
         file.Children.Add(new UiMenuItem("exit", "Exit") { CommandName = "file.exit", AccessKey = 'X' });
 
         var edit = new UiMenuItem("edit", "Edit") { AccessKey = 'E' };
-        edit.Children.Add(RichEditItem("undo", "Undo", "edit.undo", RichEditCommand.Undo, 'U'));
-        edit.Children.Add(RichEditItem("redo", "Redo", "edit.redo", RichEditCommand.Redo, 'R'));
+        edit.Children.Add(RichEditItem("undo", "Undo", "edit.undo", RichEditCommand.Undo, 'U', accelerator: "Ctrl+Z"));
+        edit.Children.Add(RichEditItem("redo", "Redo", "edit.redo", RichEditCommand.Redo, 'R', accelerator: "Ctrl+Y"));
         edit.Children.Add(new UiMenuItem("clipboard-separator", "") { IsSeparator = true });
-        edit.Children.Add(RichEditItem("cut", "Cut", "edit.cut", RichEditCommand.Cut, 'T'));
-        edit.Children.Add(RichEditItem("copy", "Copy", "edit.copy", RichEditCommand.Copy, 'C'));
-        edit.Children.Add(RichEditItem("paste", "Paste", "edit.paste", RichEditCommand.Paste, 'P'));
+        edit.Children.Add(RichEditItem("cut", "Cut", "edit.cut", RichEditCommand.Cut, 'T', accelerator: "Ctrl+X"));
+        edit.Children.Add(RichEditItem("copy", "Copy", "edit.copy", RichEditCommand.Copy, 'C', accelerator: "Ctrl+C"));
+        edit.Children.Add(RichEditItem("paste", "Paste", "edit.paste", RichEditCommand.Paste, 'P', accelerator: "Ctrl+V"));
         edit.Children.Add(new UiMenuItem("selection-separator", "") { IsSeparator = true });
-        edit.Children.Add(RichEditItem("select-all", "Select all", "edit.select-all", RichEditCommand.SelectAll, 'A'));
+        edit.Children.Add(RichEditItem("select-all", "Select all", "edit.select-all", RichEditCommand.SelectAll, 'A', accelerator: "Ctrl+A"));
 
         var format = new UiMenuItem("format", "Format") { AccessKey = 'O' };
         _fontMenuItem = new UiMenuItem("font", "Font...") { CommandName = "format.font", AccessKey = 'F' };
         format.Children.Add(_fontMenuItem);
         format.Children.Add(new UiMenuItem("styles-separator", "") { IsSeparator = true });
-        format.Children.Add(RichEditItem("bold", "Bold", "format.bold", RichEditCommand.Bold, 'B', checkable: true));
-        format.Children.Add(RichEditItem("italic", "Italic", "format.italic", RichEditCommand.Italic, 'I', checkable: true));
-        format.Children.Add(RichEditItem("underline", "Underline", "format.underline", RichEditCommand.Underline, 'U', checkable: true));
+        format.Children.Add(RichEditItem("bold", "Bold", "format.bold", RichEditCommand.Bold, 'B', checkable: true, accelerator: "Ctrl+B"));
+        format.Children.Add(RichEditItem("italic", "Italic", "format.italic", RichEditCommand.Italic, 'I', checkable: true, accelerator: "Ctrl+I"));
+        format.Children.Add(RichEditItem("underline", "Underline", "format.underline", RichEditCommand.Underline, 'U', checkable: true, accelerator: "Ctrl+U"));
         format.Children.Add(RichEditItem("strike", "Strikethrough", "format.strike", RichEditCommand.Strikethrough, 'S', checkable: true));
         format.Children.Add(RichEditItem("all-caps", "All caps", "format.all-caps", RichEditCommand.AllCaps, 'A', checkable: true));
         format.Children.Add(RichEditItem("small-caps", "Small caps", "format.small-caps", RichEditCommand.SmallCaps, 'M', checkable: true));
@@ -876,6 +914,7 @@ internal sealed class WriterApp : IDisposable
         _formatCodesMenuItem = new UiMenuItem("formatting-codes", "Formatting Codes")
         {
             CommandName = "view.formatting-codes",
+            Accelerator = "Ctrl+Shift+F3",
             AccessKey = 'F',
             IsCheckable = true,
             IsChecked = true,
@@ -905,6 +944,7 @@ internal sealed class WriterApp : IDisposable
 
         var menu = new StandardMenu
         {
+            AccessibleName = "Menu bar",
             PresentationMode = UiMenuPresentationMode.MenuBar,
             PreferredSize = new BSize(360, _compactMode ? 40 : 30),
             MenuBarHeight = _compactMode ? 40 : 30,
@@ -1016,6 +1056,7 @@ internal sealed class WriterApp : IDisposable
             if (!WriterZoom.Same(level, _zoom))
                 ApplyZoom(level);
         };
+        WriterAccessibleNames.NameWithValue(combo, "Zoom");
         return combo;
     }
 
@@ -1263,6 +1304,7 @@ internal sealed class WriterApp : IDisposable
         var button = new StandardToggleButton
         {
             Text = text,
+            AccessibleName = WriterAccessibleNames.CommandIn(tip),
             ToolTipText = tip,
             PreferredSize = new BSize(IconButtonExtent, IconButtonExtent),
             Font = new BFontStyle("Segoe UI", 13, weight, slant),
@@ -1293,9 +1335,10 @@ internal sealed class WriterApp : IDisposable
         Action<BRenderList, BRect, BColor>? icon) =>
         new()
         {
-            // The caption stays set even when an icon is what gets drawn: it is the name the
-            // button reports to a screen reader, and the name the overflow drop-down finds it by.
+            // The caption stays set even when an icon is what gets drawn: the overflow drop-down
+            // shows it. A screen reader gets the command's whole name, which "B" and "+" are not.
             Text = text,
+            AccessibleName = WriterAccessibleNames.CommandIn(tip),
             ToolTipText = tip,
             PreferredSize = new BSize(width, IconButtonExtent),
             Font = new BFontStyle("Segoe UI", 13),
@@ -1737,6 +1780,7 @@ internal sealed class WriterApp : IDisposable
                 ApplySelectedFont(dialog.SelectedFont, dialog.Underline, dialog.Strikethrough);
         };
 
+        WriterAccessibleNames.Apply(dialog);
         dialog.ShowFontModal(_rootWindow, GetFontDialogPlacement());
         _lastAction = "Font dialog";
         RefreshUi();
@@ -1856,13 +1900,17 @@ internal sealed class WriterApp : IDisposable
         }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
     }
 
-    private UiPrintDialog CreatePrintDialog() =>
-        new StandardPrintDialog
+    private UiPrintDialog CreatePrintDialog()
+    {
+        var dialog = new StandardPrintDialog
         {
             PreferredSize = PrintDialogPreferredSize,
             TitleFont = new BFontStyle("Segoe UI", 14, BFontWeight.SemiBold),
             LabelFont = new BFontStyle("Segoe UI", 13),
         };
+        WriterAccessibleNames.Apply(dialog);
+        return dialog;
+    }
 
     /// <summary>Shows on the status line how the last print job ended.</summary>
     private void ReportFinishedPrint()
@@ -1996,8 +2044,7 @@ internal sealed class WriterApp : IDisposable
     /// </summary>
     private void FocusFileName(StandardFileDialog dialog)
     {
-        // The label beside the box is painted rather than an element, so nothing ties it to the box.
-        dialog.FileNameEdit.AccessibleName = "File name";
+        WriterAccessibleNames.Apply(dialog);
         if (_compactMode)
             return;
 

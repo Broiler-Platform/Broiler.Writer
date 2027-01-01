@@ -456,7 +456,17 @@ public sealed class WriterFormatCodesController : IDisposable
             FormatCodeProjection result = await _scheduler.Schedule(
                 () => FormatCodeProjector.Project(document, options, cancellationToken),
                 cancellationToken).ConfigureAwait(false);
-            _dispatcher.Post(() => PublishProjection(generation, document, result, selectedImageRange, selectedShape));
+            _dispatcher.Post(() =>
+            {
+                try
+                {
+                    PublishProjection(generation, document, result, selectedImageRange, selectedShape);
+                }
+                catch (Exception exception)
+                {
+                    PublishFailure(generation, document, exception);
+                }
+            });
         }
         catch (OperationCanceledException)
         {

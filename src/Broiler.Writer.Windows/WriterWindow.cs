@@ -8,6 +8,7 @@ using Broiler.Graphics.RenderList;
 using Broiler.Graphics.Windowing;
 using Broiler.Graphics.Windows;
 using Broiler.Hosting.Windows;
+using Broiler.Hosting.Windows.Accessibility;
 using Broiler.Input.Keyboard;
 using Broiler.Native.Windows;
 using Broiler.UI;
@@ -33,6 +34,7 @@ internal sealed class WriterWindow : Direct2DWindow
     private WindowsClipboard? _clipboard;
     private WriterWindowCloseGuard? _closeGuard;
     private WriterWindowIcon? _icon;
+    private WindowsAutomationBridge? _automation;
 
 #pragma warning disable CS0618
     private readonly StandardLegacyGraphicsInputAdapter _legacyInput = new("broiler-writer");
@@ -70,11 +72,18 @@ internal sealed class WriterWindow : Direct2DWindow
             documentFormats: documentFormats,
             setWindowTitle: SetTitle,
             setTicking: SetTicking,
-            printHost: new WindowsPrintHost());
+            printHost: new WindowsPrintHost(),
+            // A message and not a frame: a screen reader asks about a minimized window as well, and
+            // Windows draws none of those.
+            wakeUiThread: () => PostToUiThread(RunPosted));
     }
 
     protected override void OnCreated()
     {
+        // Until this, UI Automation saw one unnamed pane where the Writer is. The child window the
+        // frames are drawn in is the one to answer for them: it is what is under the pointer and
+        // what has the keyboard.
+        _automation = new WindowsAutomationBridge(RenderNativeHandle, _app.Session, _app.Session.Roots[0], () => DpiScale);
         _closeGuard = new WriterWindowCloseGuard(NativeHandle, _app.RequestClose);
         _clipboard = new WindowsClipboard(NativeHandle);
 
@@ -146,6 +155,8 @@ internal sealed class WriterWindow : Direct2DWindow
     {
         if (disposing)
         {
+            // Before the session it reads from.
+            _automation?.Dispose();
             _closeGuard?.Dispose();
             _icon?.Dispose();
             // The app first: disposing its session closes any dialog that is still open, which
@@ -156,6 +167,12 @@ internal sealed class WriterWindow : Direct2DWindow
         }
 
         base.Dispose(disposing);
+    }
+
+    private void RunPosted()
+    {
+        if (!IsDisposed)
+            _app.RunPosted();
     }
 
     private void CloseNativeWindow()

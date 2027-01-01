@@ -1335,6 +1335,7 @@ internal sealed partial class BrowserWriterDemo : IDisposable
                 ApplySelectedFont(dialog.SelectedFont, dialog.Underline, dialog.Strikethrough);
         };
 
+        WriterAccessibleNames.Apply(dialog);
         dialog.ShowFontModal(_rootWindow, GetFontDialogPlacement());
         _lastAction = "Font dialog";
         RefreshUi();

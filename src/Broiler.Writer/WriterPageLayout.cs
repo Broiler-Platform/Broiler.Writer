@@ -29,6 +29,9 @@ namespace Broiler.Writer;
 
 internal static partial class WriterPageLayout
 {
+    /// <summary>What the text being written is called, in pages or without them.</summary>
+    internal const string DocumentName = "Document";
+
 #if BROILER_DOCUMENTS_SOURCE_GEOMETRY
     internal static LayoutVisualTextMeasurer? VisualTextMeasurer { get; set; }
 #endif
@@ -387,6 +390,10 @@ internal static partial class WriterPageLayout
             {
                 InitializeLegacyPageContextMenu();
                 _preview.ShowCaption = false;
+
+                // It paints the page this element is the editor of. Offered as well, it is a picture
+                // of the same text for a screen reader to stop at.
+                SetHiddenFromAccessibility(_preview, true);
                 StatusNavigation = new WriterPageNavigation(_previous, _next);
                 foreach (var button in new[] { _close, _go, _edit, _type, _objects, _objectProperties })
                     button.Visibility = UiVisibility.Collapsed;
@@ -957,7 +964,9 @@ internal static partial class WriterPageLayout
                 return node;
             BRect paper = _preview.PageBounds.IsEmpty ? _preview.Bounds : _preview.PageBounds;
             var page = _pages.Layout.Pages[_preview.PageIndex];
-            var stories = WriterPageOccurrences.ReadableLines(page).ToLookup(line => line.Story);
+            // The editor's own text is the body, so beside it a page adds only what is around that.
+            var stories = WriterPageOccurrences.ReadableLines(page)
+                .Where(line => !_embedded || line.Story != WriterPageStory.Body).ToLookup(line => line.Story);
             var text = new UiSemanticNode(UiSemanticRole.Group, $"Rendered page {page.Number} of {_preview.PageCount}", paper,
                 UiSemanticState.Visible | UiSemanticState.ReadOnly,
                 [.. new[] { WriterPageStory.Header, WriterPageStory.Body, WriterPageStory.Note, WriterPageStory.Footer }
@@ -977,11 +986,12 @@ internal static partial class WriterPageLayout
             return node with
             {
                 Role = _typing ? UiSemanticRole.RichEdit : UiSemanticRole.Group,
-                Name = _typing ? "Page Layout editor" : _graphicsMode ? "Page Layout objects" : "Page Layout content",
+                Name = _embedded ? DocumentName : _typing ? "Page Layout editor" : _graphicsMode ? "Page Layout objects" : "Page Layout content",
                 State = _typing ? node.State | UiSemanticState.Enabled |
                     (Session?.FocusedElement == this ? UiSemanticState.Focused : UiSemanticState.None) : node.State,
                 TextInfo = _typing ? _body.GetSemanticNode().TextInfo : null,
-                Children = [text, .. GraphicsSemantics(), .. node.Children],
+                Children = [.. text.Children.Count > 0 || !_embedded ? [text] : Array.Empty<UiSemanticNode>(),
+                    .. GraphicsSemantics(), .. node.Children],
             };
         }
 
