@@ -608,6 +608,11 @@ internal static partial class WriterPageLayout
 #else
             if (_embedded && HandleLegacyPageContextMenuKey(input)) return true;
 #endif
+            if (_embedded && input.Kind == UiInputEventKind.TouchContact)
+            {
+                FollowFinger(input);
+                return true;
+            }
             if (_embedded && Bounds.Contains(input.Position))
             {
                 if (input.Kind == UiInputEventKind.PointerWheel)
