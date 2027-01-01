@@ -71,7 +71,7 @@ internal static partial class WriterFormattingDialog
         var rows = new List<UiElement> { message };
         if (names.Length > 0)
         {
-            var picker = new StandardComboBox { ToolTipText = "Existing styles", AccessibleName = "Existing styles", MaxDropDownItems = 8 };
+            var picker = new StandardComboBox { AccessibleName = "Existing styles", MaxDropDownItems = 8 };
             picker.SetItems(names.OrderBy(style => style.Name, StringComparer.CurrentCultureIgnoreCase)
                 .Select(style => new UiComboBoxItem(style.Name, style.Name)).ToArray());
             picker.SelectionChanged += (_, _) =>

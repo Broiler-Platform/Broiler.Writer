@@ -108,7 +108,7 @@ internal sealed class WriterZoomControls
     {
         _picker = new StandardComboBox
         {
-            ToolTipText = "Zoom level",
+            ToolTipText = "Zoom (Ctrl+wheel)",
             PreferredSize = new BSize(PercentageWidth, compactMode ? 40 : 30),
             // Every level, every fit, and a percentage that is neither.
             MaxDropDownItems = WriterZoom.Levels.Count + Fits.Length + 1,

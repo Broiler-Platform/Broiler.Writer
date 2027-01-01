@@ -140,6 +140,8 @@ internal sealed class WriterWindow : Direct2DWindow
     protected override void OnPointerUp(BPointerEventArgs e) =>
         Dispatch(_legacyInput.FromPointerButton(e));
 
+    protected override void OnPointerLeave() => _app.PointerLeft();
+
     protected override void OnMouseWheel(BMouseWheelEventArgs e) =>
         Dispatch(_legacyInput.FromMouseWheel(e));
 

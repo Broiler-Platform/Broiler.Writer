@@ -114,7 +114,6 @@ internal sealed class WriterStatusBar : UiElement
                 return;
 
             _status = value;
-            ToolTipText = value.Everything;
             Invalidate(UiInvalidationKind.Measure | UiInvalidationKind.Arrange | UiInvalidationKind.Render | UiInvalidationKind.Semantic);
         }
     }
@@ -134,6 +133,9 @@ internal sealed class WriterStatusBar : UiElement
     {
         Line line = Fit(bounds.Width);
         Fill(line);
+
+        // What the line has room for can be read there.
+        ToolTipText = line.Facts == _status.Facts && line.State == _status.State ? string.Empty : _status.Everything;
 
         // From both ends, and the page buttons in the middle or as near to it as the rest allows.
         double labelTop = bounds.Top + ((bounds.Height - LabelHeight) / 2);

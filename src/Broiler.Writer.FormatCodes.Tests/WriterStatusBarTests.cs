@@ -100,8 +100,9 @@ public sealed class WriterStatusBarTests
         session.Press("B", KeyboardModifierState.Control);
         session.App.RenderFrame();
 
+        // A line that has room for all of it has nothing to add.
         const string everything = "2 of 2 words · 10 of 10 characters selected · 1 paragraph · bold · 100%";
-        Assert.Equal(everything, session.App.StatusBar.ToolTipText);
+        Assert.Equal(width > 1000 ? "" : everything, session.App.StatusBar.ToolTipText);
         UiSemanticNode node = session.App.StatusBar.GetSemanticNode();
         Assert.Equal("Status", node.Name);
         Assert.Equal(everything, node.Description);

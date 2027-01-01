@@ -43,7 +43,6 @@ using Broiler.UI.Splitter.Standard;
 using Broiler.UI.ToggleButton.Standard;
 using Broiler.UI.Toolbar;
 using Broiler.UI.Toolbar.Standard;
-using Broiler.UI.Tooltip.Standard;
 using Broiler.UI.Window.Standard;
 using Broiler.Graphics.RenderList;
 using Broiler.Graphics.Geometry;
@@ -109,8 +108,7 @@ internal sealed partial class BrowserWriterDemo : IDisposable
     internal const int MaximumTextCharacters = 250000;
     private int _replacingDocument;
     private string? _problem;
-    private readonly StandardTooltip _tooltip;
-    private readonly StandardTooltipController _tooltips;
+    private readonly WriterTooltip _tooltip;
     private readonly WriterPictureEncoding _pictureEncoding = new();
     private readonly DocumentCodecCatalog _documentCatalog = new(new DocumentCodec[]
     {
@@ -225,6 +223,7 @@ internal sealed partial class BrowserWriterDemo : IDisposable
             Background = WriterPalette.Canvas,
             GripColor = WriterPalette.Muted,
             FocusRing = WriterPalette.Accent,
+            ToolTipText = "Drag to resize the Formatting Codes",
         };
 
         _workspace = new WriterWorkspaceKeeper(new BrowserWriterSettings(), _session, _formatCodesSplitter,
@@ -266,21 +265,9 @@ internal sealed partial class BrowserWriterDemo : IDisposable
             BorderThickness = 1,
         };
         // Icon buttons say nothing about themselves, so resting on one has to name the command.
-        _tooltip = new StandardTooltip
-        {
-            Font = new BFontStyle("Segoe UI", 12),
-            Background = WriterPalette.MenuPopup,
-            Foreground = WriterPalette.Title,
-            BorderColor = WriterPalette.EditorBorder,
-        };
-        _tooltips = new StandardTooltipController(_tooltip);
-
-        // A tip is about what the pointer rests on. Pressed, that may be gone.
-        _session.InputDispatched += (_, input) =>
-        {
-            if (input.Kind != UiInputEventKind.PointerMove && _tooltips.Dismiss())
-                BrowserInterop.ScheduleFrame();
-        };
+        _tooltip = new WriterTooltip(_session, BrowserInterop.ScheduleFrame, footer: () => _statusBar.Bounds);
+        _host.Overlay = _tooltip.Draw;
+        _session.InputDispatched += (_, input) => _tooltip.Track(input);
         _content = new WriterContent(
             _menu,
             _toolbar,
@@ -293,8 +280,6 @@ internal sealed partial class BrowserWriterDemo : IDisposable
             _statusBar);
         ShowFormattingCodes(_workspace.Current.ShowsFormattingCodes);
         _rootWindow.AddChild(_content);
-        _rootWindow.OpenOwnedWindow(_tooltip, new BRect(0, 0, 1, 1));
-        _tooltip.Deactivate();
 
         _formatCodesController = new WriterFormatCodesController(
             _editor, _formatCodesView, _session.Dispatcher);
@@ -359,7 +344,8 @@ internal sealed partial class BrowserWriterDemo : IDisposable
         _host.BeginFrame();
         // A tooltip counting out its delay needs frames to notice the clock, and an animation
         // frame is what a browser has instead of a timer. Only while one is waiting.
-        if (_tooltips.Tick() || _tooltips.IsWaiting)
+        _tooltip.Tick();
+        if (_tooltip.IsWaiting)
             BrowserInterop.ScheduleFrame();
 
         _session.RenderFrame();
@@ -376,8 +362,6 @@ internal sealed partial class BrowserWriterDemo : IDisposable
                 Header(PointerDevice, timestampMilliseconds),
                 InputPoint.ClientDeviceIndependentPixels(x, y),
                 _buttons)));
-            if (_tooltips.PointerMoved(new BPoint(x, y)))
-                BrowserInterop.ScheduleFrame();
             UpdateCursor(x, y);
         });
 
@@ -409,6 +393,7 @@ internal sealed partial class BrowserWriterDemo : IDisposable
                 : WriterZoom.StepForWheel(controlHeld, deltaNotches);
             if (wheelStep != WriterZoomStep.None && !IsBusy)
             {
+                _tooltip.Dismiss();
                 _zoomControls!.Step(wheelStep);
                 return;
             }
@@ -430,6 +415,7 @@ internal sealed partial class BrowserWriterDemo : IDisposable
             // These belong to the window, and a dialog or a menu in front of it keeps them from it. F6 used
             // to take the focus out of the dialog, and Ctrl+S to save behind it.
             bool isBusy = IsBusy;
+            _tooltip.Dismiss();
             WriterZoomStep zoomStep = WriterZoom.StepFor(keyName, nativeKeyCode, modifierState, down);
             if (!isBusy && zoomStep != WriterZoomStep.None)
             {

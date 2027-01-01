@@ -198,8 +198,11 @@ public sealed class WriterShellTests
     public void Controls_Have_Descriptive_Tooltips()
     {
         using WriterApp app = CreateApp();
-        Assert.Equal("Document editor", app.Editor.ToolTipText);
-        Assert.Equal("Document actions toolbar", app.Toolbar.ToolTipText);
+
+        // Each control says what it does. The area around them had a tooltip too, and no more to say than its name.
+        Assert.Equal("", app.Editor.ToolTipText);
+        Assert.Equal("", app.Toolbar.ToolTipText);
+        Assert.All(app.Toolbar.Children, control => Assert.NotEmpty(control.ToolTipText));
     }
 
     [Fact]

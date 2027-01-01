@@ -37,7 +37,6 @@ using Broiler.UI.Splitter.Standard;
 using Broiler.UI.ToggleButton.Standard;
 using Broiler.UI.Toolbar;
 using Broiler.UI.Toolbar.Standard;
-using Broiler.UI.Tooltip.Standard;
 using Broiler.UI.Window.Standard;
 using Broiler.Graphics.RenderList;
 using Broiler.Graphics.Geometry;
@@ -74,10 +73,7 @@ internal sealed class WriterApp : IDisposable
     private readonly WriterStatusBar _statusBar;
     private readonly Action<string>? _setWindowTitle;
     private readonly Action<bool>? _setTicking;
-    private readonly StandardTooltip _tooltip;
-    private readonly StandardTooltipController _tooltips;
-    private bool _isTicking;
-
+    private readonly WriterTooltip _tooltip;
     private readonly WriterTextFocus _textFocus;
     private readonly WriterDocumentFormats _documentFormats;
     private readonly DocumentCodecCatalog _documentCatalog;
@@ -239,7 +235,8 @@ internal sealed class WriterApp : IDisposable
         Action<Uri>? openUrl = null,
         Action? wakeUiThread = null,
         IWriterSettings? settings = null,
-        IWriterSearchScheduler? searchScheduler = null)
+        IWriterSearchScheduler? searchScheduler = null,
+        IUiClock? clock = null)
     {
         _host = host ?? throw new ArgumentNullException(nameof(host));
         _printHost = printHost;
@@ -255,16 +252,14 @@ internal sealed class WriterApp : IDisposable
         _openDocumentFileFilters = _documentFormats.CreateOpenFilters();
         _saveDocumentFileFilters = _documentFormats.CreateSaveFilters();
         _uiDispatcher = new WriterUiDispatcher(wakeUiThread ?? _host.RequestInvalidate);
-        _session = new StandardUiSessionBuilder()
-            .WithDispatcher(_uiDispatcher)
-            .Build(_host);
+        StandardUiSessionBuilder session = new StandardUiSessionBuilder().WithDispatcher(_uiDispatcher);
+        _session = (clock is null ? session : session.WithClock(clock)).Build(_host);
 
         _editor = new StandardRichEdit
         {
 #if BROILER_SHARED_PARAGRAPH_COMPOSITION
             UseSharedParagraphComposition = true,
 #endif
-            ToolTipText = "Document editor",
             AccessibleName = WriterPageLayout.DocumentName,
             PreferredSize = new BSize(760, 520),
             PlaceholderText = "Start writing in Broiler Writer...",
@@ -305,7 +300,6 @@ internal sealed class WriterApp : IDisposable
         };
         _formatCodesView = new StandardFormatCodeView
         {
-            ToolTipText = "Format codes inspector",
             PreferredSize = new BSize(760, 160),
             Font = new BFontStyle("Cascadia Mono", 14),
             Background = WriterPalette.FormatCodesSurface,
@@ -323,7 +317,7 @@ internal sealed class WriterApp : IDisposable
         };
         _formatCodesSplitter = new StandardSplitter
         {
-            ToolTipText = "Drag to resize format codes panel",
+            ToolTipText = "Drag to resize the Formatting Codes",
             Orientation = UiSplitterOrientation.Horizontal,
             PreferredSize = new BSize(760, WriterFormatCodesLayout.SplitterThickness),
             Background = WriterPalette.Canvas,
@@ -364,16 +358,9 @@ internal sealed class WriterApp : IDisposable
             BorderThickness = 1,
         };
         // Icon buttons say nothing about themselves, so the shortcut and the name have to be
-        // reachable by resting on one. The tooltip is an owned window of the root, drawn over
-        // everything else, and deactivated because it is a label rather than somewhere to go.
-        _tooltip = new StandardTooltip
-        {
-            Font = new BFontStyle("Segoe UI", 12),
-            Background = WriterPalette.MenuPopup,
-            Foreground = WriterPalette.Title,
-            BorderColor = WriterPalette.EditorBorder,
-        };
-        _tooltips = new StandardTooltipController(_tooltip);
+        // reachable by resting on one.
+        _tooltip = new WriterTooltip(_session, _host.RequestInvalidate, setTicking, () => _statusBar.Bounds);
+        _host.Overlay = _tooltip.Draw;
         _problemBar = new WriterProblemBar(compactMode, ShowProblemDetails, () => ShowProblem(null), FocusEditor);
         _content = new WriterContent(
             _menu,
@@ -388,8 +375,6 @@ internal sealed class WriterApp : IDisposable
             _statusBar);
         ShowFormattingCodes(_workspace.Current.ShowsFormattingCodes);
         _rootWindow.AddChild(_content);
-        _rootWindow.OpenOwnedWindow(_tooltip, new BRect(0, 0, 1, 1));
-        _tooltip.Deactivate();
 
         _formatCodesController = new WriterFormatCodesController(
             _editor, _formatCodesView, _session.Dispatcher);
@@ -503,6 +488,9 @@ internal sealed class WriterApp : IDisposable
     /// <summary>The toolbar, so a test can check that nothing on it is drawn past its edge.</summary>
     internal StandardToolbar Toolbar => _toolbar;
 
+    /// <summary>What is said about the control under the mouse, so a test can see when and where.</summary>
+    internal WriterTooltip Tooltip => _tooltip;
+
     /// <summary>The document surface, so a test can type into it and read back where it sits.</summary>
     internal StandardRichEdit Editor => _editor;
 
@@ -530,6 +518,7 @@ internal sealed class WriterApp : IDisposable
     public void Dispatch(UiInputEvent input)
     {
         input = WriterKeyNames.Normalize(input);
+        _tooltip.Track(input);
         _textFocus.Note(input);
         if (!IsDialogOpen && !IsMenuOpen && HandleZoomShortcut(input))
         {
@@ -545,7 +534,6 @@ internal sealed class WriterApp : IDisposable
 
         if (HandleShortcut(input) || AcceptsShortcuts && (_searching.HandleKey(input) || HandleToggleKey(input)))
         {
-            UpdateTooltip(input);
             _host.RequestInvalidate();
             return;
         }
@@ -564,48 +552,25 @@ internal sealed class WriterApp : IDisposable
             _host.RequestInvalidate();
 
         _textFocus.ReturnAfter(input);
-        UpdateTooltip(input);
     }
 
     /// <summary>
     /// Lets a pending tooltip's delay advance. A host that only draws when something changed has
     /// to call this while <see cref="WantsTick"/> is true, or the delay never elapses.
     /// </summary>
-    public void AnimationTick()
-    {
-        if (_tooltips.Tick())
-            _host.RequestInvalidate();
-
-        SyncTicking();
-    }
+    public void AnimationTick() => _tooltip.Tick();
 
     /// <summary>Whether anything is currently waiting on the clock rather than on input.</summary>
-    public bool WantsTick => _tooltips.IsWaiting;
+    public bool WantsTick => _tooltip.IsWaiting;
 
-    /// <summary>
-    /// Points the tooltip at whatever the pointer is resting on. Anything that is not a pointer
-    /// move dismisses it: a click, a keystroke or a menu opening all mean the user has moved on.
-    /// </summary>
-    private void UpdateTooltip(UiInputEvent input)
+    /// <summary>Whether something follows the mouse wherever it goes, such as a selection being dragged or an open menu.</summary>
+    public bool HoldsPointer => _session.CapturedElement is not null;
+
+    /// <summary>Told by the head when the mouse has left the window.</summary>
+    public void PointerLeft()
     {
-        bool changed = input.Kind == UiInputEventKind.PointerMove
-            ? _tooltips.PointerMoved(input.Position)
-            : _tooltips.Dismiss();
-
-        SyncTicking();
-        if (changed)
-            _host.RequestInvalidate();
-    }
-
-    /// <summary>Tells the head to start or stop ticking, and only when the answer changes.</summary>
-    private void SyncTicking()
-    {
-        bool wanted = _tooltips.IsWaiting;
-        if (wanted == _isTicking)
-            return;
-
-        _isTicking = wanted;
-        _setTicking?.Invoke(wanted);
+        if (!HoldsPointer)
+            Dispatch(WriterWindowInput.PointerLeft());
     }
 
     public void Invalidate() => _host.RequestInvalidate();
@@ -1044,7 +1009,6 @@ internal sealed class WriterApp : IDisposable
     {
         var toolbar = new StandardToolbar
         {
-            ToolTipText = "Document actions toolbar",
             Title = "Document toolbar",
             PreferredSize = new BSize(0, _compactMode ? 50 : 40),
             Orientation = UiToolbarOrientation.Horizontal,

@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using Broiler.Documents.Model;
+using Broiler.Graphics.Geometry;
 using Broiler.Input.Keyboard;
 using Broiler.Input.Text;
 using Broiler.UI;
@@ -317,7 +318,10 @@ public sealed class WriterShortcutTests
             session.Command("view.zoom.150");
             (string, RichTextRange, UiElement?) before = (session.App.LastAction, session.App.Editor.Selection, session.App.Session.FocusedElement);
 
-            session.Press(key, modifiers);
+            if (key == "wheel")
+                session.Wheel(new BPoint(400, 300), 1, withControl: modifiers == Ctrl);
+            else
+                session.Press(key, modifiers);
 
             Assert.True(session.Modal is not null ||
                 (session.App.LastAction, session.App.Editor.Selection, session.App.Session.FocusedElement) != before,

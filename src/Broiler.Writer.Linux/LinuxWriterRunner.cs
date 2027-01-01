@@ -94,6 +94,7 @@ internal static class LinuxWriterRunner
         await using LinuxInputCoordinator input = new(canUseEvdev, Console.WriteLine, externalPointer: x11Window is not null, applicationName: "Broiler Writer");
         await input.InitializeAsync(cancellationToken).ConfigureAwait(false);
 
+        bool wasInside = false;
         DateTimeOffset start = DateTimeOffset.UtcNow;
         using PeriodicTimer timer = new(options.OpenWindow ? InteractivePollInterval : OffscreenPollInterval);
         do
@@ -112,13 +113,28 @@ internal static class LinuxWriterRunner
             }
 
             input.SetViewport(host.ViewportSize);
-            if (x11Window is not null && x11Window.TryGetPointerPosition(out int pointerX, out int pointerY, out _))
+            bool hasLeft = false;
+            if (x11Window is not null && x11Window.TryGetPointerPosition(out int pointerX, out int pointerY, out bool isInside))
             {
-                double scale = host.Scale <= 0 ? 1.0 : host.Scale;
-                input.SetExternalPointer(pointerX / scale, pointerY / scale);
+                // Beside the window the pointer would be taken to be at its edge, which is right only for
+                // something that is being dragged there.
+                if (isInside || app.HoldsPointer)
+                {
+                    double scale = host.Scale <= 0 ? 1.0 : host.Scale;
+                    input.SetExternalPointer(pointerX / scale, pointerY / scale);
+                }
+
+                hasLeft = wasInside && !isInside;
+                wasInside = isInside;
             }
 
             input.Drain(app.Dispatch);
+            if (hasLeft)
+                app.PointerLeft();
+
+            // This loop has a clock of its own, and a tooltip has to wait for nothing else.
+            if (app.WantsTick)
+                app.AnimationTick();
 
             if (host.IsInvalidated || processedWindowEvents)
             {

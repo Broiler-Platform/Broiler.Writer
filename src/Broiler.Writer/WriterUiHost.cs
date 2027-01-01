@@ -66,8 +66,12 @@ internal class WriterUiHost : IUiHost, IUiClipboardHost, IUiTextInputHost, IUiIm
 
     public void Invalidate(UiInvalidation invalidation) => RequestInvalidate();
 
+    /// <summary>Draws over every frame once it is finished, on top of any dialog.</summary>
+    public Action<BRenderList>? Overlay { get; set; }
+
     public void Present(BRenderList renderList)
     {
+        Overlay?.Invoke(renderList);
         _present(renderList);
         LastRenderList = renderList;
         IsInvalidated = false;

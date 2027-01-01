@@ -53,7 +53,9 @@ internal sealed class WriterSession : IDisposable
         bool dialogWindows = false,
         bool codes = true,
         IWriterSettings? settings = null,
-        IWriterSearchScheduler? searchScheduler = null)
+        IWriterSearchScheduler? searchScheduler = null,
+        IUiClock? clock = null,
+        Action<bool>? setTicking = null)
     {
         _size = new BSize(width, height);
         Host = dialogWindows
@@ -62,7 +64,7 @@ internal sealed class WriterSession : IDisposable
                 () => _clipboard, text => _clipboard = text, getRenderer: () => _renderer);
         App = new WriterApp(Host, requestClose ?? (() => { }), requestOpenDocument, requestSaveDocument,
             compactMode, printHost: printHost, settings: settings ?? (codes ? new WriterFixtures.Settings(ShownCodes) : null),
-            searchScheduler: searchScheduler);
+            searchScheduler: searchScheduler, clock: clock, setTicking: setTicking);
         App.RenderFrame();
     }
 
@@ -197,6 +199,9 @@ internal sealed class WriterSession : IDisposable
     private static BPoint Middle(UiElement element) =>
         new(element.Bounds.Left + (element.Bounds.Width / 2), element.Bounds.Top + (element.Bounds.Height / 2));
 
+    /// <summary>Presses at a point, and goes on holding.</summary>
+    public void Hold(BPoint point) => Dispatch(Button(point, MouseButtonTransition.Down));
+
     /// <summary>Moves the mouse to a point with no button held.</summary>
     public void PointAt(BPoint point) =>
         Dispatch(UiInputEvent.FromMouseMove(new MouseMoveEvent(Header(),
@@ -218,9 +223,9 @@ internal sealed class WriterSession : IDisposable
             InputPoint.ClientDeviceIndependentPixels(point.X, point.Y), state)));
 
     /// <summary>Turns the wheel over a point, scrolling up for a positive number of notches.</summary>
-    public void Wheel(BPoint point, double notches) =>
+    public void Wheel(BPoint point, double notches, bool withControl = false) =>
         Dispatch(UiInputEvent.FromMouseWheel(new MouseWheelEvent(Header(),
-            InputPoint.ClientDeviceIndependentPixels(point.X, point.Y), MouseButtons.None, MouseWheelAxis.Vertical, notches)));
+            InputPoint.ClientDeviceIndependentPixels(point.X, point.Y), MouseButtons.None, MouseWheelAxis.Vertical, notches, Modifiers: withControl ? InputModifiers.Control : InputModifiers.None)));
 
     /// <summary>The visible control of one kind that reports <paramref name="name"/>, which is how a screen reader finds it.</summary>
     public T Find<T>(string name) where T : UiElement =>

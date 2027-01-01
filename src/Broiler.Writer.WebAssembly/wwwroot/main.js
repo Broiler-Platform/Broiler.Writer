@@ -323,6 +323,10 @@ function attachInput() {
         const point = localPoint(event);
         writerExports.UiPointerMove(point.x, point.y, event.buttons, event.timeStamp);
     });
+    // Over nothing from here on. What the mouse was over last would go on looking as if it were still there.
+    addListener(canvas, 'pointerleave', event => {
+        if (event.buttons === 0) writerExports.UiPointerMove(-1, -1, 0, event.timeStamp);
+    });
     // The app draws its own context menu. Keep native menus elsewhere on the page.
     for (const target of [canvas, textInput])
         addListener(target, 'contextmenu', event => event.preventDefault());

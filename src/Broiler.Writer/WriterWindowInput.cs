@@ -1,4 +1,7 @@
+using System.Diagnostics;
+using Broiler.Input;
 using Broiler.Input.Keyboard;
+using Broiler.Input.Mouse;
 using Broiler.UI;
 using Broiler.UI.Standard;
 
@@ -9,6 +12,8 @@ namespace Broiler.Writer;
 /// </summary>
 internal static class WriterWindowInput
 {
+    private static readonly InputDeviceId Pointer = InputDeviceId.FromOpaqueValue("writer-window");
+
     private const KeyboardModifierState DesktopChords =
         KeyboardModifierState.Alt | KeyboardModifierState.LeftWindows | KeyboardModifierState.RightWindows;
 
@@ -22,6 +27,14 @@ internal static class WriterWindowInput
         input = WriterKeyNames.Normalize(input);
         return session.DispatchInput(input) || MoveFocusOnTab(session, input);
     }
+
+    /// <summary>
+    /// What a window is told when the mouse has left it: that it is over nothing. Otherwise the control it was
+    /// over last goes on looking pointed at, and shows its tooltip half a second later.
+    /// </summary>
+    public static UiInputEvent PointerLeft() => UiInputEvent.FromMouseMove(new MouseMoveEvent(
+        new InputEventHeader(Pointer, new InputTimestamp(Stopwatch.GetTimestamp(), Stopwatch.Frequency, "stopwatch"), 1),
+        InputPoint.ClientDeviceIndependentPixels(-1, -1), MouseButtons.None, InputEventSource.Synthetic));
 
     /// <summary>
     /// Moves between a dialog's controls with Tab and Shift+Tab. Broiler.UI knows the order and

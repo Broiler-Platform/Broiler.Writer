@@ -35,10 +35,13 @@ namespace Broiler.Writer;
 /// </remarks>
 [SupportedOSPlatform("windows7.0")]
 internal sealed class WriterHostWindow : Direct2DWindow, IUiHostWindow, IUiWindowChromeHost,
-    IUiClipboardHost, IUiTextInputHost, IUiImageHost
+    IUiClipboardHost, IUiTextInputHost, IUiImageHost, IWriterCaretHost
 {
+    private const double TooltipTickMilliseconds = 33;
+
     private readonly WriterUiHost _host;
     private UiSession? _session;
+    private WriterTooltip? _tooltip;
     private WindowsAutomationBridge? _automation;
 
 #pragma warning disable CS0618
@@ -104,6 +107,8 @@ internal sealed class WriterHostWindow : Direct2DWindow, IUiHostWindow, IUiWindo
         // to the main window's dispatcher, which it shares.
         _automation?.Dispose();
         _automation = new WindowsAutomationBridge(RenderNativeHandle, session, session.Roots[0], () => DpiScale);
+        _tooltip = new WriterTooltip(session, InvalidateIfAlive, SetTicking);
+        _host.Overlay = _tooltip.Draw;
         InvalidateIfAlive();
     }
 
@@ -150,6 +155,8 @@ internal sealed class WriterHostWindow : Direct2DWindow, IUiHostWindow, IUiWindo
 
     public void ClearCaret(UiElement owner) => _host.ClearCaret(owner);
 
+    UiTextCaretInfo? IWriterCaretHost.LastCaret => _host.LastCaret;
+
     public BImageHandle CreateImage(ReadOnlySpan<byte> encodedImage) => _host.CreateImage(encodedImage);
 
     public void ReleaseImage(BImageHandle image) => _host.ReleaseImage(image);
@@ -164,6 +171,24 @@ internal sealed class WriterHostWindow : Direct2DWindow, IUiHostWindow, IUiWindo
     protected override void OnPointerMove(BPointerEventArgs e) => Dispatch(_legacyInput.FromPointerMove(e));
 
     protected override void OnPointerUp(BPointerEventArgs e) => Dispatch(_legacyInput.FromPointerButton(e));
+
+    protected override void OnPointerLeave()
+    {
+        if (_session is { IsDisposed: false, CapturedElement: null })
+            Dispatch(WriterWindowInput.PointerLeft());
+    }
+
+    protected override void OnAnimationTick() => _tooltip?.Tick();
+
+    private void SetTicking(bool ticking)
+    {
+        if (IsDisposed || NativeHandle == IntPtr.Zero)
+            return;
+        if (ticking)
+            StartAnimationTimer(TooltipTickMilliseconds);
+        else
+            StopAnimationTimer();
+    }
 
     protected override void OnMouseWheel(BMouseWheelEventArgs e) => Dispatch(_legacyInput.FromMouseWheel(e));
 
@@ -222,6 +247,7 @@ internal sealed class WriterHostWindow : Direct2DWindow, IUiHostWindow, IUiWindo
         if (_session is null || _session.IsDisposed)
             return;
 
+        _tooltip?.Track(input);
         if (WriterWindowInput.Dispatch(_session, input))
             InvalidateIfAlive();
     }

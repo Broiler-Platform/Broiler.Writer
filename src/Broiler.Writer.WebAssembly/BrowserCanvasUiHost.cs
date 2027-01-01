@@ -120,10 +120,14 @@ internal sealed class BrowserCanvasUiHost :
         BrowserInterop.ScheduleFrame();
     }
 
+    /// <summary>Draws over every frame once it is finished, on top of any dialog.</summary>
+    internal Action<BRenderList>? Overlay { get; set; }
+
     public void Present(BRenderList renderList)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentNullException.ThrowIfNull(renderList);
+        Overlay?.Invoke(renderList);
 
         int backingWidth = Math.Max(1, (int)Math.Ceiling(ViewportSize.Width * Scale));
         int backingHeight = Math.Max(1, (int)Math.Ceiling(ViewportSize.Height * Scale));

@@ -71,6 +71,9 @@ Fixed along the way, each with a test unless it says otherwise:
 - The menu of the right mouse button could not be opened with the keyboard.
 - A selected picture was let go by any key that came up, such as the Escape that had closed a menu.
 - In the browser "Justify" did nothing, and Ctrl+V pasted twice once the browser was allowed to read the clipboard. Checked in Chromium.
+- No tooltip was ever seen in a dialog, because it was drawn under it, and on Windows a dialog in a window of its own had none. The colours to choose from are named nowhere else.
+- No head was told that the mouse had left the window. A control went on looking pointed at, and showed its tooltip half a second later. On Linux nothing counted the half second either, so a tooltip came with the next key or click at best.
+- Zooming with the keys or the wheel, and Ctrl+Shift+F3, left a tooltip standing.
 - The browser shell had the same faults in its own copy of the code. They were checked in Chromium and have no automated test.
 
 Still open:
@@ -107,5 +110,6 @@ To be done on Windows, on the published build. Those with a result were done und
 3. Search for a word with Ctrl+F, go on with Enter and F3, and replace one with Ctrl+H. Select everything and give it a font and a size with Ctrl+Shift+F, Tab and Enter. Open the Formatting Codes, save, close and start again: the pane is open, as it was left. *Passed under Wine, and the saved file had the font, the size and no stray characters from the keys.*
 4. Press a button from the inspector. Wine's client cannot, so this has only been tried from inside the process.
 5. With Narrator, create a document, select and bold text, open Font, cancel it, save and reopen. Listen for the names, the menu entries, the results of a search and a failed save.
-6. Repeat at 150% and 200% display scale and with a high-contrast theme.
-7. Publish with NativeAOT. *The compiler step finishes for `win-x64` without a warning. The link step needs Windows.*
+6. Rest the mouse on Save until it says so, and leave the window in one movement: the tooltip and the mark on the button go. *Under Wine the frame without them is painted at once, and the virtual display shows it with the next event. On Linux both are gone at once.*
+7. Repeat at 150% and 200% display scale and with a high-contrast theme.
+8. Publish with NativeAOT. *The compiler step finishes for `win-x64` without a warning. The link step needs Windows.*

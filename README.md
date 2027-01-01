@@ -203,6 +203,11 @@ its foot. One that only some of the selected text has gets half a bar, and press
 of it, whatever the last letter has; **Ctrl+B**, **Ctrl+I** and **Ctrl+U** do the same. Whatever has the
 keyboard has a ring inside. `WriterToolbarButtons` draws all of this for the desktop and the browser.
 
+Rest the mouse on a control to read what it does and its keys. That goes under the control, or over it
+or beside it where it would cover the line with the caret or the status line. Any key, a click or a dialog
+sends it away until the mouse has been somewhere else. `WriterTooltip` draws it over the finished frame,
+so it works in the dialogs too, where it names the colours to choose from.
+
 The window a head opens has room for the whole toolbar. A narrower one does not, and the toolbar does
 not wrap. First the two buttons that step the zoom leave it, because the picker beside them has every
 level. What still does not fit moves into a drop-down behind a `»` chevron at its end rather than being drawn past the edge
