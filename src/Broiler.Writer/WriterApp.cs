@@ -19,6 +19,7 @@ using Broiler.UI.ComboBox;
 using Broiler.UI.ComboBox.Standard;
 using Broiler.UI.Dialog;
 using Broiler.UI.Dialog.Standard;
+using Broiler.UI.Edit.Standard;
 using Broiler.UI.FileDialog;
 using Broiler.UI.FileDialog.Standard;
 using Broiler.UI.FontDialog.Standard;
@@ -102,7 +103,6 @@ internal sealed class WriterApp : IDisposable
     private WriterShortcut? _heldShortcut;
     private UiMenuItem? _fontMenuItem;
     private UiMenuItem? _formatCodesMenuItem;
-    private StandardButton? _fontToolbarButton;
     private string? _currentDocumentPath;
     private string _documentName = UntitledDocumentName;
 
@@ -168,6 +168,7 @@ internal sealed class WriterApp : IDisposable
     /// </summary>
     private readonly WriterProblemBar _problemBar;
     private readonly WriterSearchControls _searching;
+    private readonly WriterFontControls _fonts;
 
     /// <summary>
     /// What the last save, print or open came to, shown on the status line for as long as it is
@@ -343,6 +344,11 @@ internal sealed class WriterApp : IDisposable
             if (_content is { IsFormatCodesVisible: false })
                 ToggleFormattingCodes();
         }, () => _textFocus!.Return(), searchScheduler);
+        _fonts = new WriterFontControls(_session, _editor, IconButtonExtent, takesKeys: true, () => _textFocus!.Return(), done =>
+        {
+            _lastAction = done;
+            RefreshUi();
+        });
 
         _menu = CreateMenu();
         _toolbar = CreateToolbar();
@@ -377,6 +383,7 @@ internal sealed class WriterApp : IDisposable
         _content = new WriterContent(
             _menu,
             _toolbar,
+            _zoomControls!,
             _problemBar,
             _searching.Bar,
             _pageEditor,
@@ -404,9 +411,11 @@ internal sealed class WriterApp : IDisposable
         };
 
         _editor.SelectionChanged += (_, _) => RefreshUi();
+        WriterFonts.FollowDocument(_editor);
         _editor.DocumentChanged += (_, _) =>
         {
             _confirmation = null;
+            WriterFonts.FollowDocument(_editor);
             RefreshModifiedMark();
             RefreshUi();
         };
@@ -472,6 +481,9 @@ internal sealed class WriterApp : IDisposable
 
     /// <summary>The line along the bottom.</summary>
     internal WriterStatusBar StatusBar => _statusBar;
+
+    /// <summary>The boxes for the font and its size on the toolbar.</summary>
+    internal WriterFontControls Fonts => _fonts;
 
     /// <summary>The search, and the strip it is worked from.</summary>
     internal WriterSearch Search => _searching.Search;
@@ -868,6 +880,8 @@ internal sealed class WriterApp : IDisposable
         dispatcher.Add(new StandardCommand("format.link", AfterMenu(ShowLinkEditor),
             () => _editor.GetCommandState(RichEditCommand.InsertText).IsEnabled));
         dispatcher.Add(new StandardCommand("format.font", AfterMenu(ShowFontDialog), () => _editor.GetCommandState(RichEditCommand.SetFont).IsEnabled));
+        dispatcher.Add(new StandardCommand(WriterShortcuts.FontFamily.CommandName, () => OpenFontBox(_fonts.Family)));
+        dispatcher.Add(new StandardCommand(WriterShortcuts.FontSize.CommandName, () => OpenFontBox(_fonts.Size)));
         AddRichEditCommand(dispatcher, "edit.undo", RichEditCommand.Undo);
         AddRichEditCommand(dispatcher, "edit.redo", RichEditCommand.Redo);
         AddRichEditCommand(dispatcher, "edit.cut", RichEditCommand.Cut);
@@ -1142,12 +1156,7 @@ internal sealed class WriterApp : IDisposable
         StandardButton undoButton = ToolbarCommand("Undo", "Undo (Ctrl+Z)", RichEditCommand.Undo, WriterIcons.Undo);
         StandardButton redoButton = ToolbarCommand("Redo", "Redo (Ctrl+Y)", RichEditCommand.Redo, WriterIcons.Redo);
 
-        // Font and the zoom level keep their words: a typeface name and a percentage are values,
-        // not commands, and no picture states either of them.
-        StandardButton fontButton = ToolbarText("Font...", "Font...", 62, ShowFontDialog);
-        _fontToolbarButton = fontButton;
-
-        // B, I, U and S stay letters too. A letterform is the one icon a font draws better than
+        // B, I, U and S stay letters. A letterform is the one icon a font draws better than
         // geometry does, and everybody already reads these four.
         StandardToggleButton boldButton = ToolbarToggle("B", "Bold (Ctrl+B)", RichEditCommand.Bold, BFontWeight.Bold);
         StandardToggleButton italicButton = ToolbarToggle("I", "Italic (Ctrl+I)", RichEditCommand.Italic, BFontWeight.Normal, BFontSlant.Italic);
@@ -1169,7 +1178,6 @@ internal sealed class WriterApp : IDisposable
         // and reaches zoom through the View menu, as it does alignment and lists.
         StandardButton zoomOutButton = ToolbarText("-", "Zoom out (Ctrl+minus)", IconButtonExtent, () => _zoomControls!.Step(WriterZoomStep.Out));
         StandardButton zoomInButton = ToolbarText("+", "Zoom in (Ctrl+plus)", IconButtonExtent, () => _zoomControls!.Step(WriterZoomStep.In));
-        StandardComboBox zoomPicker = _zoomControls!.CreatePicker(_compactMode);
 
         toolbar.AddChild(newButton);
         toolbar.AddChild(openButton);
@@ -1180,10 +1188,8 @@ internal sealed class WriterApp : IDisposable
         if (!_compactMode)
         {
             toolbar.AddChild(redoButton);
-            toolbar.AddChild(zoomOutButton);
-            toolbar.AddChild(zoomPicker);
-            toolbar.AddChild(zoomInButton);
-            toolbar.AddChild(fontButton);
+            _zoomControls!.AddTo(toolbar, zoomOutButton, zoomInButton, _compactMode);
+            _fonts.AddTo(toolbar);
         }
         toolbar.AddChild(boldButton);
         toolbar.AddChild(italicButton);
@@ -1210,13 +1216,11 @@ internal sealed class WriterApp : IDisposable
         toolbar.SetBreakBefore(undoButton, UiToolbarBreak.Gap);
         if (_compactMode)
         {
-            // The compact bar has no Font button, so the character group has to open at B.
+            // The compact bar has no boxes for the font, so the character group has to open at B.
             toolbar.SetBreakBefore(boldButton, UiToolbarBreak.Gap);
         }
         else
         {
-            toolbar.SetBreakBefore(zoomOutButton, UiToolbarBreak.Gap);
-            toolbar.SetBreakBefore(fontButton, UiToolbarBreak.Gap);
             toolbar.SetBreakBefore(leftButton, UiToolbarBreak.Gap);
             toolbar.SetBreakBefore(bulletsButton, UiToolbarBreak.Gap);
             toolbar.SetBreakBefore(indentButton, UiToolbarBreak.Gap);
@@ -1751,6 +1755,13 @@ internal sealed class WriterApp : IDisposable
     private void ShowLinkEditor() =>
         WriterFormattingDialog.ShowLink(_rootWindow, _host.ViewportSize, _editor, _openUrl ?? WriterAbout.OpenDesktopUrl);
 
+    /// <summary>Opens the font or the size on the toolbar. A phone's has neither, and the dialog has both.</summary>
+    private void OpenFontBox(WriterValueBox box)
+    {
+        if (!_fonts.Open(box) && !box.IsOpen)
+            ShowFontDialog();
+    }
+
     private void ShowFontDialog()
     {
         if (!_editor.GetCommandState(RichEditCommand.SetFont).IsEnabled)
@@ -1763,7 +1774,7 @@ internal sealed class WriterApp : IDisposable
         var dialog = new StandardFontDialog
         {
             PreferredSize = FontDialogPreferredSize,
-            SelectedFont = CurrentEditorFont(),
+            SelectedFont = WriterFonts.At(_editor),
             Underline = _editor.GetCommandState(RichEditCommand.Underline).IsToggled,
             Strikethrough = _editor.GetCommandState(RichEditCommand.Strikethrough).IsToggled,
             SampleText = "Broiler Writer font preview",
@@ -1959,31 +1970,6 @@ internal sealed class WriterApp : IDisposable
     {
         FocusEditor();
         WriterAbout.Show(_rootWindow, _host.ViewportSize, typeof(WriterApp).Assembly, _openUrl);
-    }
-
-    /// <summary>
-    /// The caret's font as the font dialog should show it: size in <b>points</b>.
-    /// </summary>
-    /// <remarks>
-    /// A font dialog shows points, because that is the number a person means when
-    /// they say twelve, and it is the number the document stores. The editor
-    /// measures in its own device-independent pixels, so the caret's fallback is
-    /// converted and the document's own size is used as it stands. This used to
-    /// hand the dialog whichever number came first, so the size a user saw for a
-    /// twelve-point document depended on whether that document had said anything.
-    /// </remarks>
-    private BFontStyle CurrentEditorFont()
-    {
-        InlineStyle style = _editor.CaretInlineStyle;
-        return _editor.Font with
-        {
-            FamilyName = string.IsNullOrWhiteSpace(style.FontFamily) ? _editor.Font.FamilyName : style.FontFamily,
-            Size = style.FontSize is > 0
-                ? style.FontSize.Value
-                : BFontStyle.PixelsToPoints(_editor.Font.Size),
-            Weight = style.Bold ? BFontWeight.Bold : _editor.Font.Weight,
-            Slant = style.Italic ? BFontSlant.Italic : _editor.Font.Slant,
-        };
     }
 
     private BRect GetDialogPlacement()
@@ -2464,7 +2450,7 @@ internal sealed class WriterApp : IDisposable
     /// </summary>
     private bool AcceptsShortcuts =>
         !IsDialogOpen && !_menu.IsOpen &&
-        _editor.CompositionText.Length == 0 && _formatCodesView.CompositionText.Length == 0 && !_searching.Bar.IsComposing;
+        _editor.CompositionText.Length == 0 && _formatCodesView.CompositionText.Length == 0 && !_searching.Bar.IsComposing && !_fonts.IsComposing;
 
     /// <summary>
     /// Runs the command a shortcut names, through the dispatcher the menu uses, once for each time
@@ -2485,9 +2471,10 @@ internal sealed class WriterApp : IDisposable
             return false;
         }
 
-        // What the keys would do to a paragraph is not meant for it while somebody types what to find.
+        // What the keys would do to a paragraph is not meant for it while somebody types what to find, or a size.
         if (WriterShortcuts.PressedBy(input) is not { } shortcut || !AcceptsShortcuts ||
-            _searching.Bar.HasFocus && shortcut.CommandName.StartsWith("paragraph.", StringComparison.Ordinal))
+            (_searching.Bar.HasFocus || _session.FocusedElement is StandardEdit) &&
+                shortcut.CommandName.StartsWith("paragraph.", StringComparison.Ordinal))
         {
             _heldShortcut = null;
             return false;
@@ -2579,11 +2566,9 @@ internal sealed class WriterApp : IDisposable
                 item.IsChecked = state.IsToggled;
         }
 
-        bool fontEnabled = _editor.GetCommandState(RichEditCommand.SetFont).IsEnabled;
         if (_fontMenuItem is not null)
-            _fontMenuItem.IsEnabled = fontEnabled;
-        if (_fontToolbarButton is not null)
-            _fontToolbarButton.IsEnabled = fontEnabled;
+            _fontMenuItem.IsEnabled = _editor.GetCommandState(RichEditCommand.SetFont).IsEnabled;
+        _fonts.Refresh(WriterFormatting.Of(_editor));
 
         foreach ((StandardButton button, RichEditCommand command) in _toolbarActionButtons)
             button.IsEnabled = _editor.GetCommandState(command).IsEnabled;
@@ -2749,6 +2734,7 @@ internal sealed class WriterApp : IDisposable
 
         private readonly StandardMenu _menu;
         private readonly StandardToolbar _toolbar;
+        private readonly WriterZoomControls _zoomControls;
         private readonly WriterProblemBar _problemBar;
         private readonly WriterSearchBar _searchBar;
         private readonly UiElement _editor;
@@ -2761,6 +2747,7 @@ internal sealed class WriterApp : IDisposable
         public WriterContent(
             StandardMenu menu,
             StandardToolbar toolbar,
+            WriterZoomControls zoomControls,
             WriterProblemBar problemBar,
             WriterSearchBar searchBar,
             UiElement editor,
@@ -2771,6 +2758,7 @@ internal sealed class WriterApp : IDisposable
         {
             _menu = menu;
             _toolbar = toolbar;
+            _zoomControls = zoomControls;
             _problemBar = problemBar;
             _searchBar = searchBar;
             _editor = editor;
@@ -2822,6 +2810,7 @@ internal sealed class WriterApp : IDisposable
             double contentWidth = Math.Max(0, width - (Margin * 2));
 
             _menu.Measure(new BSize(width, _menu.MenuBarHeight));
+            _zoomControls.MakeRoomOn(_toolbar, width);
             _toolbar.Measure(new BSize(width, _toolbar.PreferredSize.Height));
             _problemBar.Measure(new BSize(width, height));
             _searchBar.Measure(new BSize(width, height));

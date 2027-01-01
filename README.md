@@ -189,8 +189,18 @@ lays every run out through DirectWrite.
 
 ## Toolbar
 
-The toolbar is wider than the window every head opens, and it does not wrap. What does not fit
-moves into a drop-down behind a `»` chevron at its end rather than being drawn past the edge
+The boxes for the font and its size say what the caret or everything selected has in common, and
+**Mixed** where that differs. Press one, or **Ctrl+Shift+F** and **Ctrl+Shift+P**, and type: the
+beginning of a font's name is enough, and a size can be any from 1 to 512 points, to half a point
+because a document file holds no finer ones. **Enter** and **Tab** apply it to the selection, or to
+what is typed next, and change nothing else about it. **Escape** and a click anywhere else give it up.
+**Format → Font** has the whole dialog, which is also what the compact Android toolbar leads to. Text
+that states neither font nor size has the document's own, and that is what the boxes, the dialog, the
+pages and the continuous view all go by.
+
+The window a head opens has room for the whole toolbar. A narrower one does not, and the toolbar does
+not wrap. First the two buttons that step the zoom leave it, because the picker beside them has every
+level. What still does not fit moves into a drop-down behind a `»` chevron at its end rather than being drawn past the edge
 and clipped away — `StandardToolbar` overflows by default now (`UiToolbarOverflow.Menu`), and
 `UiToolbarOverflow.Clip` is the old behaviour for a host that guarantees its own width.
 
@@ -198,7 +208,7 @@ Everything from the first item that does not fit onward moves, so the order in t
 is the order on the bar, and the drop-down flows into columns rather than growing taller than
 the window. Arrowing along the bar still reaches every item it holds: focus landing on an
 overflowed one brings the drop-down with it. A control with a list of its own — the zoom
-picker — works from inside the drop-down as it does on the bar.
+picker, the font and its size — works from inside the drop-down as it does on the bar.
 
 ## Zoom
 
@@ -271,14 +281,15 @@ paused.
 | **Ctrl+F**, **Ctrl+H** | Find, Replace |
 | **F3**, **Shift+F3** | The next result, the one before |
 | **Ctrl+B**, **Ctrl+I**, **Ctrl+U** | Bold, Italic, Underline |
+| **Ctrl+Shift+F**, **Ctrl+Shift+P** | Type a font, a size |
 | **Ctrl+L**, **Ctrl+E**, **Ctrl+R**, **Ctrl+J** | Align left, centre, right, justify |
 | **Ctrl+plus**, **Ctrl+minus**, **Ctrl+0** | Zoom in, out, back to 100% |
 | **F6**, **Shift+F6** | Move between the document, the Formatting Codes, the menu, a message and the search |
 | **Ctrl+Shift+F3** | Show or hide the Formatting Codes |
 
 `WriterShortcuts` is the one table behind the menu, the tooltips and the key handler, so a key that
-is named is a key that is answered. In the browser **Ctrl+N**, **Ctrl+P** and the alignment keys are
-the browser's own.
+is named is a key that is answered. In the browser **Ctrl+N**, **Ctrl+P**, **Ctrl+Shift+P** and the
+alignment keys are the browser's own.
 
 ## Accessibility
 

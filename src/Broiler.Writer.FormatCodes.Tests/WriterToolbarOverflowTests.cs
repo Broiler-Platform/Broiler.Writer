@@ -28,16 +28,16 @@ public sealed class WriterToolbarOverflowTests
 
     /// <summary>
     /// Narrow enough that the last group overflows. Chosen by reading the bar's own DesiredSize
-    /// (896) rather than guessed at, and left a wide margin below it so a future icon a few pixels
+    /// (1041) rather than guessed at, and left a wide margin below it so a future icon a few pixels
     /// wider does not silently stop this from overflowing.
     /// </summary>
     private const double NarrowWidth = 800;
 
     /// <summary>
-    /// Narrower still: enough that the zoom picker itself lands in the drop-down. The picker is
-    /// the eighth control on the bar, so most of it has to overflow before the picker does.
+    /// Narrower still: enough that the zoom picker itself lands in the drop-down. Its two steps are
+    /// off the bar by then, and only the file actions and undo are in front of it.
     /// </summary>
-    private const double PickerOverflowWidth = 340;
+    private const double PickerOverflowWidth = 300;
 
     [Fact]
     public void The_Bar_Overflows_Rather_Than_Clipping()

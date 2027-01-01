@@ -5,10 +5,13 @@ using System.Linq;
 using Broiler.Graphics.Geometry;
 using Broiler.Graphics.Text;
 using Broiler.UI;
+using Broiler.UI.Button.Standard;
 using Broiler.UI.ComboBox;
 using Broiler.UI.ComboBox.Standard;
 using Broiler.UI.Menu;
 using Broiler.UI.Standard;
+using Broiler.UI.Toolbar;
+using Broiler.UI.Toolbar.Standard;
 
 namespace Broiler.Writer;
 
@@ -38,6 +41,7 @@ internal sealed class WriterZoomControls
     private readonly List<(UiMenuItem Item, WriterZoomFit Fit)> _fitItems = [];
     private UiMenuItem? _ladder;
     private StandardComboBox? _picker;
+    private StandardButton[] _steps = [];
     private bool _refreshing;
 
     /// <param name="pages">The surface the document is read on.</param>
@@ -100,7 +104,7 @@ internal sealed class WriterZoomControls
     /// The toolbar's picker. It shows what the document is read at and drops down every other choice,
     /// which makes it the one control that answers "what am I looking at" without opening a menu.
     /// </summary>
-    public StandardComboBox CreatePicker(bool compactMode)
+    private StandardComboBox CreatePicker(bool compactMode)
     {
         _picker = new StandardComboBox
         {
@@ -129,6 +133,40 @@ internal sealed class WriterZoomControls
         };
         Refresh();
         return _picker;
+    }
+
+    /// <summary>Puts the picker on a toolbar between two buttons that go a step down and up, as a group.</summary>
+    public void AddTo(StandardToolbar toolbar, StandardButton zoomOut, StandardButton zoomIn, bool compactMode)
+    {
+        _steps = [zoomOut, zoomIn];
+        toolbar.AddChild(zoomOut);
+        toolbar.AddChild(CreatePicker(compactMode));
+        toolbar.AddChild(zoomIn);
+        toolbar.SetBreakBefore(zoomOut, UiToolbarBreak.Gap);
+    }
+
+    /// <summary>
+    /// Takes the two steps off a toolbar that is too narrow for everything on it. The picker beside them
+    /// has all of the levels, and what they make room for would be behind the chevron otherwise.
+    /// </summary>
+    public void MakeRoomOn(StandardToolbar toolbar, double width)
+    {
+        if (_steps.Length == 0 || _picker is null)
+            return;
+
+        bool areShown = _steps[0].Visibility == UiVisibility.Visible;
+        double wanted = toolbar.Measure(new BSize(double.PositiveInfinity, double.PositiveInfinity)).Width;
+        if (!areShown)
+            wanted += _steps.Sum(step => step.PreferredSize.Width + toolbar.Spacing);
+        bool show = wanted <= width;
+        if (show == areShown)
+            return;
+
+        foreach (UiElement step in _steps)
+            step.Visibility = show ? UiVisibility.Visible : UiVisibility.Collapsed;
+
+        // The gap in front of the group stays where it is, whoever comes first in it.
+        toolbar.SetBreakBefore(_picker, show ? UiToolbarBreak.None : UiToolbarBreak.Gap);
     }
 
     public void Step(WriterZoomStep step) => Set(WriterZoom.Apply(_pages.Zoom, step));

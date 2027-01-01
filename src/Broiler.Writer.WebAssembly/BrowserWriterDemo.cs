@@ -92,6 +92,7 @@ internal sealed partial class BrowserWriterDemo : IDisposable
     private readonly WriterFormatCodesHeader _paneHeader;
     private readonly WriterWorkspaceKeeper _workspace;
     private readonly WriterSearchControls _searching;
+    private readonly WriterFontControls _fonts;
     private readonly WriterStatusBar _statusBar;
     private readonly WriterTextFocus _textFocus;
     private string _documentName = UntitledDocumentName;
@@ -127,7 +128,6 @@ internal sealed partial class BrowserWriterDemo : IDisposable
     private WriterZoomControls? _zoomControls;
     private UiMenuItem? _fontMenuItem;
     private UiMenuItem? _formatCodesMenuItem;
-    private StandardButton? _fontToolbarButton;
     private string _currentDocumentName = "Untitled document";
     private bool _hasSavedName;
     private string _lastAction = "Ready";
@@ -237,6 +237,13 @@ internal sealed partial class BrowserWriterDemo : IDisposable
                 ToggleFormattingCodes();
         }, () => _textFocus!.Return());
 
+        // Ctrl+Shift+P opens a private window in one browser and prints in another.
+        _fonts = new WriterFontControls(_session, _editor, IconButtonExtent, takesKeys: false, () => _textFocus!.Return(), done =>
+        {
+            _lastAction = done;
+            RefreshUi();
+        });
+
         _menu = CreateMenu();
         _toolbar = CreateToolbar();
         // The document's name is the page title now, where a browser expects to find it, so the
@@ -272,6 +279,7 @@ internal sealed partial class BrowserWriterDemo : IDisposable
         _content = new WriterContent(
             _menu,
             _toolbar,
+            _zoomControls!,
             _searching.Bar,
             _pageEditor,
             _formatCodesSplitter,
@@ -291,8 +299,10 @@ internal sealed partial class BrowserWriterDemo : IDisposable
         FocusEditor();
 
         _editor.SelectionChanged += (_, _) => RefreshUi();
+        WriterFonts.FollowDocument(_editor);
         _editor.DocumentChanged += (_, _) =>
         {
+            WriterFonts.FollowDocument(_editor);
             MarkModified();
             RefreshUi();
         };
@@ -441,7 +451,14 @@ internal sealed partial class BrowserWriterDemo : IDisposable
                 if (StringComparer.OrdinalIgnoreCase.Equals(keyName, "S")) { if ((modifierState & KeyboardModifierState.Shift) != 0) SaveDocumentAs(); else SaveDocument(); return; }
                 if (StringComparer.OrdinalIgnoreCase.Equals(keyName, "O")) { RequestOpenDocument(); return; }
                 if (StringComparer.OrdinalIgnoreCase.Equals(keyName, "N")) { NewDocument(); return; }
-                if (StringComparer.OrdinalIgnoreCase.Equals(keyName, "F")) { _searching.Open(replace: false); return; }
+                if (StringComparer.OrdinalIgnoreCase.Equals(keyName, "F"))
+                {
+                    if ((modifierState & KeyboardModifierState.Shift) != 0)
+                        _fonts.Open(_fonts.Family);
+                    else
+                        _searching.Open(replace: false);
+                    return;
+                }
                 if (StringComparer.OrdinalIgnoreCase.Equals(keyName, "H")) { _searching.Open(replace: true); return; }
             }
 
@@ -798,11 +815,7 @@ internal sealed partial class BrowserWriterDemo : IDisposable
         StandardButton undoButton = ToolbarCommand("Undo", "Undo (Ctrl+Z)", RichEditCommand.Undo, WriterIcons.Undo);
         StandardButton redoButton = ToolbarCommand("Redo", "Redo (Ctrl+Y)", RichEditCommand.Redo, WriterIcons.Redo);
 
-        // Font and the zoom level keep their words: a typeface name and a percentage are values,
-        // not commands, and no picture states either of them. B, I, U and S stay letters for the
-        // same reason in reverse - a letterform is the one icon a font draws better than geometry.
-        StandardButton fontButton = ToolbarText("Font...", "Font...", 62, ShowFontDialog);
-        _fontToolbarButton = fontButton;
+        // B, I, U and S stay letters. A letterform is the one icon a font draws better than geometry.
         StandardToggleButton boldButton = ToolbarToggle("B", "Bold (Ctrl+B)", RichEditCommand.Bold, BFontWeight.Bold);
         StandardToggleButton italicButton = ToolbarToggle("I", "Italic (Ctrl+I)", RichEditCommand.Italic, BFontWeight.Normal, BFontSlant.Italic);
         StandardToggleButton underlineButton = ToolbarToggle("U", "Underline (Ctrl+U)", RichEditCommand.Underline, BFontWeight.Normal);
@@ -821,7 +834,6 @@ internal sealed partial class BrowserWriterDemo : IDisposable
         // one the user never sees.
         StandardButton zoomOutButton = ToolbarText("-", "Zoom out (Ctrl+minus)", IconButtonExtent, () => _zoomControls!.Step(WriterZoomStep.Out));
         StandardButton zoomInButton = ToolbarText("+", "Zoom in (Ctrl+plus)", IconButtonExtent, () => _zoomControls!.Step(WriterZoomStep.In));
-        StandardComboBox zoomPicker = _zoomControls!.CreatePicker(compactMode: false);
 
         toolbar.AddChild(newButton);
         toolbar.AddChild(openButton);
@@ -829,10 +841,8 @@ internal sealed partial class BrowserWriterDemo : IDisposable
         toolbar.AddChild(saveAsButton);
         toolbar.AddChild(undoButton);
         toolbar.AddChild(redoButton);
-        toolbar.AddChild(zoomOutButton);
-        toolbar.AddChild(zoomPicker);
-        toolbar.AddChild(zoomInButton);
-        toolbar.AddChild(fontButton);
+        _zoomControls!.AddTo(toolbar, zoomOutButton, zoomInButton, compactMode: false);
+        _fonts.AddTo(toolbar);
         toolbar.AddChild(boldButton);
         toolbar.AddChild(italicButton);
         toolbar.AddChild(underlineButton);
@@ -848,8 +858,6 @@ internal sealed partial class BrowserWriterDemo : IDisposable
 
         // File | history | zoom | character | paragraph | lists | indent, all gaps and no rules.
         toolbar.SetBreakBefore(undoButton, UiToolbarBreak.Gap);
-        toolbar.SetBreakBefore(zoomOutButton, UiToolbarBreak.Gap);
-        toolbar.SetBreakBefore(fontButton, UiToolbarBreak.Gap);
         toolbar.SetBreakBefore(leftButton, UiToolbarBreak.Gap);
         toolbar.SetBreakBefore(bulletsButton, UiToolbarBreak.Gap);
         toolbar.SetBreakBefore(indentButton, UiToolbarBreak.Gap);
@@ -1288,7 +1296,7 @@ internal sealed partial class BrowserWriterDemo : IDisposable
         {
             CanClose = false,
             PreferredSize = FontDialogPreferredSize,
-            SelectedFont = CurrentEditorFont(),
+            SelectedFont = WriterFonts.At(_editor),
             Underline = _editor.GetCommandState(RichEditCommand.Underline).IsToggled,
             Strikethrough = _editor.GetCommandState(RichEditCommand.Strikethrough).IsToggled,
             SampleText = "Broiler Writer font preview",
@@ -1335,22 +1343,6 @@ internal sealed partial class BrowserWriterDemo : IDisposable
             return false;
 
         return _editor.ExecuteCommand(command);
-    }
-
-    private BFontStyle CurrentEditorFont()
-    {
-        InlineStyle style = _editor.CaretInlineStyle;
-        return _editor.Font with
-        {
-            FamilyName = string.IsNullOrWhiteSpace(style.FontFamily) ? _editor.Font.FamilyName : style.FontFamily,
-            // Points, because that is what a font dialog shows and what the
-            // document stores; the editor's own fallback is in its units.
-            Size = style.FontSize is > 0
-                ? style.FontSize.Value
-                : BFontStyle.PixelsToPoints(_editor.Font.Size),
-            Weight = style.Bold ? BFontWeight.Bold : _editor.Font.Weight,
-            Slant = style.Italic ? BFontSlant.Italic : _editor.Font.Slant,
-        };
     }
 
     private BRect GetFontDialogPlacement()
@@ -1538,11 +1530,9 @@ internal sealed partial class BrowserWriterDemo : IDisposable
                 item.IsChecked = state.IsToggled;
         }
 
-        bool fontEnabled = _editor.GetCommandState(RichEditCommand.SetFont).IsEnabled;
         if (_fontMenuItem is not null)
-            _fontMenuItem.IsEnabled = fontEnabled;
-        if (_fontToolbarButton is not null)
-            _fontToolbarButton.IsEnabled = fontEnabled;
+            _fontMenuItem.IsEnabled = _editor.GetCommandState(RichEditCommand.SetFont).IsEnabled;
+        _fonts.Refresh(WriterFormatting.Of(_editor));
 
         foreach ((StandardButton button, RichEditCommand command) in _toolbarActionButtons)
             button.IsEnabled = _editor.GetCommandState(command).IsEnabled;
@@ -1701,6 +1691,7 @@ internal sealed partial class BrowserWriterDemo : IDisposable
 
         private readonly StandardMenu _menu;
         private readonly StandardToolbar _toolbar;
+        private readonly WriterZoomControls _zoomControls;
         private readonly WriterSearchBar _searchBar;
         private readonly UiElement _editor;
         private readonly StandardSplitter _formatCodesSplitter;
@@ -1712,6 +1703,7 @@ internal sealed partial class BrowserWriterDemo : IDisposable
         public WriterContent(
             StandardMenu menu,
             StandardToolbar toolbar,
+            WriterZoomControls zoomControls,
             WriterSearchBar searchBar,
             UiElement editor,
             StandardSplitter formatCodesSplitter,
@@ -1721,6 +1713,7 @@ internal sealed partial class BrowserWriterDemo : IDisposable
         {
             _menu = menu;
             _toolbar = toolbar;
+            _zoomControls = zoomControls;
             _searchBar = searchBar;
             _editor = editor;
             _formatCodesSplitter = formatCodesSplitter;
@@ -1770,6 +1763,7 @@ internal sealed partial class BrowserWriterDemo : IDisposable
             double contentWidth = Math.Max(0, width - (Margin * 2));
 
             _menu.Measure(new BSize(width, _menu.MenuBarHeight));
+            _zoomControls.MakeRoomOn(_toolbar, width);
             _toolbar.Measure(new BSize(width, ToolbarHeight));
             _searchBar.Measure(new BSize(width, height));
             _editor.Measure(new BSize(contentWidth, Math.Max(240, height - ChromeHeight())));

@@ -1,0 +1,107 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using Broiler.Documents.Model;
+using Broiler.Graphics.Text;
+using Broiler.UI.FontDialog.Standard;
+using Broiler.UI.RichEdit;
+using Broiler.UI.RichEdit.Standard;
+
+namespace Broiler.Writer;
+
+/// <summary>
+/// The fonts and the sizes there are to choose from, what somebody means who types one, and what text has
+/// that states neither.
+/// </summary>
+internal static class WriterFonts
+{
+    /// <summary>The smallest and the largest size in points, which are the editor's and the Font dialog's.</summary>
+    public const double SmallestSize = 1;
+
+    public const double LargestSize = 512;
+
+    /// <summary>The font of a document that names none.</summary>
+    private const string DefaultFamily = "Segoe UI";
+
+    private static readonly double[] UsualSizes = [8, 9, 10, 11, 12, 14, 16, 18, 20, 22, 24, 26, 28, 36, 48, 72];
+
+    private static IReadOnlyList<string>? _families;
+
+    /// <summary>
+    /// The font of a style. The pages and the printer go by the document where a style names none, so
+    /// that is what is said of it too.
+    /// </summary>
+    public static string FamilyOf(RichTextDocument document, InlineStyle style) =>
+        !string.IsNullOrWhiteSpace(style.FontFamily) ? style.FontFamily : document.StyleDefaults.FontFamily ?? DefaultFamily;
+
+    /// <summary>The size of a style in points, or the document's where it states none.</summary>
+    public static double SizeOf(RichTextDocument document, InlineStyle style) =>
+        style.FontSize is > 0 ? style.FontSize.Value : document.StyleDefaults.FontSizePoints;
+
+    /// <summary>The font at the caret, as a font dialog takes it: with its size in points.</summary>
+    public static BFontStyle At(UiRichEdit editor)
+    {
+        InlineStyle style = editor.CaretInlineStyle;
+        return new BFontStyle(FamilyOf(editor.Document, style), SizeOf(editor.Document, style),
+            style.Bold ? BFontWeight.Bold : BFontWeight.Normal, style.Italic ? BFontSlant.Italic : BFontSlant.Normal);
+    }
+
+    /// <summary>
+    /// Shows text that states no font and no size in the document's own, as the pages do. Without that, the
+    /// continuous view had a size of its own for it, and choosing 12 for text said to be 12 changed it.
+    /// </summary>
+    public static void FollowDocument(StandardRichEdit editor)
+    {
+        RichTextDocument document = editor.Document;
+        var font = new BFontStyle(FamilyOf(document, InlineStyle.Default),
+            BFontStyle.PointsToPixels(SizeOf(document, InlineStyle.Default)));
+        if (editor.Font != font)
+            editor.Font = font;
+    }
+
+    public static string DescribeSize(double points) => points.ToString("0.##", CultureInfo.InvariantCulture);
+
+    /// <summary>The fonts of the Font dialog, and <paramref name="current"/> if it is not one of them.</summary>
+    public static IReadOnlyList<string> Families(string? current)
+    {
+        if (_families is null)
+        {
+            using var dialog = new StandardFontDialog();
+            _families = [.. dialog.FontFamilies];
+        }
+
+        return current is null || _families.Contains(current, StringComparer.OrdinalIgnoreCase) ? _families
+            : [current, .. _families];
+    }
+
+    /// <summary>The usual sizes, with <paramref name="current"/> in its place among them if it is not one.</summary>
+    public static IReadOnlyList<string> Sizes(double? current) =>
+        [.. UsualSizes.Concat(current is { } own ? [own] : []).Distinct().Order().Select(DescribeSize)];
+
+    /// <summary>The font somebody means: the one of that name, or else the first that begins like that. Null for none.</summary>
+    public static string? ReadFamily(string typed, IReadOnlyList<string> families)
+    {
+        typed = typed.Trim();
+        return typed.Length == 0 ? null
+            : families.FirstOrDefault(family => family.Equals(typed, StringComparison.OrdinalIgnoreCase)) ??
+                families.FirstOrDefault(family => family.StartsWith(typed, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>
+    /// The size somebody means, with a point or a comma in it and "pt" behind it or not. Null when it is no
+    /// number or none there can be.
+    /// </summary>
+    /// <remarks>
+    /// It comes to half a point, because a document file has no finer ones. 10.3 would be 10.5 when the file
+    /// is opened again, so it is 10.5 from the beginning.
+    /// </remarks>
+    public static double? ReadSize(string typed)
+    {
+        typed = typed.Trim();
+        if (typed.EndsWith("pt", StringComparison.OrdinalIgnoreCase))
+            typed = typed[..^2].TrimEnd();
+        return double.TryParse(typed.Replace(',', '.'), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out double size) &&
+            size is >= SmallestSize and <= LargestSize ? Math.Round(size * 2, MidpointRounding.AwayFromZero) / 2 : null;
+    }
+}

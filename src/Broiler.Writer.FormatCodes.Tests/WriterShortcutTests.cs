@@ -274,7 +274,9 @@ public sealed class WriterShortcutTests
 
         foreach (WriterShortcut shortcut in WriterShortcuts.All)
         {
-            Assert.Equal(shortcut.Gesture, Assert.Single(items, item => item.CommandName == shortcut.CommandName).Accelerator);
+            // The font and its size are boxes on the bar, and the menu has the dialog instead.
+            if (shortcut != WriterShortcuts.FontFamily && shortcut != WriterShortcuts.FontSize)
+                Assert.Equal(shortcut.Gesture, Assert.Single(items, item => item.CommandName == shortcut.CommandName).Accelerator);
 
             // The search has a strip of its own and no button on the bar.
             if (shortcut != WriterShortcuts.Find && shortcut != WriterShortcuts.Replace)

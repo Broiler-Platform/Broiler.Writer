@@ -62,6 +62,7 @@ Fixed along the way, each with a test unless it says otherwise:
 - "Clear language" was cut at every size, and so were two instructions that list what may be typed.
 - The Formatting Codes of a long document were written into the window from another thread. On Android that thread also asked for the next frame, which fails there and would leave the window without any. Found by reading, and not tried on a device.
 - The tooltips of the alignment buttons named keys that nothing answered.
+- The Font dialog gave 12.75 points for text that states no size. It is printed in 12, and the continuous view had drawn it in 12.75.
 - The browser shell had the same faults in its own copy of the code. They were checked in Chromium and have no automated test.
 
 Still open:
@@ -75,6 +76,7 @@ Still open:
 | With an on-screen keyboard over half of a phone, the longest forms are squeezed until their labels are cut. They need to scroll. | 6.6 |
 | Broiler.UI's Page setup form has rows of one height and cuts a label at 360 pixels. Its file picker leaves 46 pixels for the name there, and at 651 cuts the line that says what to do. | Broiler.UI, 6.6 |
 | On Linux the picker lists every mounted file system, all of them as "File system". | Broiler.UI |
+| A document file does not say what text was written in that names no font. It comes back in Calibri 11 from DOCX, in Times New Roman from DOC and in Liberation Serif from ODT. Text whose font and size were chosen comes back as it was. | Broiler.Documents |
 
 ## Behavior that was already right
 

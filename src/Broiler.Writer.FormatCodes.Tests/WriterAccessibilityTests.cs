@@ -29,7 +29,7 @@ public sealed class WriterAccessibilityTests
         session.App.RenderFrame();
 
         AssertNamed(session.App.Session.Roots[0], "the window");
-        Assert.Equal(["New document", "Open", "Save", "Save as", "Undo", "Redo", "Zoom out", "Zoom: 100%", "Zoom in", "Font",
+        Assert.Equal(["New document", "Open", "Save", "Save as", "Undo", "Redo", "Zoom out", "Zoom: 100%", "Zoom in", "Font: Segoe UI", "Font size: 12",
             "Bold", "Italic", "Underline", "Strikethrough", "Clear formatting",
             "Align left", "Align center", "Align right", "Justify", "Bullet list", "Numbered list", "Indent", "Outdent"],
             session.App.Toolbar.Children.Select(child => child.GetSemanticNode().Name));
@@ -194,7 +194,7 @@ public sealed class WriterAccessibilityTests
     private static void AssertNamed(UiElement root, string where)
     {
         UiElement[] controls = [.. WriterSession.Visible([root]).Where(element => !element.IsHiddenFromAccessibility &&
-            element is UiButton or UiComboBox or UiEdit or UiListView or UiSpinBox or UiMenu or IUiTextEditor &&
+            element is UiButton or UiComboBox or UiEdit or UiListView or UiSpinBox or UiMenu or IUiTextEditor or WriterValueBox &&
             !element.IsHiddenFromAccessibility)];
         Assert.NotEmpty(controls);
         Assert.All(controls, control =>
