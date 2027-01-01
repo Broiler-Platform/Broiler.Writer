@@ -349,7 +349,7 @@ internal static partial class WriterPageLayout
                 embedded ? WriterQuietButton.Create(text, text, text, 0, click) : Button(text, click);
             _body = body;
             _snapshot = body.Document;
-            _pageGeometry = new WriterPageLineIndex(pages, _snapshot);
+            _pageGeometry = new WriterPageLineIndex(pages, _snapshot, fontFamily);
             _fontFamily = fontFamily;
             _reportPageText = reportPageText;
             _embedded = embedded;
@@ -796,7 +796,7 @@ internal static partial class WriterPageLayout
             _pageSelection = selection;
             _pages = updated;
             _stripImages?.Clear();
-            _pageGeometry = new WriterPageLineIndex(updated, _snapshot);
+            _pageGeometry = new WriterPageLineIndex(updated, _snapshot, _fontFamily);
             _caretLine = null;
             _preview.Pages = updated;
             RevealOnPage(selection.Focus);
@@ -1127,20 +1127,30 @@ internal static partial class WriterPageLayout
                             context.RenderList.StrokeRect(bounds, WriterPalette.Accent, 2);
                     }
                 }
-                if (_typing && Session?.FocusedElement == this && context.Host is IUiTextInputHost textHost && !caret.IsEmpty)
+                if (!publishedCaret && !caret.IsEmpty && PublishCaret(context.Host,
+                    new BRect(paper.Left + caret.Left * x, paper.Top + caret.Top * y, 1, caret.Height * y)) is { } screenCaret)
                 {
-                    var metrics = GetTextEditorMetrics();
-                    var screenCaret = new BRect(paper.Left + caret.Left * x, paper.Top + caret.Top * y, 1, caret.Height * y);
-                    textHost.PublishCaret(new UiTextCaretInfo(this, screenCaret, metrics.SelectionEnd, metrics.SelectionStart,
-                        metrics.SelectionEnd - metrics.SelectionStart, metrics.HasComposingRegion));
                     publishedCaret = true;
                     if (_body is StandardRichEdit { CompositionText.Length: > 0 } composing)
                         PaintComposition(context, paper, screenCaret, composing);
                 }
             }
-            if (_typing && Session?.FocusedElement == this && context.Host is IUiTextInputHost host && !publishedCaret)
-                host.ClearCaret(this);
+            // What is typed goes to the caret also when that has been scrolled out of sight. A phone that is not told of
+            // one takes its keyboard away.
+            if (!publishedCaret)
+                PublishCaret(context.Host, new BRect(viewport.Left, viewport.Top, 1, 0));
             context.RenderList.PopClip();
+        }
+
+        /// <summary>Tells the platform where the caret is while typing goes to this page, and gives the place back if so.</summary>
+        private BRect? PublishCaret(IUiHost host, BRect place)
+        {
+            if (!_typing || Session?.FocusedElement != this || host is not IUiTextInputHost input)
+                return null;
+            var metrics = GetTextEditorMetrics();
+            input.PublishCaret(new UiTextCaretInfo(this, place, metrics.SelectionEnd, metrics.SelectionStart,
+                metrics.SelectionEnd - metrics.SelectionStart, metrics.HasComposingRegion));
+            return place;
         }
 
         private static void PaintComposition(UiRenderContext context, BRect paper, BRect caret, StandardRichEdit editor)

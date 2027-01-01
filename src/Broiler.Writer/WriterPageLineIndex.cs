@@ -10,8 +10,16 @@ using Broiler.UI.RichEdit.Standard;
 namespace Broiler.Writer;
 
 /// <summary>Body lines in page order, with source lookup for one pagination snapshot.</summary>
+/// <remarks>
+/// A page leaves out the spaces and tabs a line ends with, as nobody sees them on paper. In an editor the caret is
+/// behind them after every space that is typed, and there was none until the next letter came. A phone put its
+/// keyboard away each time.
+/// </remarks>
 internal sealed class WriterPageLineIndex : IRichEditGeometry
 {
+    /// <summary>What ends a line and not its paragraph.</summary>
+    private const char LineBreak = '\u2028';
+
     private static int _nextRevision;
     private readonly int _revision = Interlocked.Increment(ref _nextRevision);
     private readonly PaginatedDocument _pages;
@@ -19,11 +27,18 @@ internal sealed class WriterPageLineIndex : IRichEditGeometry
     private readonly List<Line> _lines = [];
     private readonly Dictionary<int, Line[]> _byParagraph;
     private readonly ILookup<int, Line> _byPage;
+    private readonly string _fontFamily;
+    private (Line Line, int Offset, double Width)? _blank;
 
-    internal WriterPageLineIndex(PaginatedDocument pages, RichTextDocument document)
+    /// <param name="fontFamily">The font of text that does not say which one it has.</param>
+    internal WriterPageLineIndex(PaginatedDocument pages, RichTextDocument document, string fontFamily)
     {
         _pages = pages;
         _document = document;
+        _fontFamily = fontFamily;
+#if !BROILER_DOCUMENTS_SOURCE_GEOMETRY
+        (int Paragraph, int End) above = (-1, 0);
+#endif
         for (int pageIndex = 0; pageIndex < pages.PageCount; pageIndex++)
         {
             LayoutPage page = pages.Layout.Pages[pageIndex];
@@ -36,17 +51,20 @@ internal sealed class WriterPageLineIndex : IRichEditGeometry
                 var spans = WriterPageOccurrences.SourceSpans(layout, occurrence);
                 if (spans.Length == 0 && layout.EmptyLineSourceOffset is null)
                     continue;
-                _lines.Add(new Line(_lines.Count, pageIndex, occurrence, spans));
+                _lines.Add(new Line(_lines.Count, pageIndex, layout, occurrence, document.Paragraphs[occurrence.Paragraph], spans));
 #else
                 RichTextParagraph paragraph = document.Paragraphs[occurrence.Paragraph];
                 var pieces = layout.Pieces.Where(piece => piece.Width > 0 && piece.X < occurrence.Bounds.Right)
                     .Select(piece => (Piece: piece, Length: WriterPageOccurrences.SourceLength(paragraph, piece)))
                     .Where(item => item.Length > 0).ToArray();
                 // A line with no known source positions cannot supply a visual caret.
-                if (pieces.Length == 0 && paragraph.Length != 0)
+                int? empty = pieces.Length > 0 ? 0 : EmptyLineStart(paragraph, above.Paragraph == occurrence.Paragraph ? above.End : null);
+                if (empty is not { } start)
                     continue;
-                _lines.Add(new Line(_lines.Count, pageIndex, occurrence, paragraph, pieces,
-                    !page.VerticalWriting && !paragraph.Style.RightToLeft));
+                var line = new Line(_lines.Count, pageIndex, layout, occurrence, paragraph, start, pieces,
+                    !page.VerticalWriting && !paragraph.Style.RightToLeft);
+                _lines.Add(line);
+                above = (occurrence.Paragraph, line.VisibleEnd);
 #endif
             }
         }
@@ -66,12 +84,14 @@ internal sealed class WriterPageLineIndex : IRichEditGeometry
             : WriterPageOccurrences.BodyAt(page, _document, point);
         if (hit is null)
             return null;
-        RichTextPosition position = _document.PositionAt(hit.Paragraph, hit.Offset);
-        int offset = _document.OffsetAt(position);
-        var line = _byPage[fragment].FirstOrDefault(line =>
-            line.Paragraph == hit.Paragraph && line.Bounds == hit.Bounds &&
-            offset >= line.Start && offset <= line.End);
-        return new RichEditTextHit(position, line is null ? null : Id(line));
+        int offset = _document.OffsetAt(_document.PositionAt(hit.Paragraph, hit.Offset));
+        var at = _byPage[fragment].Where(line => line.Paragraph == hit.Paragraph && line.Bounds == hit.Bounds).ToArray();
+        if (at is [{ IsEmpty: true } empty])
+            offset = empty.Start;
+        var line = at.FirstOrDefault(line => offset >= line.Start && offset <= line.End);
+        if (line is not null && offset == line.VisibleEnd)
+            offset = OffsetInBlank(line, point.X);
+        return new RichEditTextHit(_document.PositionAt(hit.Paragraph, offset), line is null ? null : Id(line));
     }
 
     public RichEditLineGeometry? GetLine(RichTextPosition position, RichEditLineId? preferredLine = null, int? preferredFragment = null) =>
@@ -87,10 +107,13 @@ internal sealed class WriterPageLineIndex : IRichEditGeometry
         return index >= 0 && index < _lines.Count ? Describe(_lines[(int)index]) : null;
     }
 
-    public RichTextPosition? GetPositionInLine(RichEditLineId line, double inlineCoordinate) =>
-        ResolveId(line) is { } target
-            ? _document.PositionAt(target.Paragraph, target.OffsetAt(Math.Min(inlineCoordinate, target.Bounds.Right)))
-            : null;
+    public RichTextPosition? GetPositionInLine(RichEditLineId line, double inlineCoordinate)
+    {
+        if (ResolveId(line) is not { } target)
+            return null;
+        int offset = target.OffsetAt(Math.Min(inlineCoordinate, target.Bounds.Right));
+        return _document.PositionAt(target.Paragraph, offset == target.VisibleEnd ? OffsetInBlank(target, inlineCoordinate) : offset);
+    }
 
     public RichEditCaretGeometry? GetCaret(RichTextPosition position, RichEditLineId? preferredLine = null, int? preferredFragment = null) =>
         GetCaret(position, preferredLine, preferredFragment, null);
@@ -100,9 +123,71 @@ internal sealed class WriterPageLineIndex : IRichEditGeometry
     {
         if (ResolveLine(position, preferredLine, preferredFragment) is not { } line)
             return null;
-        BRect bounds = line.CaretBounds(_document.OffsetAt(position), preferredInlineCoordinate);
+        int offset = _document.OffsetAt(position);
+        BRect bounds = offset > line.VisibleEnd
+            ? CaretInBlank(line, offset)
+            : line.CaretBounds(offset, preferredInlineCoordinate);
         return new RichEditCaretGeometry(Id(line), bounds.Height > 0 ? bounds.Left : line.Bounds.Left, bounds);
     }
+
+    /// <summary>The caret behind spaces that a line ends with. They may go on past the margin, and it stays there, as in other word processors.</summary>
+    private BRect CaretInBlank(Line line, int offset)
+    {
+        BRect end = line.CaretBounds(line.VisibleEnd, null);
+        return end.IsEmpty ? end : new BRect(
+            line.IsReversed ? Math.Min(end.Left, Math.Max(end.Left - BlankWidth(line, offset), line.Left))
+                : Math.Max(end.Left, Math.Min(end.Left + BlankWidth(line, offset), line.Right)),
+            end.Top, end.Width, end.Height);
+    }
+
+    /// <summary>Which of the places behind the last letter of a line is the nearest to <paramref name="x"/>.</summary>
+    private int OffsetInBlank(Line line, double x)
+    {
+        if (line.End == line.VisibleEnd || line.CaretBounds(line.VisibleEnd, null) is not { IsEmpty: false } end ||
+            (line.IsReversed ? x >= end.Left : x <= end.Left))
+            return line.VisibleEnd;
+        return Enumerable.Range(line.VisibleEnd, line.End - line.VisibleEnd + 1)
+            .MinBy(offset => offset == line.VisibleEnd ? Math.Abs(x - end.Left) : Math.Abs(x - CaretInBlank(line, offset).Left));
+    }
+
+    /// <summary>
+    /// How much room the spaces and tabs between the last letter of a line and <paramref name="offset"/> take. A letter
+    /// behind them keeps them on the line, so the line is set once more with one, by what sets the page.
+    /// </summary>
+    private double BlankWidth(Line line, int offset)
+    {
+        if (_blank is { } known && known.Line == line && known.Offset == offset)
+            return known.Width;
+
+        RichTextParagraph paragraph = _document.Paragraphs[line.Paragraph];
+        RichTextParagraph text = paragraph.SplitAt(offset).Head.SplitAt(line.Start).Tail;
+        text = text.InsertText(text.Length, line.IsReversed ? "\u05D0" : "i", paragraph.StyleBefore(offset))
+            .WithParagraphStyle(paragraph.Style with { FirstLineIndent = line.Start == 0 ? paragraph.Style.FirstLineIndent : null, DropCap = null });
+        RichTextDocument alone = RichTextDocument.FromParagraphs([text]).WithStyleDefaults(_document.StyleDefaults)
+            .WithPageGeometry((_document.PageGeometry ?? PageGeometry.A4) with { Width = 10_000, ColumnCount = 1 });
+        using PaginatedDocument pages = WriterPageLayout.Paginate(alone, _fontFamily);
+        var set = new WriterPageLineIndex(pages, alone, _fontFamily);
+        double width = set.GetCaret(alone.PositionAt(0, offset - line.Start)) is { Bounds.IsEmpty: false } letter &&
+            set.GetCaret(alone.PositionAt(0, line.VisibleEnd - line.Start)) is { Bounds.IsEmpty: false } last
+            ? Math.Abs(letter.Bounds.Left - last.Bounds.Left) : 0;
+        _blank = (line, offset, width);
+        return width;
+    }
+
+#if !BROILER_DOCUMENTS_SOURCE_GEOMETRY
+    /// <summary>
+    /// Where a line with nothing to see on it is in its paragraph: at the start of it, or behind the break that ended
+    /// the line above, whose last letter is at <paramref name="above"/>. Null where neither explains the line.
+    /// </summary>
+    private static int? EmptyLineStart(RichTextParagraph paragraph, int? above)
+    {
+        int from = above ?? 0;
+        int end = paragraph.Text.IndexOf(LineBreak, from);
+        if (!string.IsNullOrWhiteSpace(paragraph.Text[from..(end < 0 ? paragraph.Length : end)]))
+            return null;
+        return above is null ? 0 : end < 0 ? null : end + 1;
+    }
+#endif
 
     public IEnumerable<BRect> GetSelectionBounds(int fragment, RichTextRange range, BRect clip)
     {
@@ -188,20 +273,45 @@ internal sealed class WriterPageLineIndex : IRichEditGeometry
     }
 
     private sealed class Line(
-        int order, int pageIndex, WriterPageOccurrence occurrence,
+        int order, int pageIndex, LayoutLine layout, WriterPageOccurrence occurrence, RichTextParagraph paragraph,
 #if BROILER_DOCUMENTS_SOURCE_GEOMETRY
         WriterPageOccurrences.SourceSpan[] spans)
 #else
-        RichTextParagraph paragraph, (LayoutPiece Piece, int Length)[] pieces, bool horizontalLtr)
+        int emptyStart, (LayoutPiece Piece, int Length)[] pieces, bool horizontalLtr)
 #endif
     {
+        private int? _end;
+
         internal int Order { get; } = order;
         internal int PageIndex { get; } = pageIndex;
         internal int Paragraph => occurrence.Paragraph;
         internal BRect Bounds => occurrence.Bounds;
+
+        /// <summary>How far to the left the text may go, whether or not it does.</summary>
+        internal double Left => layout.IndentLeft;
+
+        /// <summary>The same to the right.</summary>
+        internal double Right => layout.IndentLeft + layout.IndentWidth;
+
+        /// <summary>The last place on the line, which is behind its spaces where the paragraph or a break ends it.</summary>
+        internal int End => _end ??= FindEnd();
+
+        private int FindEnd()
+        {
+            int end = VisibleEnd;
+            while (end < paragraph.Length && char.IsWhiteSpace(paragraph.Text[end]) && paragraph.Text[end] != LineBreak)
+                end++;
+            // Spaces between two words of which the second is on the next line belong to neither.
+            return end == paragraph.Length || paragraph.Text[end] == LineBreak ? end : VisibleEnd;
+        }
+
 #if BROILER_DOCUMENTS_SOURCE_GEOMETRY
+        internal bool IsEmpty => spans.Length == 0;
+        internal bool IsReversed => paragraph.Style.RightToLeft;
         internal int Start { get; } = spans.Length == 0 ? occurrence.Offset : spans.Min(span => span.Start);
-        internal int End { get; } = spans.Length == 0 ? occurrence.Offset : spans.Max(span => span.End);
+
+        /// <summary>Behind the last letter there is to see.</summary>
+        internal int VisibleEnd { get; } = spans.Length == 0 ? occurrence.Offset : spans.Max(span => span.End);
 
         internal BRect CaretBounds(int offset, double? preferredInlineCoordinate)
         {
@@ -224,8 +334,12 @@ internal sealed class WriterPageLineIndex : IRichEditGeometry
 
         internal int OffsetAt(double x) => WriterPageOccurrences.OffsetAt(spans, x, Start);
 #else
-        internal int Start { get; } = pieces.Length == 0 ? 0 : pieces.Min(item => item.Piece.SourceOffset);
-        internal int End { get; } = pieces.Length == 0 ? 0 : pieces.Max(item => item.Piece.SourceOffset + item.Length);
+        internal bool IsEmpty => pieces.Length == 0;
+        internal bool IsReversed => false;
+        internal int Start { get; } = pieces.Length == 0 ? emptyStart : pieces.Min(item => item.Piece.SourceOffset);
+
+        /// <summary>Behind the last letter there is to see.</summary>
+        internal int VisibleEnd { get; } = pieces.Length == 0 ? emptyStart : pieces.Max(item => item.Piece.SourceOffset + item.Length);
 
         internal BRect CaretBounds(int offset, double? preferredInlineCoordinate)
         {
