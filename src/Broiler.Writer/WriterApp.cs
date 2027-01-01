@@ -1239,10 +1239,11 @@ internal sealed class WriterApp : IDisposable
             PreferredSize = FileDialogPreferredSize,
         };
         dialog.SetFileTypeFilters(_openDocumentFileFilters);
+        WriterTypedPath typed = WriterTypedPath.In(dialog);
         dialog.ResultCompleted += (_, e) =>
         {
             if (e.Result.Kind == UiDialogResultKind.Accepted && !string.IsNullOrWhiteSpace(e.Result.Value))
-                OpenDocument(e.Result.Value);
+                OpenDocument(typed.Or(e.Result.Value));
         };
 
         dialog.ShowOpenModal(_rootWindow, WriterDialogs.Place(dialog, _host.ViewportSize));
@@ -1301,14 +1302,26 @@ internal sealed class WriterApp : IDisposable
         dialog.SetFileTypeFilters(
             _saveDocumentFileFilters,
             GetFileTypeFilterIndex(_saveDocumentFileFilters, extension ?? _currentDocumentPath));
+        WriterTypedPath typed = WriterTypedPath.In(dialog);
         dialog.ResultCompleted += (_, e) =>
         {
             if (e.Result.Kind != UiDialogResultKind.Accepted || string.IsNullOrWhiteSpace(e.Result.Value))
+            {
                 completed(false);
-            else if (ReplacesAnotherFile(e.Result.Value) is { } other)
+                return;
+            }
+
+            string path = typed.Or(e.Result.Value);
+            if (typed.Value is not null && Path.GetDirectoryName(path) is { Length: > 0 } missing && !Directory.Exists(missing))
+            {
+                // A slip of the finger is not a wish for another folder.
+                FailSave("There is no folder " + missing, path, retry: null, () => ShowSaveDialog(static _ => { }, path, Path.GetExtension(path)));
+                completed(false);
+            }
+            else if (ReplacesAnotherFile(path) is { } other)
                 ConfirmReplacing(other, completed);
             else
-                SaveDocumentAs(e.Result.Value, completed);
+                SaveDocumentAs(path, completed);
         };
 
         dialog.ShowSaveModal(_rootWindow, WriterDialogs.Place(dialog, _host.ViewportSize));
@@ -1524,10 +1537,11 @@ internal sealed class WriterApp : IDisposable
             PreferredSize = FileDialogPreferredSize,
         };
         dialog.SetFileTypeFilters(OpenPictureFileFilters);
+        WriterTypedPath typed = WriterTypedPath.In(dialog);
         dialog.ResultCompleted += (_, e) =>
         {
             if (e.Result.Kind == UiDialogResultKind.Accepted && !string.IsNullOrWhiteSpace(e.Result.Value))
-                InsertPicture(e.Result.Value);
+                InsertPicture(typed.Or(e.Result.Value));
         };
 
         dialog.ShowOpenModal(_rootWindow, WriterDialogs.Place(dialog, _host.ViewportSize));
