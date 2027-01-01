@@ -293,11 +293,37 @@ public sealed class WriterZoomTests
         using WriterApp app = CreateApp();
         app.RenderFrame();
 
-        // The Windows head does not fill a wheel event's modifiers in, so Ctrl is
-        // remembered from the key event that pressed it.
+        app.Dispatch(Wheel(1, InputModifiers.Control));
+
+        Assert.Equal(WriterZoom.In(WriterZoom.Default), app.Zoom);
+    }
+
+    [Fact]
+    public void A_Ctrl_Released_Over_Another_Window_Does_Not_Turn_Scrolling_Into_Zooming()
+    {
+        // On Windows, Ctrl+S opens a picker with a window of its own, and Ctrl comes up over there.
+        // The wheel event says whether Ctrl is down, so the Writer asks that and remembers nothing.
+        using WriterApp app = CreateApp();
+        app.RenderFrame();
         app.Dispatch(Key("Control", 0x11, KeyboardModifierState.Control));
+
         app.Dispatch(Wheel(1));
 
+        Assert.Equal(WriterZoom.Default, app.Zoom);
+    }
+
+    [Fact]
+    public void The_Windows_Head_Says_Whether_Ctrl_Is_Down_With_Each_Notch()
+    {
+#pragma warning disable CS0618
+        var windows = new Broiler.UI.Standard.StandardLegacyGraphicsInputAdapter("writer-zoom-windows");
+#pragma warning restore CS0618
+        using WriterApp app = CreateApp();
+        app.RenderFrame();
+
+        app.Dispatch(windows.FromMouseWheel(new(new BPoint(400, 300), 1, default, control: true)));
+        Assert.Equal(WriterZoom.In(WriterZoom.Default), app.Zoom);
+        app.Dispatch(windows.FromMouseWheel(new(new BPoint(400, 300), -1, default)));
         Assert.Equal(WriterZoom.In(WriterZoom.Default), app.Zoom);
     }
 
@@ -449,11 +475,12 @@ public sealed class WriterZoomTests
             MouseButton.Left,
             transition));
 
-    private static UiInputEvent Wheel(double notches) =>
+    private static UiInputEvent Wheel(double notches, InputModifiers modifiers = InputModifiers.None) =>
         UiInputEvent.FromMouseWheel(new MouseWheelEvent(
             Header("writer-zoom-mouse"),
             InputPoint.ClientDeviceIndependentPixels(400, 300),
             MouseButtons.None,
             MouseWheelAxis.Vertical,
-            notches));
+            notches,
+            Modifiers: modifiers));
 }

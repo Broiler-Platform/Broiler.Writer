@@ -198,14 +198,14 @@ internal sealed class WriterHostWindow : Direct2DWindow, IUiHostWindow, IUiWindo
     /// Routes native input into the hosted session. Dispatching can close the dialog — its Cancel
     /// button, or the owner-drawn close button — which disposes the session *and* this window while
     /// the call is still on the stack, so nothing here may assume it is still alive once
-    /// <see cref="UiSession.DispatchInput"/> returns.
+    /// <see cref="WriterWindowInput.Dispatch"/> returns.
     /// </summary>
     private void Dispatch(UiInputEvent input)
     {
         if (_session is null || _session.IsDisposed)
             return;
 
-        if (_session.DispatchInput(input))
+        if (WriterWindowInput.Dispatch(_session, input))
             InvalidateIfAlive();
     }
 

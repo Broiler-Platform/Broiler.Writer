@@ -86,7 +86,12 @@ internal sealed class WriterApp : IDisposable
     private readonly List<(UiMenuItem Item, double Zoom)> _zoomMenuItems = [];
     private StandardComboBox? _zoomCombo;
     private double _zoom = WriterZoom.Default;
-    private bool _isControlHeld;
+
+    /// <summary>
+    /// The shortcut whose key went down and has not come up yet. No head tells the Writer which
+    /// key-downs are a held key repeating, so this is what keeps a held Ctrl+S to one save.
+    /// </summary>
+    private WriterShortcut? _heldShortcut;
     private UiMenuItem? _fontMenuItem;
     private UiMenuItem? _formatCodesMenuItem;
     private StandardButton? _fontToolbarButton;
@@ -110,7 +115,7 @@ internal sealed class WriterApp : IDisposable
     /// every file would be marked modified the instant it finished opening.
     /// </summary>
     private int _replacingDocument;
-    private string _lastDirectory = Environment.CurrentDirectory;
+    private readonly WriterFolders _folders = new();
 
     /// <summary>
     /// The decisions made about this document's pictures. Replaced when a
@@ -440,20 +445,27 @@ internal sealed class WriterApp : IDisposable
 
     public void Dispatch(UiInputEvent input)
     {
-        TrackModifiers(input);
-        if (HandleZoomShortcut(input))
+        input = WriterKeyNames.Normalize(input);
+        if (!IsDialogOpen && HandleZoomShortcut(input))
         {
             _host.RequestInvalidate();
             return;
         }
 
-        if (HandleFormattingCodesShortcut(input))
+        if (AcceptsShortcuts && HandleFormattingCodesShortcut(input))
         {
             _host.RequestInvalidate();
             return;
         }
 
-        if (input.Kind == UiInputEventKind.KeyboardKey &&
+        if (HandleShortcut(input))
+        {
+            UpdateTooltip(input);
+            _host.RequestInvalidate();
+            return;
+        }
+
+        if (input.Kind == UiInputEventKind.KeyboardKey && AcceptsShortcuts &&
             WriterPrintShortcut.IsPrint(input.KeyName, input.NativeKeyCode, input.KeyModifiers, input.KeyTransition == KeyboardKeyTransition.Down))
         {
             ShowPrintDialog();
@@ -463,7 +475,7 @@ internal sealed class WriterApp : IDisposable
 
         if (_session.FocusedElement == _editor && WriterTables.HandleTab(_editor, input))
             return;
-        if (_session.DispatchInput(input))
+        if (WriterWindowInput.Dispatch(_session, input))
             _host.RequestInvalidate();
 
         UpdateTooltip(input);
@@ -683,11 +695,11 @@ internal sealed class WriterApp : IDisposable
         AddRichEditCommand(dispatcher, "paragraph.outdent", RichEditCommand.Outdent);
 
         var file = new UiMenuItem("file", "File") { AccessKey = 'F' };
-        file.Children.Add(new UiMenuItem("new", "New document") { CommandName = "file.new", AccessKey = 'N' });
-        file.Children.Add(new UiMenuItem("open", "Open...") { CommandName = "file.open", AccessKey = 'O' });
+        file.Children.Add(ShortcutItem("new", "New document", WriterShortcuts.New, 'N'));
+        file.Children.Add(ShortcutItem("open", "Open...", WriterShortcuts.Open, 'O'));
         file.Children.Add(new UiMenuItem("save-separator", "") { IsSeparator = true });
-        file.Children.Add(new UiMenuItem("save", "Save") { CommandName = "file.save", AccessKey = 'S' });
-        file.Children.Add(new UiMenuItem("save-as", "Save as...") { CommandName = "file.save-as", AccessKey = 'A' });
+        file.Children.Add(ShortcutItem("save", "Save", WriterShortcuts.Save, 'S'));
+        file.Children.Add(ShortcutItem("save-as", "Save as...", WriterShortcuts.SaveAs, 'A'));
         file.Children.Add(new UiMenuItem("print-separator", "") { IsSeparator = true });
         file.Children.Add(new UiMenuItem("page-layout", "Page Layout...") { CommandName = "view.page-layout" });
         var pageSetup = new UiMenuItem("page-setup", "Page setup") { AccessKey = 'U' };
@@ -760,10 +772,10 @@ internal sealed class WriterApp : IDisposable
         });
 
         var paragraph = new UiMenuItem("paragraph", "Paragraph") { AccessKey = 'P' };
-        paragraph.Children.Add(RichEditItem("left", "Align left", "paragraph.left", RichEditCommand.AlignLeft, 'L', checkable: true));
-        paragraph.Children.Add(RichEditItem("center", "Align center", "paragraph.center", RichEditCommand.AlignCenter, 'C', checkable: true));
-        paragraph.Children.Add(RichEditItem("right", "Align right", "paragraph.right", RichEditCommand.AlignRight, 'R', checkable: true));
-        paragraph.Children.Add(RichEditItem("justify", "Justify", "paragraph.justify", RichEditCommand.AlignJustify, 'J', checkable: true));
+        paragraph.Children.Add(RichEditItem("left", "Align left", WriterShortcuts.AlignLeft.CommandName, RichEditCommand.AlignLeft, 'L', checkable: true, WriterShortcuts.AlignLeft.Gesture));
+        paragraph.Children.Add(RichEditItem("center", "Align center", WriterShortcuts.AlignCenter.CommandName, RichEditCommand.AlignCenter, 'C', checkable: true, WriterShortcuts.AlignCenter.Gesture));
+        paragraph.Children.Add(RichEditItem("right", "Align right", WriterShortcuts.AlignRight.CommandName, RichEditCommand.AlignRight, 'R', checkable: true, WriterShortcuts.AlignRight.Gesture));
+        paragraph.Children.Add(RichEditItem("justify", "Justify", WriterShortcuts.Justify.CommandName, RichEditCommand.AlignJustify, 'J', checkable: true, WriterShortcuts.Justify.Gesture));
         paragraph.Children.Add(new UiMenuItem("lists-separator", "") { IsSeparator = true });
         paragraph.Children.Add(RichEditItem("bullets", "Bullets", "paragraph.bullets", RichEditCommand.BulletList, 'B', checkable: true));
         paragraph.Children.Add(RichEditItem("numbered", "Numbered", "paragraph.numbered", RichEditCommand.NumberedList, 'N', checkable: true));
@@ -1025,10 +1037,10 @@ internal sealed class WriterApp : IDisposable
             PopupBackground = WriterPalette.MenuPopup,
             Font = new BFontStyle("Segoe UI", 15),
         };
-        StandardButton newButton = ToolbarAction("New", "New document (Ctrl+N)", NewDocument, WriterIcons.NewDocument);
-        StandardButton openButton = ToolbarAction("Open", "Open... (Ctrl+O)", ShowOpenDialog, WriterIcons.OpenDocument);
-        StandardButton saveButton = ToolbarAction("Save", "Save (Ctrl+S)", SaveDocument, WriterIcons.Save);
-        StandardButton saveAsButton = ToolbarAction("Save as", "Save as...", ShowSaveDialog, WriterIcons.SaveAs);
+        StandardButton newButton = ToolbarAction("New", WriterShortcuts.New.Describe("New document"), NewDocument, WriterIcons.NewDocument);
+        StandardButton openButton = ToolbarAction("Open", WriterShortcuts.Open.Describe("Open..."), ShowOpenDialog, WriterIcons.OpenDocument);
+        StandardButton saveButton = ToolbarAction("Save", WriterShortcuts.Save.Describe("Save"), SaveDocument, WriterIcons.Save);
+        StandardButton saveAsButton = ToolbarAction("Save as", WriterShortcuts.SaveAs.Describe("Save as..."), ShowSaveDialog, WriterIcons.SaveAs);
         StandardButton undoButton = ToolbarCommand("Undo", "Undo (Ctrl+Z)", RichEditCommand.Undo, WriterIcons.Undo);
         StandardButton redoButton = ToolbarCommand("Redo", "Redo (Ctrl+Y)", RichEditCommand.Redo, WriterIcons.Redo);
 
@@ -1044,10 +1056,10 @@ internal sealed class WriterApp : IDisposable
         StandardToggleButton underlineButton = ToolbarToggle("U", "Underline (Ctrl+U)", RichEditCommand.Underline, BFontWeight.Normal);
         StandardToggleButton strikeButton = ToolbarToggle("S", "Strikethrough", RichEditCommand.Strikethrough, BFontWeight.Normal);
         StandardButton clearButton = ToolbarCommand("Clear", "Clear formatting", RichEditCommand.ClearFormatting, WriterIcons.ClearFormatting);
-        StandardToggleButton leftButton = ToolbarToggle("Left", "Align left (Ctrl+L)", RichEditCommand.AlignLeft, BFontWeight.Normal, icon: WriterIcons.AlignLeft);
-        StandardToggleButton centerButton = ToolbarToggle("Center", "Align center (Ctrl+E)", RichEditCommand.AlignCenter, BFontWeight.Normal, icon: WriterIcons.AlignCenter);
-        StandardToggleButton rightButton = ToolbarToggle("Right", "Align right (Ctrl+R)", RichEditCommand.AlignRight, BFontWeight.Normal, icon: WriterIcons.AlignRight);
-        StandardToggleButton justifyButton = ToolbarToggle("Justify", "Justify (Ctrl+J)", RichEditCommand.AlignJustify, BFontWeight.Normal, icon: WriterIcons.AlignJustify);
+        StandardToggleButton leftButton = ToolbarToggle("Left", WriterShortcuts.AlignLeft.Describe("Align left"), RichEditCommand.AlignLeft, BFontWeight.Normal, icon: WriterIcons.AlignLeft);
+        StandardToggleButton centerButton = ToolbarToggle("Center", WriterShortcuts.AlignCenter.Describe("Align center"), RichEditCommand.AlignCenter, BFontWeight.Normal, icon: WriterIcons.AlignCenter);
+        StandardToggleButton rightButton = ToolbarToggle("Right", WriterShortcuts.AlignRight.Describe("Align right"), RichEditCommand.AlignRight, BFontWeight.Normal, icon: WriterIcons.AlignRight);
+        StandardToggleButton justifyButton = ToolbarToggle("Justify", WriterShortcuts.Justify.Describe("Justify"), RichEditCommand.AlignJustify, BFontWeight.Normal, icon: WriterIcons.AlignJustify);
         StandardToggleButton bulletsButton = ToolbarToggle("Bullets", "Bullet list", RichEditCommand.BulletList, BFontWeight.Normal, icon: WriterIcons.BulletList);
         StandardToggleButton numberedButton = ToolbarToggle("Numbered", "Numbered list", RichEditCommand.NumberedList, BFontWeight.Normal, icon: WriterIcons.NumberedList);
         StandardButton indentButton = ToolbarCommand("Indent", "Indent", RichEditCommand.Indent, WriterIcons.Indent);
@@ -1219,12 +1231,23 @@ internal sealed class WriterApp : IDisposable
     private void AddRichEditCommand(StandardCommandDispatcher dispatcher, string name, RichEditCommand command) =>
         dispatcher.Add(new StandardCommand(name, () => RunRichEditCommand(command), () => _editor.GetCommandState(command).IsEnabled));
 
-    private UiMenuItem RichEditItem(string id, string text, string commandName, RichEditCommand command, char accessKey, bool checkable = false)
+    /// <summary>A menu entry for a command that has a shortcut, which both come from the same table.</summary>
+    private static UiMenuItem ShortcutItem(string id, string text, WriterShortcut shortcut, char accessKey) =>
+        new(id, text)
+        {
+            CommandName = shortcut.CommandName,
+            Accelerator = shortcut.Gesture,
+            AccessKey = accessKey,
+        };
+
+    private UiMenuItem RichEditItem(string id, string text, string commandName, RichEditCommand command, char accessKey,
+        bool checkable = false, string? accelerator = null)
     {
         var item = new UiMenuItem(id, text)
         {
             CommandName = commandName,
             AccessKey = accessKey,
+            Accelerator = accelerator,
             IsCheckable = checkable,
         };
         _richEditMenuItems.Add((item, command));
@@ -1268,7 +1291,7 @@ internal sealed class WriterApp : IDisposable
         var dialog = new StandardFileDialog
         {
             Mode = UiFileDialogMode.Open,
-            CurrentDirectory = GetDialogDirectory(),
+            CurrentDirectory = _folders.ForDocuments(_currentDocumentPath),
             FileName = _currentDocumentPath is null ? string.Empty : Path.GetFileName(_currentDocumentPath),
             PreferredSize = FileDialogPreferredSize,
         };
@@ -1280,6 +1303,7 @@ internal sealed class WriterApp : IDisposable
         };
 
         dialog.ShowOpenModal(_rootWindow, GetDialogPlacement());
+        FocusFileName(dialog);
         _lastAction = "Open document";
         RefreshUi();
     }
@@ -1324,7 +1348,7 @@ internal sealed class WriterApp : IDisposable
         var dialog = new StandardFileDialog
         {
             Mode = UiFileDialogMode.Save,
-            CurrentDirectory = GetDialogDirectory(),
+            CurrentDirectory = _folders.ForDocuments(_currentDocumentPath),
             FileName = fileName,
             PreferredSize = FileDialogPreferredSize,
         };
@@ -1340,6 +1364,7 @@ internal sealed class WriterApp : IDisposable
         };
 
         dialog.ShowSaveModal(_rootWindow, GetDialogPlacement());
+        FocusFileName(dialog);
         _lastAction = "Save document as";
         RefreshUi();
     }
@@ -1402,7 +1427,7 @@ internal sealed class WriterApp : IDisposable
                 Directory.CreateDirectory(Path.GetDirectoryName(save.Name)!);
                 WriterSavePolicy.CommitFile(save.Name, save.Bytes);
                 FinishReviewedSave(save);
-                _lastDirectory = Path.GetDirectoryName(save.Name) ?? _lastDirectory;
+                _folders.DocumentUsed(save.Name);
                 saved = true;
             }
             catch (Exception ex) when (IsFileOperationException(ex))
@@ -1482,7 +1507,7 @@ internal sealed class WriterApp : IDisposable
         var dialog = new StandardFileDialog
         {
             Mode = UiFileDialogMode.Open,
-            CurrentDirectory = GetDialogDirectory(),
+            CurrentDirectory = _folders.ForPictures(_currentDocumentPath),
             PreferredSize = FileDialogPreferredSize,
         };
         dialog.SetFileTypeFilters(OpenPictureFileFilters);
@@ -1493,6 +1518,7 @@ internal sealed class WriterApp : IDisposable
         };
 
         dialog.ShowOpenModal(_rootWindow, GetDialogPlacement());
+        FocusFileName(dialog);
         _lastAction = "Insert picture";
         RefreshUi();
     }
@@ -1516,7 +1542,6 @@ internal sealed class WriterApp : IDisposable
                 return false;
             }
 
-            _lastDirectory = Path.GetDirectoryName(fullPath) ?? _lastDirectory;
             BSize size = WriterImageFormats.MeasureDisplaySize(bytes, MaxInsertedPictureWidth);
             // A picture the user picked from their own disk is theirs, and
             // admitting it here is what lets a later save write it out.
@@ -1540,6 +1565,8 @@ internal sealed class WriterApp : IDisposable
                     InlineImage.PlaceholderText,
                     _editor.CaretInlineStyle with { Image = image }),
             ]));
+            if (inserted)
+                _folders.PictureUsed(fullPath);
             _lastAction = inserted
                 ? "Inserted picture " + Path.GetFileName(fullPath)
                 : "Insert picture unavailable";
@@ -1840,16 +1867,22 @@ internal sealed class WriterApp : IDisposable
         return new BRect(x, y, Math.Min(preferred.Width, Math.Max(320, viewport.Width - 24)), Math.Min(preferred.Height, Math.Max(180, viewport.Height - 84)));
     }
 
-    private string GetDialogDirectory()
+    /// <summary>
+    /// Puts the caret in a file dialog's name box with the suggested name selected, so the first
+    /// thing typed replaces it. The dialog itself opens with the focus on its frame. Not on the
+    /// compact head, where focusing a text box brings up a keyboard over the files it lists.
+    /// </summary>
+    private void FocusFileName(StandardFileDialog dialog)
     {
-        if (!string.IsNullOrWhiteSpace(_currentDocumentPath))
-        {
-            string? directory = Path.GetDirectoryName(_currentDocumentPath);
-            if (!string.IsNullOrWhiteSpace(directory) && Directory.Exists(directory))
-                return directory;
-        }
+        // The label beside the box is painted rather than an element, so nothing ties it to the box.
+        dialog.FileNameEdit.AccessibleName = "File name";
+        if (_compactMode)
+            return;
 
-        return Directory.Exists(_lastDirectory) ? _lastDirectory : Environment.CurrentDirectory;
+        // Asked of the box rather than of this window: a dialog with a window of its own has a
+        // session of its own too.
+        dialog.FileNameEdit.SelectAll();
+        dialog.FileNameEdit.Session?.SetFocus(dialog.FileNameEdit);
     }
 
     private string SuggestedDocumentName()
@@ -1956,8 +1989,8 @@ internal sealed class WriterApp : IDisposable
     /// <summary>Puts a document read from a file in the editor.</summary>
     private void CommitOpenedFile(string fullPath, DocumentCodecSelection selection)
     {
-        _lastDirectory = Path.GetDirectoryName(fullPath) ?? _lastDirectory;
         CommitOpened(fullPath, selection);
+        _folders.DocumentUsed(fullPath);
     }
 
     /// <summary>Puts a document that was read in the editor, under the name it came with.</summary>
@@ -2230,21 +2263,15 @@ internal sealed class WriterApp : IDisposable
     }
 
     /// <summary>
-    /// Remembers whether Ctrl is down. A wheel notch is where that has to be
-    /// known and not every head fills a pointer event's modifiers in, but every
-    /// head delivers the key events that raise and drop the flag.
-    /// </summary>
-    private void TrackModifiers(UiInputEvent input)
-    {
-        if (input.Kind == UiInputEventKind.KeyboardKey)
-            _isControlHeld = (input.KeyModifiers & KeyboardModifierState.Control) != KeyboardModifierState.None;
-    }
-
-    /// <summary>
     /// The zoom gestures the editor does not own: Ctrl with plus, minus or zero,
     /// and Ctrl with the wheel. They are answered before the session sees them,
     /// or Ctrl and the wheel would scroll the document it was asked to resize.
     /// </summary>
+    /// <remarks>
+    /// Whether Ctrl is down is read off the wheel event. It used to be remembered from the last
+    /// key event, and a dialog with a window of its own takes the key-up with it: after Ctrl+S
+    /// the wheel would have gone on zooming a document it was asked to scroll.
+    /// </remarks>
     private bool HandleZoomShortcut(UiInputEvent input)
     {
         WriterZoomStep step = input.Kind switch
@@ -2255,7 +2282,7 @@ internal sealed class WriterApp : IDisposable
                 input.KeyModifiers,
                 input.KeyTransition == KeyboardKeyTransition.Down),
             UiInputEventKind.PointerWheel => WriterZoom.StepForWheel(
-                _isControlHeld || (input.KeyModifiers & KeyboardModifierState.Control) != KeyboardModifierState.None,
+                (input.KeyModifiers & KeyboardModifierState.Control) != KeyboardModifierState.None,
                 input.WheelDeltaNotches),
             _ => WriterZoomStep.None,
         };
@@ -2264,6 +2291,57 @@ internal sealed class WriterApp : IDisposable
             return false;
 
         StepZoom(step);
+        return true;
+    }
+
+    /// <summary>Whether a dialog is in front of the document, drawn in this window or in one of its own.</summary>
+    private bool IsDialogOpen => _session.ModalElement is not null || _session.IsBlockedByExternalModal;
+
+    /// <summary>
+    /// Whether the application's own shortcuts may act. A dialog owns the keyboard until it closes,
+    /// and so does an open menu. So does an input method: while it composes, Ctrl+N and Ctrl+P
+    /// choose between its candidates.
+    /// </summary>
+    private bool AcceptsShortcuts =>
+        !IsDialogOpen && !_menu.IsOpen &&
+        _editor.CompositionText.Length == 0 && _formatCodesView.CompositionText.Length == 0;
+
+    /// <summary>
+    /// Runs the command a shortcut names, through the dispatcher the menu uses, once for each time
+    /// the key is pressed.
+    /// </summary>
+    private bool HandleShortcut(UiInputEvent input)
+    {
+        // A click is a deliberate act of its own, so whatever was held before it is over.
+        if (input.Kind == UiInputEventKind.PointerButton)
+            _heldShortcut = null;
+        if (input.Kind != UiInputEventKind.KeyboardKey)
+            return false;
+
+        if (input.KeyTransition != KeyboardKeyTransition.Down)
+        {
+            if (_heldShortcut?.IsLetterOf(input) == true)
+                _heldShortcut = null;
+            return false;
+        }
+
+        if (WriterShortcuts.PressedBy(input) is not { } shortcut || !AcceptsShortcuts)
+        {
+            _heldShortcut = null;
+            return false;
+        }
+
+        if (ReferenceEquals(shortcut, _heldShortcut))
+            return true;
+
+        _heldShortcut = shortcut;
+        _menu.CommandDispatcher!.TryExecute(shortcut.CommandName);
+
+        // A dialog the command opened may have a window of its own, and then the key comes up over
+        // there. It keeps the repeats away by itself, and waiting here for a key-up that is not
+        // coming would lose the next press instead.
+        if (!AcceptsShortcuts)
+            _heldShortcut = null;
         return true;
     }
 

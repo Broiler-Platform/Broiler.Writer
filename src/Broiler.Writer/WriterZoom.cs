@@ -194,8 +194,9 @@ public static class WriterZoom
 
     /// <summary>
     /// The step a wheel notch asks for while Ctrl is held, which is how a mouse
-    /// zooms. <paramref name="controlHeld"/> is passed rather than read off the
-    /// wheel event because not every head fills a pointer event's modifiers in.
+    /// zooms. <paramref name="controlHeld"/> has to come from the wheel event
+    /// itself: a Ctrl remembered from the keyboard outlives the key-up whenever
+    /// another window gets it.
     /// </summary>
     public static WriterZoomStep StepForWheel(bool controlHeld, double notches)
     {

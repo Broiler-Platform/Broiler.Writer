@@ -201,7 +201,7 @@ internal static partial class WriterPageLayout
             if (input.KeyName is "PageUp" or "PageDown")
             { _preview.PageIndex += input.KeyName == "PageUp" ? -1 : 1; return true; }
             if (_body.IsReadOnly || !_body.IsEnabled) return false;
-            if (input.KeyModifiers.HasFlag(KeyboardModifierState.Control) && input.KeyName is "z" or "Z")
+            if (input.KeyModifiers.HasFlag(KeyboardModifierState.Control) && input.IsKey('Z', "Z"))
             { _body.ExecuteCommand(RichEditCommand.Undo); SyncGraphics(); return true; }
             if (WriterGraphics.Selected(_body) is not { } shape || !WriterGraphics.Editable(shape)) return false;
             if (input.KeyName == "Delete")
