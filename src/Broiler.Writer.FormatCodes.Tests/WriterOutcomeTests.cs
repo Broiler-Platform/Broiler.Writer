@@ -245,18 +245,18 @@ public sealed class WriterOutcomeTests
         session.Press("N", Ctrl);
         session.Type("Kept");
         SaveAs(session, folder.File("kept.rtf"));
-        Assert.Contains(session.DrawnText(), line => line.StartsWith("Saved kept.rtf ·", StringComparison.Ordinal));
+        Assert.Contains("Saved kept.rtf", session.DrawnText());
 
         session.Press("Home");
         session.Command("view.zoom.150");
-        Assert.Contains(session.DrawnText(), line => line.StartsWith("Saved kept.rtf ·", StringComparison.Ordinal));
+        Assert.Contains("Saved kept.rtf", session.DrawnText());
 
         session.Type("!");
         Assert.DoesNotContain(session.DrawnText(), line => line.Contains("Saved kept.rtf", StringComparison.Ordinal));
 
         session.Press("S", Ctrl);
         Assert.Null(session.Modal);
-        Assert.Contains(session.DrawnText(), line => line.StartsWith("Saved kept.rtf ·", StringComparison.Ordinal));
+        Assert.Contains("Saved kept.rtf", session.DrawnText());
     }
 
     [Fact]

@@ -69,8 +69,7 @@ internal sealed class WriterApp : IDisposable
     private readonly StandardMenu _menu;
     private readonly StandardToolbar _toolbar;
     private readonly StandardLabel _paneHeader;
-    private readonly StandardLabel _status;
-    private readonly StandardLabel _statusState;
+    private readonly WriterStatusBar _statusBar;
     private readonly Action<string>? _setWindowTitle;
     private readonly Action<bool>? _setTicking;
     private readonly StandardTooltip _tooltip;
@@ -316,22 +315,7 @@ internal sealed class WriterApp : IDisposable
             Font = new BFontStyle("Segoe UI", 12, BFontWeight.SemiBold),
             Foreground = WriterPalette.Muted,
         };
-        _status = new StandardLabel
-        {
-            ToolTipText = "Document word and character counts",
-            Text = string.Empty,
-            Font = new BFontStyle("Segoe UI", 13),
-            Foreground = WriterPalette.Muted,
-            Trimming = UiTextTrimming.CharacterEllipsis,
-        };
-        _statusState = new StandardLabel
-        {
-            ToolTipText = "Document edit and zoom status",
-            Text = string.Empty,
-            Font = new BFontStyle("Segoe UI", 13),
-            Foreground = WriterPalette.Muted,
-            Trimming = UiTextTrimming.CharacterEllipsis,
-        };
+        _statusBar = new WriterStatusBar(_pageEditor.StatusNavigation);
 
         _rootWindow = new StandardWindow
         {
@@ -361,8 +345,7 @@ internal sealed class WriterApp : IDisposable
             _formatCodesSplitter,
             _paneHeader,
             _formatCodesView,
-            _status,
-            _statusState);
+            _statusBar);
         if (compactMode)
             _content.IsFormatCodesVisible = false;
         _rootWindow.AddChild(_content);
@@ -450,6 +433,9 @@ internal sealed class WriterApp : IDisposable
 
     /// <summary>Where it is shown, so a test can press what the user would.</summary>
     internal WriterProblemBar ProblemBar => _problemBar;
+
+    /// <summary>The line along the bottom.</summary>
+    internal WriterStatusBar StatusBar => _statusBar;
 
     /// <summary>The size the document is being read at, which nothing but the view depends on.</summary>
     internal double Zoom => _zoom;
@@ -731,7 +717,7 @@ internal sealed class WriterApp : IDisposable
     {
         _lastAction = _confirmation = text;
         RefreshUi();
-        _session.AnnounceStatus(_statusState, text);
+        _session.AnnounceStatus(_statusBar, text);
     }
 
     /// <summary>
@@ -2583,28 +2569,14 @@ internal sealed class WriterApp : IDisposable
         if (_zoomCombo is not null && zoomIndex >= 0)
             _zoomCombo.SelectIndex(zoomIndex);
 
-        _status.Text = BuildStatusFacts();
-        _statusState.Text = BuildStatusState();
+        _statusBar.Status = BuildStatus();
         _host.RequestInvalidate();
     }
 
     /// <summary>
-    /// What the status line says on the left: what is in the document. These are facts about the
-    /// document that do not change while you look at them, which is what makes them worth a fixed
-    /// place to look.
-    /// </summary>
-    private string BuildStatusFacts()
-    {
-        int paragraphs = _editor.Document.ParagraphCount;
-        int chars = _editor.GetPlainText().Length;
-        string paragraphText = paragraphs.ToString(CultureInfo.InvariantCulture) + (paragraphs == 1 ? " paragraph" : " paragraphs");
-        string charText = chars.ToString(CultureInfo.InvariantCulture) + (chars == 1 ? " character" : " characters");
-        string facts = paragraphText + " · " + charText;
-        return _editor.Selection.IsEmpty ? facts : facts + " · selection";
-    }
-
-    /// <summary>
-    /// What it says on the right: the state you are working in.
+    /// What the status line says: on the left what is in the document, which does not change while
+    /// you look at it and so is worth a fixed place to look, and on the right the state you are
+    /// working in.
     /// </summary>
     /// <remarks>
     /// The line used to carry seven pipe-separated segments, three of which restated something
@@ -2614,11 +2586,9 @@ internal sealed class WriterApp : IDisposable
     /// of which are things you cannot otherwise see, and what the last save or print came to for as
     /// long as that holds. What went wrong has a row of its own, the <see cref="WriterProblemBar"/>.
     /// </remarks>
-    private string BuildStatusState()
-    {
-        string state = CurrentStyleText() + " · " + WriterZoom.Describe(_zoom);
-        return _confirmation is null ? state : _confirmation + " · " + state;
-    }
+    private WriterStatus BuildStatus() => new(
+        _editor.Document.ParagraphCount, _editor.GetPlainText().Length, !_editor.Selection.IsEmpty,
+        CurrentStyleText(), WriterZoom.Describe(_zoom), _confirmation);
 
     /// <summary>
     /// Names the document. Everything the user sees of a document's identity comes through here.
@@ -2742,8 +2712,6 @@ internal sealed class WriterApp : IDisposable
     {
         private const double Margin = 24;
         private const double WorkspaceTop = 14;
-        private const double StatusLabelHeight = 22;
-        private double StatusHeight => _pageNavigation?.Visibility == UiVisibility.Visible ? 30 : StatusLabelHeight;
         private const double StatusGap = 12;
         private const double PaneHeaderHeight = 20;
         private const double MinWidth = 900;
@@ -2756,9 +2724,7 @@ internal sealed class WriterApp : IDisposable
         private readonly StandardSplitter _formatCodesSplitter;
         private readonly StandardLabel _paneHeader;
         private readonly StandardFormatCodeView _formatCodesView;
-        private readonly StandardLabel _status;
-        private readonly StandardLabel _statusState;
-        private readonly UiElement? _pageNavigation;
+        private readonly WriterStatusBar _statusBar;
         private bool _isFormatCodesVisible = true;
 
         public WriterContent(
@@ -2769,28 +2735,22 @@ internal sealed class WriterApp : IDisposable
             StandardSplitter formatCodesSplitter,
             StandardLabel paneHeader,
             StandardFormatCodeView formatCodesView,
-            StandardLabel status,
-            StandardLabel statusState)
+            WriterStatusBar statusBar)
         {
             _menu = menu;
             _toolbar = toolbar;
             _problemBar = problemBar;
             _editor = editor;
-            _pageNavigation = (editor as WriterPageLayout.PageLayoutContent)?.StatusNavigation;
-            if (_pageNavigation is not null)
-                AddChild(_pageNavigation);
             _formatCodesSplitter = formatCodesSplitter;
             _paneHeader = paneHeader;
             _formatCodesView = formatCodesView;
-            _status = status;
-            _statusState = statusState;
+            _statusBar = statusBar;
 
             AddChild(_editor);
             AddChild(_formatCodesSplitter);
             AddChild(_paneHeader);
             AddChild(_formatCodesView);
-            AddChild(_status);
-            AddChild(_statusState);
+            AddChild(_statusBar);
             AddChild(_problemBar);
 
             // Children paint in order. Keep command popups above the document.
@@ -2834,9 +2794,7 @@ internal sealed class WriterApp : IDisposable
                 _paneHeader.Measure(new BSize(contentWidth, PaneHeaderHeight));
                 _formatCodesView.Measure(new BSize(contentWidth, Math.Max(WriterFormatCodesLayout.MinimumPaneHeight, height * 0.25)));
             }
-            _pageNavigation?.Measure(new BSize(contentWidth, StatusHeight));
-            _status.Measure(new BSize(contentWidth, StatusLabelHeight));
-            _statusState.Measure(new BSize(contentWidth, StatusLabelHeight));
+            _statusBar.Measure(new BSize(contentWidth, _statusBar.LineHeight));
 
             return new BSize(width, height);
         }
@@ -2848,7 +2806,7 @@ internal sealed class WriterApp : IDisposable
         /// </summary>
         private double ChromeHeight() =>
             _menu.MenuBarHeight + _toolbar.PreferredSize.Height + _problemBar.DesiredSize.Height +
-            WorkspaceTop + StatusGap + StatusHeight + (Margin * 2);
+            WorkspaceTop + StatusGap + _statusBar.LineHeight + (Margin * 2);
 
         protected override void ArrangeCore(BRect finalRect)
         {
@@ -2866,7 +2824,7 @@ internal sealed class WriterApp : IDisposable
             double y = problemTop + problemHeight + WorkspaceTop;
             double width = Math.Max(0, finalRect.Width - (margin * 2));
 
-            double statusTop = finalRect.Bottom - margin - StatusHeight;
+            double statusTop = finalRect.Bottom - margin - _statusBar.LineHeight;
             double workspaceHeight = Math.Max(0, statusTop - y - StatusGap);
 
             // The pane's header and splitter come out of the workspace before it is split, so the
@@ -2887,19 +2845,7 @@ internal sealed class WriterApp : IDisposable
                 _formatCodesView.Arrange(new BRect(x, headerTop + PaneHeaderHeight, width, layout.PaneHeight));
             }
 
-            double navigationWidth = _pageNavigation?.Visibility == UiVisibility.Visible
-                ? Math.Min(width, _pageNavigation.DesiredSize.Width)
-                : 0;
-            double stateWidth = Math.Min(width - navigationWidth, _statusState.DesiredSize.Width);
-            double navigationLeft = Math.Min(x + (width - navigationWidth) / 2,
-                x + width - stateWidth - navigationWidth);
-            double factsRight = navigationWidth > 0 ? navigationLeft : x + width - stateWidth;
-            double factsWidth = Math.Max(0, factsRight - x - 16);
-            double labelTop = statusTop + (StatusHeight - StatusLabelHeight) / 2;
-            _status.Arrange(new BRect(x, labelTop, factsWidth, StatusLabelHeight));
-            _statusState.Arrange(new BRect(x + width - stateWidth, labelTop, stateWidth, StatusLabelHeight));
-            if (navigationWidth > 0)
-                _pageNavigation!.Arrange(new BRect(navigationLeft, statusTop, navigationWidth, StatusHeight));
+            _statusBar.Arrange(new BRect(x, statusTop, width, _statusBar.LineHeight));
         }
 
         protected override void RenderCore(UiRenderContext context)

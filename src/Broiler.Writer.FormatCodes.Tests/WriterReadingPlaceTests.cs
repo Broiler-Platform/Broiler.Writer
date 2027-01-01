@@ -122,18 +122,18 @@ public sealed class WriterReadingPlaceTests
             session.Wheel(middle, -1);
 
         string reading = LineAt(session, middle.Y);
-        string page = Caption(session);
+        string page = session.PageShown();
         Assert.NotEqual("Page 1 of 4", page);
 
         foreach (string level in new[] { "150", "200", "125", "300", "100" })
         {
             session.Command("view.zoom." + level);
             Assert.Equal(reading, LineAt(session, middle.Y));
-            Assert.Equal(page, Caption(session));
+            Assert.Equal(page, session.PageShown());
         }
 
         session.Resize(width - 40, height);
-        Assert.Equal(page, Caption(session));
+        Assert.Equal(page, session.PageShown());
         Assert.Contains(reading, InView(session));
         Assert.Equal(RichTextRange.Caret(RichTextDocument.Start), session.App.Editor.Selection);
     }
@@ -242,7 +242,4 @@ public sealed class WriterReadingPlaceTests
         [.. WriterRenderCoordinates.ScreenTextBounds(session.App.RenderFrame())
             .Where(run => run.Text.StartsWith("Line", StringComparison.Ordinal) && !session.App.EditorSurface.Bounds.Intersect(run.Bounds).IsEmpty)
             .Select(run => (run.Text, run.Bounds.Top + run.Bounds.Height / 2))];
-
-    private static string Caption(WriterSession session) =>
-        Assert.Single(session.DrawnText(), text => text.StartsWith("Page ", StringComparison.Ordinal));
 }

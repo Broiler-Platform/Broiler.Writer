@@ -9,6 +9,7 @@ using Broiler.Input.Keyboard;
 using Broiler.Input.Mouse;
 using Broiler.Input.Text;
 using Broiler.UI;
+using Broiler.UI.Label.Standard;
 using Broiler.UI.Standard;
 
 namespace Broiler.Writer.FormatCodes.Tests;
@@ -70,6 +71,17 @@ internal sealed class WriterSession : IDisposable
     public string[] DrawnText() => [.. App.RenderFrame().Commands
         .OfType<BRenderCommand.DrawText>()
         .Select(command => command.Text.Text)];
+
+    /// <summary>
+    /// The page the status line shows, by the name it has for a screen reader. What is drawn says
+    /// less than that in a narrow window.
+    /// </summary>
+    public string PageShown()
+    {
+        App.RenderFrame();
+        return Assert.Single(Visible(App.StatusBar.Children).OfType<StandardLabel>()
+            .Select(label => label.GetSemanticNode().Name), name => name.StartsWith("Page ", StringComparison.Ordinal));
+    }
 
     /// <summary>Resizes the window and draws it, as a head does on a native resize.</summary>
     public void Resize(double width, double height)

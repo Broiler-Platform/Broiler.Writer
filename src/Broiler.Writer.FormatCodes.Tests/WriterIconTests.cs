@@ -49,6 +49,8 @@ public sealed class WriterIconTests
         ["Indent"] = WriterIcons.Indent,
         ["Outdent"] = WriterIcons.Outdent,
         ["Close"] = WriterIcons.Close,
+        ["Previous page"] = WriterIcons.PreviousPage,
+        ["Next page"] = WriterIcons.NextPage,
     };
 
     [Theory]

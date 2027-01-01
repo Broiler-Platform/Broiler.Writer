@@ -1,0 +1,206 @@
+using System;
+using System.Globalization;
+using System.Linq;
+using Broiler.Graphics.Geometry;
+using Broiler.Graphics.Text;
+using Broiler.UI;
+using Broiler.UI.Label;
+using Broiler.UI.Label.Standard;
+
+namespace Broiler.Writer;
+
+/// <summary>What the line along the bottom has to say.</summary>
+/// <param name="Paragraphs">How many paragraphs the document has.</param>
+/// <param name="Characters">How many characters it has.</param>
+/// <param name="HasSelection">Whether some of it is selected.</param>
+/// <param name="Style">The formatting under the caret.</param>
+/// <param name="Zoom">The size the document is read at.</param>
+/// <param name="Outcome">What the last thing done came to, for as long as that holds, or null.</param>
+internal sealed record WriterStatus(
+    int Paragraphs, int Characters, bool HasSelection, string Style, string Zoom, string? Outcome)
+{
+    private const string Separator = " · ";
+
+    /// <summary>What is in the document.</summary>
+    public string Facts => Count(Paragraphs, "paragraph") + Separator + ShortFacts;
+
+    /// <summary>The same without the part that is missed the least.</summary>
+    public string ShortFacts => HasSelection ? Length + Separator + "selection" : Length;
+
+    /// <summary>How long the document is, which is the last of it to go.</summary>
+    public string Length => Count(Characters, "character");
+
+    /// <summary>The state it is being worked on in.</summary>
+    public string State => Style + Separator + Zoom;
+
+    /// <summary>All of it, for where there is always room: a tooltip and a screen reader.</summary>
+    public string Everything => Facts + Separator + (Outcome is null ? State : Outcome + Separator + State);
+
+    private static string Count(int number, string noun) =>
+        number.ToString(CultureInfo.InvariantCulture) + " " + noun + (number == 1 ? string.Empty : "s");
+}
+
+/// <summary>
+/// The line along the bottom of the window: what is in the document, the page shown, what the last
+/// save came to, and the state the document is being worked on in.
+/// </summary>
+/// <remarks>
+/// These used to be given their places first and cut to fit them afterwards, so at 651 pixels the
+/// counts ran out of room beside two buttons that had no page to turn to, and on a phone the zoom
+/// did. The line says less before it cuts anything: it gives up the page buttons where there is one
+/// page, then their words, the paragraph count and the style. What it leaves out is still in its
+/// tooltip and in what it tells a screen reader.
+/// </remarks>
+internal sealed class WriterStatusBar : UiElement
+{
+    private const double Gap = 16;
+    private const double LabelHeight = 22;
+    private const double NavigationHeight = 30;
+
+    private readonly StandardLabel _facts = CreateLabel();
+    private readonly StandardLabel _outcome = CreateLabel();
+    private readonly StandardLabel _state = CreateLabel();
+    private readonly WriterPageNavigation? _navigation;
+    private WriterStatus _status = new(1, 0, false, string.Empty, string.Empty, null);
+
+    /// <param name="navigation">What turns the pages, or null for an editor without any.</param>
+    public WriterStatusBar(WriterPageNavigation? navigation)
+    {
+        _navigation = navigation;
+        AddChild(_facts);
+        if (navigation is not null)
+            AddChild(navigation);
+        AddChild(_outcome);
+        AddChild(_state);
+    }
+
+    public WriterStatus Status
+    {
+        get => _status;
+        set
+        {
+            if (_status == value)
+                return;
+
+            _status = value;
+            ToolTipText = value.Everything;
+            Invalidate(UiInvalidationKind.Measure | UiInvalidationKind.Arrange | UiInvalidationKind.Render | UiInvalidationKind.Semantic);
+        }
+    }
+
+    /// <summary>The height the line takes, which the page buttons add to while there are pages.</summary>
+    public double LineHeight => HasPages ? NavigationHeight : LabelHeight;
+
+    private bool HasPages => _navigation?.Visibility == UiVisibility.Visible;
+
+    protected override BSize MeasureCore(BSize availableSize)
+    {
+        Fill(Fit(availableSize.Width));
+        return new BSize(availableSize.Width, Math.Min(LineHeight, availableSize.Height));
+    }
+
+    protected override void ArrangeCore(BRect bounds)
+    {
+        Line line = Fit(bounds.Width);
+        Fill(line);
+
+        // From both ends, and the page buttons in the middle or as near to it as the rest allows.
+        double labelTop = bounds.Top + ((bounds.Height - LabelHeight) / 2);
+        double left = bounds.Left;
+        double right = bounds.Right;
+        Place(_facts, WidthOf(line.Facts), fromLeft: true);
+        Place(_state, WidthOf(line.State), fromLeft: false);
+
+        double navigation = line.Navigation > 0 ? line.Navigation + Gap : 0;
+        Place(_outcome, Math.Min(WidthOf(_outcome.Text), Math.Max(0, right - left - navigation)), fromLeft: false);
+
+        double middle = bounds.Left + ((bounds.Width - line.Navigation) / 2);
+        _navigation?.Arrange(line.Navigation > 0
+            ? new BRect(Math.Clamp(middle, left, Math.Max(left, right - line.Navigation)), bounds.Top, line.Navigation, bounds.Height)
+            : BRect.Empty);
+
+        void Place(StandardLabel label, double width, bool fromLeft)
+        {
+            label.Arrange(new BRect(fromLeft ? left : right - width, labelTop, width, LabelHeight));
+            if (width <= 0)
+                return;
+            if (fromLeft)
+                left += width + Gap;
+            else
+                right -= width + Gap;
+        }
+    }
+
+    protected override void RenderCore(UiRenderContext context)
+    {
+        foreach (UiElement child in Children)
+        {
+            if (!child.IsHiddenFromAccessibility)
+                child.Render(context);
+        }
+    }
+
+    protected override UiSemanticNode GetSemanticNodeCore() => base.GetSemanticNodeCore() with
+    {
+        Role = UiSemanticRole.Group,
+        Name = "Status",
+        Description = _status.Everything,
+    };
+
+    /// <summary>The most that can be said in <paramref name="width"/> without cutting any of it.</summary>
+    private Line Fit(double width)
+    {
+        double words = HasPages ? _navigation!.FullWidth : 0;
+        double arrows = HasPages && !_navigation!.IsRedundant ? _navigation.CompactWidth : 0;
+        Line[] lines =
+        [
+            new(_status.Facts, words, _status.State),
+            new(_status.Facts, arrows, _status.State),
+            new(_status.ShortFacts, arrows, _status.State),
+            new(_status.ShortFacts, arrows, _status.Zoom),
+            new(_status.Length, arrows, _status.Zoom),
+            // What a save came to is the news of the moment, and it can be as long as a file's name.
+            new(string.Empty, arrows, _status.Zoom),
+        ];
+        return lines.FirstOrDefault(line => WidthOf(line) <= width, lines[^1]);
+    }
+
+    private double WidthOf(Line line)
+    {
+        double[] parts = [WidthOf(line.Facts), line.Navigation, WidthOf(_status.Outcome), WidthOf(line.State)];
+        return parts.Sum() + (Gap * Math.Max(0, parts.Count(part => part > 0) - 1));
+    }
+
+    // A whole pixel over, so that a label is never a rounding error short of its own text.
+    private double WidthOf(string? text) =>
+        string.IsNullOrEmpty(text) ? 0 : Math.Ceiling(BTextMeasurer.MeasureAdvance(text, _state.Font)) + 1;
+
+    private void Fill(Line line)
+    {
+        Say(_facts, line.Facts);
+        Say(_outcome, _status.Outcome);
+        Say(_state, line.State);
+        if (_navigation is null)
+            return;
+
+        SetHiddenFromAccessibility(_navigation, line.Navigation <= 0);
+        _navigation.Measure(new BSize(line.Navigation, NavigationHeight));
+    }
+
+    private void Say(StandardLabel label, string? text)
+    {
+        label.Text = text ?? string.Empty;
+        SetHiddenFromAccessibility(label, string.IsNullOrEmpty(text));
+        label.Measure(new BSize(WidthOf(text), LabelHeight));
+    }
+
+    private static StandardLabel CreateLabel() => new()
+    {
+        Font = new BFontStyle("Segoe UI", 13),
+        Foreground = WriterPalette.Muted,
+        Trimming = UiTextTrimming.CharacterEllipsis,
+    };
+
+    /// <summary>One way of filling the line. A part that is left out is empty, or has no width.</summary>
+    private readonly record struct Line(string Facts, double Navigation, string State);
+}

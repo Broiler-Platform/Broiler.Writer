@@ -135,6 +135,20 @@ public static class WriterIcons
         pen.Line(13, 3, 3, 13, Stroke);
     }
 
+    public static void PreviousPage(BRenderList list, BRect box, BColor color) => Chevron(list, box, color, left: true);
+
+    public static void NextPage(BRenderList list, BRect box, BColor color) => Chevron(list, box, color, left: false);
+
+    /// <summary>Two strokes that meet on the side the page is turned to.</summary>
+    private static void Chevron(BRenderList list, BRect box, BColor color, bool left)
+    {
+        var pen = new Pen(list, box, color);
+        double tip = left ? 5.6 : 10.4;
+        double tail = left ? 10 : 6;
+        pen.Line(tail, 3.4, tip, 8, Stroke);
+        pen.Line(tip, 8, tail, 12.6, Stroke);
+    }
+
     public static void ClearFormatting(BRenderList list, BRect box, BColor color)
     {
         var pen = new Pen(list, box, color);

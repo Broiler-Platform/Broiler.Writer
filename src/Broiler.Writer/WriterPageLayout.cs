@@ -131,11 +131,10 @@ internal static partial class WriterPageLayout
         private bool _syncing;
         private double _scrollY;
         private double _scrollX;
-        private readonly StandardLabel? _pageCaption;
         private readonly BRenderList _previewCommands = new();
         private BPageImageCache? _stripImages;
         private IUiImageHost? _stripImagesHost;
-        internal UiElement? StatusNavigation { get; }
+        internal WriterPageNavigation? StatusNavigation { get; }
         private RichTextPosition? _dragAnchor;
         private bool _revealEmbeddedCaret;
         internal event EventHandler? PictureSelectionChanged;
@@ -388,8 +387,7 @@ internal static partial class WriterPageLayout
             {
                 InitializeLegacyPageContextMenu();
                 _preview.ShowCaption = false;
-                _pageCaption = new StandardLabel { Font = new BFontStyle("Segoe UI", 12), Foreground = WriterPalette.Title };
-                StatusNavigation = new StandardPageNavigation(_previous, _next, _pageCaption);
+                StatusNavigation = new WriterPageNavigation(_previous, _next);
                 foreach (var button in new[] { _close, _go, _edit, _type, _objects, _objectProperties })
                     button.Visibility = UiVisibility.Collapsed;
             }
@@ -1256,7 +1254,7 @@ internal static partial class WriterPageLayout
         {
             _previous.IsEnabled = _preview.PageIndex > 0;
             _next.IsEnabled = _preview.PageIndex + 1 < _preview.PageCount;
-            if (_pageCaption is not null) _pageCaption.Text = $"Page {_preview.PageIndex + 1} of {_preview.PageCount}";
+            StatusNavigation?.Show(_preview.PageIndex + 1, _preview.PageCount);
             if (_draft is not null)
             {
                 _previous.IsEnabled = _next.IsEnabled = _go.IsEnabled = false;

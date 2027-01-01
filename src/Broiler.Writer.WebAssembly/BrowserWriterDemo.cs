@@ -90,8 +90,7 @@ internal sealed partial class BrowserWriterDemo : IDisposable
     private readonly StandardMenu _menu;
     private readonly StandardToolbar _toolbar;
     private readonly StandardLabel _paneHeader;
-    private readonly StandardLabel _status;
-    private readonly StandardLabel _statusState;
+    private readonly WriterStatusBar _statusBar;
     private string _documentName = UntitledDocumentName;
     private readonly BrowserDocumentState _documentState = new();
     private bool _isModified => _documentState.IsModified;
@@ -230,20 +229,7 @@ internal sealed partial class BrowserWriterDemo : IDisposable
             Font = new BFontStyle("Segoe UI", 12, BFontWeight.SemiBold),
             Foreground = WriterPalette.Muted,
         };
-        _status = new StandardLabel
-        {
-            Text = string.Empty,
-            Font = new BFontStyle("Segoe UI", 13),
-            Foreground = WriterPalette.Muted,
-            Trimming = UiTextTrimming.CharacterEllipsis,
-        };
-        _statusState = new StandardLabel
-        {
-            Text = string.Empty,
-            Font = new BFontStyle("Segoe UI", 13),
-            Foreground = WriterPalette.Muted,
-            Trimming = UiTextTrimming.CharacterEllipsis,
-        };
+        _statusBar = new WriterStatusBar(_pageEditor.StatusNavigation);
 
         _rootWindow = new StandardWindow
         {
@@ -269,8 +255,7 @@ internal sealed partial class BrowserWriterDemo : IDisposable
             _formatCodesSplitter,
             _paneHeader,
             _formatCodesView,
-            _status,
-            _statusState);
+            _statusBar);
         _rootWindow.AddChild(_content);
         _rootWindow.OpenOwnedWindow(_tooltip, new BRect(0, 0, 1, 1));
         _tooltip.Deactivate();
@@ -1510,7 +1495,7 @@ internal sealed partial class BrowserWriterDemo : IDisposable
             caret?.SelectionStart ?? 0,
             caret?.SelectionLength ?? 0,
             focusedIsText,
-            _status.Text + " · " + _statusState.Text,
+            _statusBar.Status.Everything,
             darkTheme: false);
     }
 
@@ -1619,30 +1604,17 @@ internal sealed partial class BrowserWriterDemo : IDisposable
         if (_zoomCombo is not null && zoomIndex >= 0)
             _zoomCombo.SelectIndex(zoomIndex);
 
-        _status.Text = BuildStatusFacts();
-        _statusState.Text = BuildStatusState();
+        _statusBar.Status = BuildStatus();
         BrowserInterop.ScheduleFrame();
     }
 
-    /// <summary>What the status line says on the left: what is in the document.</summary>
-    private string BuildStatusFacts()
-    {
-        int paragraphs = _editor.Document.ParagraphCount;
-        int chars = _editor.GetPlainText().Length;
-        string paragraphText = paragraphs.ToString(CultureInfo.InvariantCulture) + (paragraphs == 1 ? " paragraph" : " paragraphs");
-        string charText = chars.ToString(CultureInfo.InvariantCulture) + (chars == 1 ? " character" : " characters");
-        string facts = paragraphText + " · " + charText;
-        return _editor.Selection.IsEmpty ? facts : facts + " · selection";
-    }
-
     /// <summary>
-    /// What it says on the right: the state you are working in, and anything that went wrong.
+    /// What the status line says: what is in the document, anything that went wrong, and the state
+    /// you are working in.
     /// </summary>
-    private string BuildStatusState()
-    {
-        string state = CurrentStyleText() + " · " + WriterZoom.Describe(_zoom);
-        return _problem is null ? state : _problem + " · " + state;
-    }
+    private WriterStatus BuildStatus() => new(
+        _editor.Document.ParagraphCount, _editor.GetPlainText().Length, !_editor.Selection.IsEmpty,
+        CurrentStyleText(), WriterZoom.Describe(_zoom), _problem);
 
     /// <summary>What a document with no file behind it is called.</summary>
     private const string UntitledDocumentName = "Untitled document";
@@ -1768,8 +1740,6 @@ internal sealed partial class BrowserWriterDemo : IDisposable
         private const double Margin = 24;
         private const double ToolbarHeight = 40;
         private const double WorkspaceTop = 14;
-        private const double StatusLabelHeight = 22;
-        private double StatusHeight => _pageNavigation?.Visibility == UiVisibility.Visible ? 30 : StatusLabelHeight;
         private const double StatusGap = 12;
         private const double PaneHeaderHeight = 20;
         private const double MinWidth = 900;
@@ -1781,9 +1751,7 @@ internal sealed partial class BrowserWriterDemo : IDisposable
         private readonly StandardSplitter _formatCodesSplitter;
         private readonly StandardLabel _paneHeader;
         private readonly StandardFormatCodeView _formatCodesView;
-        private readonly StandardLabel _status;
-        private readonly StandardLabel _statusState;
-        private readonly UiElement? _pageNavigation;
+        private readonly WriterStatusBar _statusBar;
         private bool _isFormatCodesVisible = true;
 
         public WriterContent(
@@ -1793,27 +1761,21 @@ internal sealed partial class BrowserWriterDemo : IDisposable
             StandardSplitter formatCodesSplitter,
             StandardLabel paneHeader,
             StandardFormatCodeView formatCodesView,
-            StandardLabel status,
-            StandardLabel statusState)
+            WriterStatusBar statusBar)
         {
             _menu = menu;
             _toolbar = toolbar;
             _editor = editor;
-            _pageNavigation = (editor as WriterPageLayout.PageLayoutContent)?.StatusNavigation;
-            if (_pageNavigation is not null)
-                AddChild(_pageNavigation);
             _formatCodesSplitter = formatCodesSplitter;
             _paneHeader = paneHeader;
             _formatCodesView = formatCodesView;
-            _status = status;
-            _statusState = statusState;
+            _statusBar = statusBar;
 
             AddChild(_editor);
             AddChild(_formatCodesSplitter);
             AddChild(_paneHeader);
             AddChild(_formatCodesView);
-            AddChild(_status);
-            AddChild(_statusState);
+            AddChild(_statusBar);
 
             // Children paint in order. Keep command popups above the document.
             AddChild(_toolbar);
@@ -1855,9 +1817,7 @@ internal sealed partial class BrowserWriterDemo : IDisposable
                 _paneHeader.Measure(new BSize(contentWidth, PaneHeaderHeight));
                 _formatCodesView.Measure(new BSize(contentWidth, Math.Max(WriterFormatCodesLayout.MinimumPaneHeight, height * 0.25)));
             }
-            _pageNavigation?.Measure(new BSize(contentWidth, StatusHeight));
-            _status.Measure(new BSize(contentWidth, StatusLabelHeight));
-            _statusState.Measure(new BSize(contentWidth, StatusLabelHeight));
+            _statusBar.Measure(new BSize(contentWidth, _statusBar.LineHeight));
 
             return new BSize(width, height);
         }
@@ -1868,7 +1828,7 @@ internal sealed partial class BrowserWriterDemo : IDisposable
         /// the number 182.
         /// </summary>
         private double ChromeHeight() =>
-            _menu.MenuBarHeight + ToolbarHeight + WorkspaceTop + StatusGap + StatusHeight + (Margin * 2);
+            _menu.MenuBarHeight + ToolbarHeight + WorkspaceTop + StatusGap + _statusBar.LineHeight + (Margin * 2);
 
         protected override void ArrangeCore(BRect finalRect)
         {
@@ -1881,7 +1841,7 @@ internal sealed partial class BrowserWriterDemo : IDisposable
             double y = finalRect.Top + _menu.MenuBarHeight + toolbarHeight + WorkspaceTop;
             double width = Math.Max(0, finalRect.Width - (margin * 2));
 
-            double statusTop = finalRect.Bottom - margin - StatusHeight;
+            double statusTop = finalRect.Bottom - margin - _statusBar.LineHeight;
             double workspaceHeight = Math.Max(0, statusTop - y - StatusGap);
 
             // The pane's header and splitter come out of the workspace before it is split, so the
@@ -1902,19 +1862,7 @@ internal sealed partial class BrowserWriterDemo : IDisposable
                 _formatCodesView.Arrange(new BRect(x, headerTop + PaneHeaderHeight, width, layout.PaneHeight));
             }
 
-            double navigationWidth = _pageNavigation?.Visibility == UiVisibility.Visible
-                ? Math.Min(width, _pageNavigation.DesiredSize.Width)
-                : 0;
-            double stateWidth = Math.Min(width - navigationWidth, _statusState.DesiredSize.Width);
-            double navigationLeft = Math.Min(x + (width - navigationWidth) / 2,
-                x + width - stateWidth - navigationWidth);
-            double factsRight = navigationWidth > 0 ? navigationLeft : x + width - stateWidth;
-            double factsWidth = Math.Max(0, factsRight - x - 16);
-            double labelTop = statusTop + (StatusHeight - StatusLabelHeight) / 2;
-            _status.Arrange(new BRect(x, labelTop, factsWidth, StatusLabelHeight));
-            _statusState.Arrange(new BRect(x + width - stateWidth, labelTop, stateWidth, StatusLabelHeight));
-            if (navigationWidth > 0)
-                _pageNavigation!.Arrange(new BRect(navigationLeft, statusTop, navigationWidth, StatusHeight));
+            _statusBar.Arrange(new BRect(x, statusTop, width, _statusBar.LineHeight));
         }
 
         protected override void RenderCore(UiRenderContext context)
