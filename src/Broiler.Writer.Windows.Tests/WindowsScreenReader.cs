@@ -144,7 +144,7 @@ internal sealed class WindowsNarrator : IDisposable
             if (!last.StartsWith("Copied last phrase", StringComparison.Ordinal))
                 heard = last;
         }
-        while (heard.Length > 0 && !heard.Contains(expected) && patience.Elapsed < TimeSpan.FromSeconds(30));
+        while ((heard.Length == 0 || !heard.Contains(expected)) && patience.Elapsed < TimeSpan.FromSeconds(30));
         return heard;
     }
 
