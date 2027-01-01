@@ -198,9 +198,9 @@ public sealed class WriterReadingPlaceTests
         session.App.Editor.Selection = place switch
         {
             // Near the end of the line, as a hand on the mouse would leave it.
-            Place.EndOfFirstLine => RichTextRange.Caret(document.PositionAt(0, WriterFixtures.LongLine.Length - 24)),
+            Place.EndOfFirstLine => RichTextRange.Caret(document.PositionAt(0, WriterFixtures.LongLine.Length - 1)),
             Place.LastPage => RichTextRange.Caret(document.End),
-            _ => new RichTextRange(document.PositionAt(0, 9), document.PositionAt(0, WriterFixtures.LongLine.Length - 30)),
+            _ => new RichTextRange(document.PositionAt(0, 9), document.PositionAt(0, WriterFixtures.LongLine.Length - 4)),
         };
         session.App.RenderFrame();
         return session;

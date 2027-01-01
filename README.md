@@ -102,7 +102,8 @@ NuGet feed. With an export-capable package version, set
 ## Dialogs
 
 New, Open and File → Exit ask what to do with unsaved edits: **Save**, **Discard** or
-**Cancel**. Escape and the prompt's close button cancel the action. Saving continues the
+**Cancel**. A document that has been undone back to the way it was saved has none, and nothing
+asks. Escape and the prompt's close button cancel the action. Saving continues the
 action only after the write succeeds; cancelling Save As or a platform picker keeps the
 document open. The Windows title-bar close button and Alt+F4 use the same prompt. Android
 Back also requests a guarded close. The browser uses the shared prompt for New/Open and
@@ -112,6 +113,18 @@ Broiler.UI's existing modal dialog, buttons and result events supply the prompt;
 change is needed. Linux's File → Exit is guarded and Escape dismisses dialogs. Its native
 window-manager close still bypasses confirmation because the current graphics package exposes
 only a latched close flag, without a cancellation/reset API.
+
+Open and Save As start in the folder of the open document, then in the one a document was last
+opened from or saved to, and otherwise in Documents. Pictures have a folder of their own. A folder is
+remembered once something has been read from it or written to it, and one that is gone is passed over.
+
+A save is confirmed in the status line until the document changes. What goes wrong — a save, an
+open, a picture, a print job — is shown in a strip under the toolbar that stays until it is resolved
+or dismissed. It offers to try again or choose another file, and shows the whole message on request.
+
+Dialogs work without a mouse. **Tab** and **Shift+Tab** move between the controls, and **Ctrl+Tab**
+leaves a field that types its tabs, such as the text editor of Page Layout. Buttons are as wide as
+their labels and wrap in a narrow window rather than being cut.
 
 Help → About Broiler Writer opens Broiler.UI's `StandardAboutDialog`, showing Writer's
 assembly informational version, the embedded `About.png` artwork, the
@@ -149,7 +162,8 @@ Each head passes its own print host: the Windows head prints through the spooler
 (`WindowsPrintHost`), the Linux head through CUPS when libcups is installed
 (`LinuxCupsPrintHost`, handed PDF written by `PdfRasterPageWriter`), and the Android head through
 the system print UI, which takes the place of the dialog (`AndroidPrintHost`). The WebAssembly head
-has no print host yet, so it offers no Print. The status line says how the job ended.
+has no print host yet, so it offers no Print. The status line says when the job is done, and the
+strip under the toolbar says when it failed.
 
 ## Fonts
 
@@ -198,11 +212,45 @@ and wraps to the column the window actually has. Nothing scaled is written back:
 saves at the size it was authored at whatever it is being read at. `WriterZoom` holds the
 ladder and the key policy, shared by the desktop and browser heads.
 
+Zooming, resizing the window and opening the Formatting Codes keep your place. A caret that was in
+view stays in view, and someone who had scrolled away from it stays on the lines they were reading.
+
+## Keyboard
+
+| Keys | What they do |
+|---|---|
+| **Ctrl+N**, **Ctrl+O**, **Ctrl+S**, **Ctrl+Shift+S**, **Ctrl+P** | New, Open, Save, Save As, Print |
+| **Ctrl+Z**, **Ctrl+Y** | Undo, Redo |
+| **Ctrl+X**, **Ctrl+C**, **Ctrl+V**, **Ctrl+A** | Cut, Copy, Paste, Select all |
+| **Ctrl+B**, **Ctrl+I**, **Ctrl+U** | Bold, Italic, Underline |
+| **Ctrl+L**, **Ctrl+E**, **Ctrl+R**, **Ctrl+J** | Align left, centre, right, justify |
+| **Ctrl+plus**, **Ctrl+minus**, **Ctrl+0** | Zoom in, out, back to 100% |
+| **F6**, **Shift+F6** | Move between the document, the Formatting Codes, the menu and a message |
+| **Ctrl+Shift+F3** | Show or hide the Formatting Codes |
+
+`WriterShortcuts` is the one table behind the menu, the tooltips and the key handler, so a key that
+is named is a key that is answered. In the browser **Ctrl+N**, **Ctrl+P** and the alignment keys are
+the browser's own.
+
+## Accessibility
+
+Every control of the window and its dialogs says in words what it is. On Windows they reach screen
+readers through UI Automation: the main window and each dialog's window carry
+`WindowsAutomationBridge` from `Broiler.Hosting.Windows`. Questions from another process arrive on
+other threads, and `WriterUiDispatcher` keeps them until the window's own loop takes them.
+
+Broiler.UI does not describe the entries of a menu bar yet, so the Writer says each one aloud as the
+arrows reach it. The connection has been read by an outside client under Wine and not yet with
+Narrator on Windows. [The record](docs/writer-ui-ux-baseline.md#checks-that-need-a-native-window)
+lists what is left to check.
+
 ## UI and UX roadmap
 
-The [Writer UI and UX roadmap](docs/writer-ui-ux-roadmap.md) tracks proposed improvements
+The [Writer UI and UX roadmap](docs/writer-ui-ux-roadmap.md) tracks improvements
 to file commands, accessibility, zoom, the writing workspace, search and formatting.
-Each milestone includes implementation tasks and acceptance checks.
+Each milestone includes implementation tasks and acceptance checks. The
+[baseline](docs/writer-ui-ux-baseline.md) records what was found, how to see it again, and what is
+still open.
 
 ## Solutions
 
@@ -366,7 +414,7 @@ packages, the same ones the other Broiler applications use.
 |---|---|
 | `src/Broiler.Writer` | Shared application (`Broiler.Writer.Core`) — window, dialogs, menu, toolbar, icons, RichEdit surface, palette, format registry, reveal-codes controller, pane layout, shortcuts and zoom |
 | `src/Broiler.Writer.FormatCodes` | UI-independent Formatting Codes projection scheduler; depends only on `Broiler.Documents.FormatCodes` |
-| `src/Broiler.Writer.FormatCodes.Tests` | xUnit suite — format codes, document load, image render, PDF policy, zoom, desktop host smoke |
+| `src/Broiler.Writer.FormatCodes.Tests` | xUnit suite — format codes, document load, image render, PDF policy, zoom, desktop host smoke, and whole sessions in `WriterSession` |
 | `src/Broiler.Writer.Windows` | Windows head — `WinExe`, Direct2D, Win32 clipboard, and the break-out host that gives each dialog its own OS window |
 | `src/Broiler.Writer.Linux` | Linux head — X11 clipboard and input coordination |
 | `src/Broiler.Writer.Android` | Android head — activity, manifest, resources |

@@ -1,0 +1,101 @@
+# Writer UI and UX baseline
+
+The record milestone M0 of the [UI and UX roadmap](writer-ui-ux-roadmap.md) asks for: what the Writer did before the work began, how each finding of the review can be seen again, and what it does now. Recorded on 1 January 2027.
+
+## What was measured
+
+| | |
+| --- | --- |
+| Commit | `daa88a9`. Against the reviewed `44f9696` it changes package pins and documentation, and no source. |
+| Machine | Ubuntu 24.04 x64, .NET SDK 10.0.116, display scale 100% |
+| Views | Paginated with the Formatting Codes open, which is how the Writer starts, and continuous |
+| Sizes | 1120 × 780, 651 × 511 and 635 × 472, which is the client area a 651 × 511 window leaves on Windows 11. For a phone 420 × 780 and 360 × 640 with the compact toolbar. |
+| Test suite | 437 passed, 0 failed, 0 skipped. There were no failures to carry over. |
+
+| Packages | Version |
+| --- | --- |
+| Broiler.UI, 46 packages | `0.1.0-preview.37` |
+| Broiler.Documents.Model, Pagination, FormatCodes | `0.1.0-preview.44` |
+| Broiler.Documents and its codecs | `0.1.0-preview.42` |
+| Broiler.Documents.Pdf | `0.1.0-preview.41` |
+| Broiler.Graphics, Graphics.Windows | `0.1.0-preview.25` |
+| Broiler.Graphics.Linux, Graphics.WebAssembly | `0.1.0-preview.20` |
+| Broiler.Hosting, each platform | `0.1.0-preview.18` |
+
+Three ways of looking at it were used, because each shows something the others cannot:
+
+- **Offscreen.** `WriterSession` in the test project sends input through `WriterApp.Dispatch` and reads the frame that comes out. It runs with the suite, in every size, and it is where a regression is caught.
+- **The Windows build under Wine 9.** Published for `win-x64` on the ordinary runtime, driven by real key presses, and read by a UI Automation client in a process of its own. It has the message loop, the Direct2D windows and the native focus that the first way leaves out.
+- **The browser build in Chromium.** Driven through its page.
+
+None of these is Windows. Narrator, high contrast, display scales other than 100%, touch, and any Android device are still to be checked, and the roadmap keeps those items open.
+
+## The review's findings
+
+Every finding could be reproduced.
+
+| Finding | At the baseline | Repeatable case | Now |
+| --- | --- | --- | --- |
+| Ctrl+S, Ctrl+O and Ctrl+N did nothing | Nothing opened, offscreen or under Wine | [WriterShortcutTests](../src/Broiler.Writer.FormatCodes.Tests/WriterShortcutTests.cs) | Fixed (1.1) |
+| Save As opened in the launcher's folder | The picker started in the process's working directory | [WriterFoldersTests](../src/Broiler.Writer.FormatCodes.Tests/WriterFoldersTests.cs) | Fixed (1.2) |
+| Undoing every edit still triggered the close prompt | The title kept its mark and the prompt appeared | [WriterDocumentChangesTests](../src/Broiler.Writer.FormatCodes.Tests/WriterDocumentChangesTests.cs) | Fixed (1.3) |
+| A failed picture was recorded and never shown | The message was set and drawn nowhere | [WriterOutcomeTests](../src/Broiler.Writer.FormatCodes.Tests/WriterOutcomeTests.cs) | Fixed (1.4) |
+| Windows exposed one unnamed client pane | The client found `Pane ''` and nothing in it | [Steps below](#checks-that-need-a-native-window) | Connected (2.1), open on Windows |
+| File, Font and Save As did not expose their controls | The same cause, in the dialogs' own windows | [WriterAccessibilityTests](../src/Broiler.Writer.FormatCodes.Tests/WriterAccessibilityTests.cs) for the names | Connected (2.1), open on Windows |
+| At 651 × 511 Page Layout's labels ran together | Eight slots of 75 pixels for labels of up to 109 | [WriterDialogActionTests](../src/Broiler.Writer.FormatCodes.Tests/WriterDialogActionTests.cs) | Fixed (3.4) |
+| Status text was cut off | The counts ended in an ellipsis beside two disabled page buttons | [WriterStatusBarTests](../src/Broiler.Writer.FormatCodes.Tests/WriterStatusBarTests.cs) | Fixed (3.5) |
+| 200% zoom left the editing area blank | The caret was at 313 in an editor that ends at 305, and at 400% at 545 | [WriterReadingPlaceTests](../src/Broiler.Writer.FormatCodes.Tests/WriterReadingPlaceTests.cs) | Fixed (3.1) |
+| Startup placed the caret after 307 characters of sample text | 307 characters | The status line of a fresh start | Open (M4) |
+| Formatting Codes took a quarter of the window without a close button | 190 of 780 pixels | A fresh start at 1120 × 780 | Open (M4) |
+| Ctrl+F produced no search | No command by that name | The Edit menu | Open (M5) |
+| Font family and size need a dialog, the selection has no count, menus show no shortcuts | As described | A fresh start | Open (M6) |
+
+## What else turned up
+
+Fixed along the way, each with a test unless it says otherwise:
+
+- Tab did nothing in any dialog, and typing into the Save As picker went nowhere. Every dialog opened with the focus on its own frame.
+- Windows numbers its keys and names none of them, so F6 and Ctrl+Shift+F3 worked everywhere but there.
+- On Windows a dialog ignored the keyboard until it was clicked, because its window kept the native focus from the child that answers keys. Only the run under Wine could show this.
+- After a command from the menu or the toolbar the keyboard stayed with the menu or the button, and the next thing typed was lost.
+- Page Layout's three editing modes take Tab for themselves, which left Apply and the Finish buttons to the mouse. Ctrl+Tab reaches them.
+- "Clear language" was cut at every size, and so were two instructions that list what may be typed.
+- The Formatting Codes of a long document were written into the window from another thread.
+- The tooltips of the alignment buttons named keys that nothing answered.
+- The browser shell had the same faults in its own copy of the code. They were checked in Chromium and have no automated test.
+
+Still open:
+
+| Observation | Where it belongs |
+| --- | --- |
+| **Save As replaces an existing file without asking.** | Writer or Broiler.UI's picker. It can lose work and is not on the roadmap yet. |
+| Escape in Page Layout's text editor closes the dialog and drops the text without asking. | 6.6 |
+| A menu bar's entries are not described to UI Automation. The Writer says them aloud as the arrows reach them, and that is all a screen reader gets. | Broiler.UI, 2.2 |
+| The menus do not draw the shortcuts they carry. | Broiler.UI, 6.4 |
+| With an on-screen keyboard over half of a phone, the longest forms are squeezed until their labels are cut. They need to scroll. | 6.6 |
+| Broiler.UI's Page setup form has rows of one height and cuts a label at 360 pixels. Its file picker leaves 46 pixels for the name there, and at 651 cuts the line that says what to do. | Broiler.UI, 6.6 |
+| On Linux the picker lists every mounted file system, all of them as "File system". | Broiler.UI |
+
+## Behavior that was already right
+
+Roadmap item 0.4 asks for the coverage that keeps it that way. All of it existed at the baseline and still passes. Three of the existing tests were changed: two find toolbar buttons by the names they have now, such as "Bold" for "B", and a zoom test holds Ctrl on the wheel event itself, as both desktop heads deliver it.
+
+| Behavior | Tests |
+| --- | --- |
+| Selection and Formatting Codes stay in step | `WriterFormatCodesControllerTests`, `WriterPaginatedEditorTests` |
+| Bold, undo and the editor's other keys | `WriterCharacterFormattingTests`, `WriterPageLayoutTests`, `WriterShortcutTests` |
+| Everything in the toolbar's overflow can be reached | `WriterToolbarOverflowTests` |
+| Page navigation | `WriterPageLayoutTests`, `WriterShellTests` |
+| Recovery of a draft | `WriterRecoveryCheckpointTests`, `BrowserDocumentStateTests` |
+| Review before a save that loses something, and cancelling it | `WriterSaveReviewTests`, `WriterDocumentChangesTests` |
+
+## Checks that need a native window
+
+To be done on Windows, on the published build. The first two were done under Wine with the results given.
+
+1. Start the Writer and open it in a UI Automation inspector. The window holds one child with the toolbar, the document, the Formatting Codes, the status line and the menu bar. *Under Wine the client read them all: "Save" is an enabled button described as "Save (Ctrl+S)", and the document has the focus. A press arriving on another thread opened the picker in 0.2 seconds, and its window could be read the same way.*
+2. Type into a new document and press Ctrl+S. Type a name without touching the mouse and press Enter. Type a character, undo it and press Alt+F4: the Writer closes without a question. Repeat with a redo in between: it asks. *Passed under Wine, as did zooming to 200% and resizing at 635 × 472 with the caret in view.*
+3. Press a button from the inspector. Wine's client cannot, so this has only been tried from inside the process.
+4. With Narrator, create a document, select and bold text, open Font, cancel it, save and reopen. Listen for the names, the menu entries and a failed save.
+5. Repeat at 150% and 200% display scale and with a high-contrast theme.
+6. Publish with NativeAOT. *The compiler step finishes for `win-x64` without a warning. The link step needs Windows.*

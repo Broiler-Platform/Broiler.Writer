@@ -13,8 +13,11 @@ internal static class WriterFixtures
     /// <summary>A word that <see cref="RepeatedWordAcrossRuns"/> spells three times, once across a style change.</summary>
     public const string RepeatedWord = "harbour";
 
-    /// <summary>One paragraph wide enough to pass the middle of an A4 page without wrapping.</summary>
-    public const string LongLine = "A single long line that reaches well past the middle of the page before it ends";
+    /// <summary>
+    /// One paragraph wide enough to pass the middle of an A4 page without wrapping, in the widest
+    /// font a machine without Segoe UI falls back to as well.
+    /// </summary>
+    public const string LongLine = "One line that runs well past the middle of the page";
 
     /// <summary>
     /// Text whose characters, code units and glyphs do not count the same: an accent, a combining

@@ -177,6 +177,7 @@ internal sealed partial class BrowserWriterDemo : IDisposable
 #if BROILER_SHARED_PARAGRAPH_COMPOSITION
             UseSharedParagraphComposition = true,
 #endif
+            AccessibleName = WriterPageLayout.DocumentName,
             PreferredSize = new BSize(760, 520),
             PlaceholderText = "Start writing in Broiler Writer...",
             Font = new BFontStyle("Segoe UI", 17),
@@ -674,6 +675,7 @@ internal sealed partial class BrowserWriterDemo : IDisposable
 
         var menu = new StandardMenu
         {
+            AccessibleName = "Menu bar",
             PresentationMode = UiMenuPresentationMode.MenuBar,
             PreferredSize = new BSize(360, 30),
             MenuBarHeight = 30,
@@ -776,6 +778,7 @@ internal sealed partial class BrowserWriterDemo : IDisposable
             if (!WriterZoom.Same(level, _zoom))
                 ApplyZoom(level);
         };
+        WriterAccessibleNames.NameWithValue(combo, "Zoom");
         return combo;
     }
 
@@ -860,7 +863,9 @@ internal sealed partial class BrowserWriterDemo : IDisposable
             Font = new BFontStyle("Segoe UI", 15),
         };
 
-        StandardButton newButton = ToolbarAction("New", "New document (Ctrl+N)", NewDocument, WriterIcons.NewDocument);
+        // No key for New here, nor for the alignments below: Ctrl+N opens a window of the browser's,
+        // Ctrl+L goes to its address bar, and Ctrl+R loads the page again.
+        StandardButton newButton = ToolbarAction("New", "New document", NewDocument, WriterIcons.NewDocument);
         StandardButton openButton = ToolbarAction("Open", "Open... (Ctrl+O)", RequestOpenDocument, WriterIcons.OpenDocument);
         StandardButton saveButton = ToolbarAction("Export", "Export download (Ctrl+S)", SaveDocument, WriterIcons.Save);
         StandardButton saveAsButton = ToolbarAction("Export as", "Export as (Ctrl+Shift+S)", SaveDocumentAs, WriterIcons.SaveAs);
@@ -877,9 +882,9 @@ internal sealed partial class BrowserWriterDemo : IDisposable
         StandardToggleButton underlineButton = ToolbarToggle("U", "Underline (Ctrl+U)", RichEditCommand.Underline, BFontWeight.Normal);
         StandardToggleButton strikeButton = ToolbarToggle("S", "Strikethrough", RichEditCommand.Strikethrough, BFontWeight.Normal);
         StandardButton clearButton = ToolbarCommand("Clear", "Clear formatting", RichEditCommand.ClearFormatting, WriterIcons.ClearFormatting);
-        StandardToggleButton leftButton = ToolbarToggle("Left", "Align left (Ctrl+L)", RichEditCommand.AlignLeft, BFontWeight.Normal, icon: WriterIcons.AlignLeft);
-        StandardToggleButton centerButton = ToolbarToggle("Center", "Align center (Ctrl+E)", RichEditCommand.AlignCenter, BFontWeight.Normal, icon: WriterIcons.AlignCenter);
-        StandardToggleButton rightButton = ToolbarToggle("Right", "Align right (Ctrl+R)", RichEditCommand.AlignRight, BFontWeight.Normal, icon: WriterIcons.AlignRight);
+        StandardToggleButton leftButton = ToolbarToggle("Left", "Align left", RichEditCommand.AlignLeft, BFontWeight.Normal, icon: WriterIcons.AlignLeft);
+        StandardToggleButton centerButton = ToolbarToggle("Center", "Align center", RichEditCommand.AlignCenter, BFontWeight.Normal, icon: WriterIcons.AlignCenter);
+        StandardToggleButton rightButton = ToolbarToggle("Right", "Align right", RichEditCommand.AlignRight, BFontWeight.Normal, icon: WriterIcons.AlignRight);
         StandardToggleButton bulletsButton = ToolbarToggle("Bullets", "Bullet list", RichEditCommand.BulletList, BFontWeight.Normal, icon: WriterIcons.BulletList);
         StandardToggleButton numberedButton = ToolbarToggle("Numbered", "Numbered list", RichEditCommand.NumberedList, BFontWeight.Normal, icon: WriterIcons.NumberedList);
         StandardButton indentButton = ToolbarCommand("Indent", "Indent", RichEditCommand.Indent, WriterIcons.Indent);
@@ -978,6 +983,7 @@ internal sealed partial class BrowserWriterDemo : IDisposable
         var button = new StandardToggleButton
         {
             Text = text,
+            AccessibleName = WriterAccessibleNames.CommandIn(tip),
             ToolTipText = tip,
             PreferredSize = new BSize(IconButtonExtent, IconButtonExtent),
             Font = new BFontStyle("Segoe UI", 13, weight, slant),
@@ -1008,9 +1014,10 @@ internal sealed partial class BrowserWriterDemo : IDisposable
         Action<BRenderList, BRect, BColor>? icon) =>
         new()
         {
-            // The caption stays set even when an icon is what gets drawn: it is the name the
-            // button reports to a screen reader, and the name the overflow drop-down finds it by.
+            // The caption stays set even when an icon is what gets drawn: the overflow drop-down
+            // shows it. A screen reader gets the command's whole name, which "B" and "+" are not.
             Text = text,
+            AccessibleName = WriterAccessibleNames.CommandIn(tip),
             ToolTipText = tip,
             PreferredSize = new BSize(width, IconButtonExtent),
             Font = new BFontStyle("Segoe UI", 13),
