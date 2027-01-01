@@ -66,6 +66,26 @@ jobs:
       - name: Build
         run: dotnet build ${{ matrix.solution }} -c Release
 
+      # A screen reader, to hear what somebody is told who cannot see the window.
+      - name: Get NVDA
+        if: matrix.name == 'Windows head from outside'
+        shell: pwsh
+        env:
+          VERSION: 2026.3.3
+        run: |
+          $setup = Join-Path $env:RUNNER_TEMP 'nvda-setup.exe'
+          $folder = Join-Path $env:RUNNER_TEMP 'nvda'
+          foreach ($url in "https://download.nvaccess.org/releases/$env:VERSION/nvda_$env:VERSION.exe", "https://www.nvaccess.org/files/nvda/releases/$env:VERSION/nvda_$env:VERSION.exe", "https://github.com/nvaccess/nvda/releases/download/release-$env:VERSION/nvda_$env:VERSION.exe") {
+            try { Invoke-WebRequest $url -OutFile $setup; Write-Host "From $url"; break } catch { Write-Host "$url : $_" }
+          }
+          Get-FileHash $setup -Algorithm SHA256 | Format-List
+          $signature = Get-AuthenticodeSignature $setup
+          Write-Host $signature.Status $signature.SignerCertificate.Subject
+          Start-Process $setup -ArgumentList '--create-portable-silent', "--portable-path=$folder", '--minimal' -Wait
+          for ($i = 0; $i -lt 60 -and -not (Test-Path "$folder\nvda.exe"); $i++) { Start-Sleep 1 }
+          Get-ChildItem $folder | Select-Object -First 12 | Format-Table Name, Length
+          "BROILER_NVDA=$folder\nvda.exe" >> $env:GITHUB_ENV
+
       - name: Test
         if: matrix.test
         env:

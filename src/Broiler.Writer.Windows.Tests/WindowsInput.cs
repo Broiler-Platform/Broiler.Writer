@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Drawing;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -104,6 +105,20 @@ internal static unsafe class WindowsInput
     {
         HWND window = PInvoke.GetForegroundWindow();
         return (window, ProcessOf(window));
+    }
+
+    /// <summary>What lies on what on the desktop, the top first, with a star at the window that has the keyboard.</summary>
+    public static string Stack()
+    {
+        var found = new List<string>();
+        HWND front = PInvoke.GetForegroundWindow();
+        PInvoke.EnumWindows((handle, _) =>
+        {
+            if (PInvoke.IsWindowVisible(handle) && TitleOf(handle) is { Length: > 0 } title)
+                found.Add((handle == front ? "*" : "") + "'" + title + "' of " + Process.GetProcessById(ProcessOf(handle)).ProcessName);
+            return found.Count < 6;
+        }, default);
+        return string.Join(" on ", found);
     }
 
     /// <summary>Brings a window to the front. Windows lets a program do that which has had the last key.</summary>

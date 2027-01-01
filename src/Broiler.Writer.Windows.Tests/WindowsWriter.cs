@@ -234,7 +234,7 @@ internal sealed class WindowsWriter : IDisposable
     public static T Until<T>(Func<T> read, Func<T, bool> isRight, string what) => Until(read, isRight, () => what);
 
     /// <summary>Waits until something is as it has to be, and says what was waited for if it never is.</summary>
-    public static T Until<T>(Func<T> read, Func<T, bool> isRight, Func<string> what)
+    public static T Until<T>(Func<T> read, Func<T, bool> isRight, Func<string> what, TimeSpan? patience = null)
     {
         long start = Stopwatch.GetTimestamp();
         Exception? error = null;
@@ -255,7 +255,7 @@ internal sealed class WindowsWriter : IDisposable
 
             Thread.Sleep(50);
         }
-        while (Stopwatch.GetElapsedTime(start) < Patience);
+        while (Stopwatch.GetElapsedTime(start) < (patience ?? Patience));
 
         throw new TimeoutException(what() + " was waited for in vain. The last that was seen: " + last + (error is null ? "" : "\n" + error));
     }
@@ -265,7 +265,8 @@ internal sealed class WindowsWriter : IDisposable
     {
         var text = new StringBuilder();
         text.AppendLine($"{Executable} on {Environment.OSVersion}, {(_process.HasExited ? "ended with " + _process.ExitCode : "running")}");
-        text.AppendLine($"In front: '{WindowsInput.TitleOf(WindowsInput.Foreground().Window)}'. The keyboard was at: {string.Join(", ", Visited())}. Said: {string.Join(" | ", Said())}");
+        text.AppendLine(WindowsInput.Stack());
+        text.AppendLine($"The keyboard was at: {string.Join(", ", Visited())}. Said: {string.Join(" | ", Said())}");
         foreach ((HWND handle, string title) in _process.HasExited ? [] : WindowsInput.WindowsOf(_process.Id))
             text.AppendLine($"== {title} at {WindowsInput.PlaceOf(handle)}").AppendLine(WindowsControl.Of(handle).Describe());
         return text.ToString();

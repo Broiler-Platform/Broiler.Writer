@@ -179,8 +179,8 @@ public sealed class WriterFromOutsideTests(ITestOutputHelper output) : IDisposab
         // Open Font and cancel it.
         _writer.Choose("Format", "Font");
         WindowsControl font = _writer.Dialog("Font");
-        WindowsWriter.Until(() => WindowsControl.Focused.Name, name => name.Length > 0 && name != "Document", "A control of the Font dialog with the keyboard");
-        output.WriteLine($"Font begins at {WindowsControl.Focused}\n" + font.Describe());
+        WindowsControl first = WindowsWriter.Until(() => WindowsControl.Focused, control => control.Name is "Font family" or "Segoe UI", "The list of fonts with the keyboard");
+        output.WriteLine($"Font begins at {first}\n" + font.Describe());
         _writer.Picture("font");
         _writer.Press("Escape");
         _writer.UntilGone("Font");
@@ -193,6 +193,60 @@ public sealed class WriterFromOutsideTests(ITestOutputHelper output) : IDisposab
         Open(file);
         WindowsWriter.Until(() => _writer.Document.Text, text => text == "Plain and bold", "The text that was saved");
         _writer.Focus("Document");
+    }
+
+    /// <summary>The same with a screen reader beside it, which decides itself what is worth saying.</summary>
+    [Fact]
+    public void A_Screen_Reader_Says_Where_It_Is_And_What_Happens()
+    {
+        Assert.SkipUnless(WindowsScreenReader.Program is not null, "Needs NVDA, whose program BROILER_NVDA names.");
+        string file = Path.Combine(_writer.Folder, "heard.rtf");
+        using var reader = new WindowsScreenReader();
+
+        Assert.Contains("Document", After("the start", _writer.Restart));
+        After("typing", () => _writer.Type("Plain and bold"));
+        Assert.Contains("bold", After("Ctrl+Shift+Left", () => _writer.Press("Ctrl+Shift+Left")));
+        After("Ctrl+B", () => _writer.Press("Ctrl+B"));
+        After("Home", () => _writer.Press("Home"));
+        After("Ctrl+Right", () => _writer.Press("Ctrl+Right"));
+        After("Ctrl+Shift+F3", () => _writer.Press("Ctrl+Shift+F3"));
+        Assert.Contains("Formatting Codes", After("F6", () => _writer.Press("F6")));
+        After("Right", () => _writer.Press("Right"));
+        After("Escape", () => _writer.Press("Escape"));
+        After("F6, F6", () => _writer.Press("F6", "F6"));
+        After("Down", () => _writer.Press("Down"));
+        After("Right, Right", () => _writer.Press("Right", "Right"));
+        Assert.Contains("Font", After("Down", () => _writer.Press("Down")));
+        Assert.Contains("Font", After("Enter", () => _writer.Press("Enter")));
+        After("Tab", () => _writer.Press("Tab"));
+        Assert.Contains("Document", After("Escape", () => _writer.Press("Escape")));
+        Assert.Contains("File name", After("Ctrl+S", () => _writer.Press("Ctrl+S")));
+        After("the name and Enter", () =>
+        {
+            _writer.Type(file);
+            _writer.Press("Enter");
+            _writer.UntilGone("Save As");
+        });
+        Assert.Contains("Find", After("Ctrl+F", () => _writer.Press("Ctrl+F")));
+        Assert.Contains("1 of 1", After("typing 'bold'", () => _writer.Type("bold")));
+        Assert.Contains("No results", After("typing '!'", () => _writer.Type("!")));
+        After("Escape", () => _writer.Press("Escape"));
+        After("Ctrl+O and a name that is not there", () =>
+        {
+            _writer.Press("Ctrl+O");
+            _writer.Focus("File name");
+            _writer.Type(file + ".rtf");
+            _writer.Press("Enter");
+            _writer.UntilGone("Open");
+        });
+
+        string After(string what, Action action)
+        {
+            action();
+            string heard = reader.Heard();
+            output.WriteLine($"{what}: {heard}");
+            return heard;
+        }
     }
 
     // --- Files (M1) --------------------------------------------------------------------------------------
@@ -236,20 +290,24 @@ public sealed class WriterFromOutsideTests(ITestOutputHelper output) : IDisposab
             // On the way out, which is when it would be lost.
             _writer.Press("Alt+F4");
             _writer.Focus("Save");
+            output.WriteLine(WindowsInput.Stack());
             _writer.Press("Enter");
             _writer.Dialog("Save As");
             _writer.Focus("File name");
+            output.WriteLine(WindowsInput.Stack());
             _writer.Type(file);
             _writer.Press("Enter");
             _writer.Dialog("Replace a file");
             _writer.Focus("Choose another name");
+            output.WriteLine(WindowsInput.Stack());
             _writer.Picture("replace-a-file");
             _writer.Press("Tab");
             _writer.Focus("Replace");
             _writer.Press("Space");
             _writer.UntilSaid("Save failed");
+            output.WriteLine(WindowsInput.Stack());
 
-            // The fourth window in a row has gone, and the Writer is still the one in front.
+            // The third dialog in a row has gone, and the Writer is still the one in front.
             _writer.Focus("Document");
         }
 
@@ -259,6 +317,52 @@ public sealed class WriterFromOutsideTests(ITestOutputHelper output) : IDisposab
         _writer.Find("Button", "Try again").Press();
         _writer.UntilTitle(title => title.StartsWith("in-use.rtf", StringComparison.Ordinal), "The name of the file in the title");
         Assert.Contains("Mine", File.ReadAllText(file));
+    }
+
+    /// <summary>A dialog that opens from the answer to another one has to leave the Writer in front like any other.</summary>
+    [Theory]
+    [InlineData("leave")]
+    [InlineData("replace, no")]
+    [InlineData("replace")]
+    public void The_Writer_Stays_In_Front_After_Two_Dialogs(string way)
+    {
+        string file = Path.Combine(_writer.Folder, "there.rtf");
+        File.WriteAllText(file, "something else");
+        _writer.Type("Mine");
+        if (way == "leave")
+        {
+            _writer.Press("Alt+F4");
+            _writer.Focus("Save");
+            output.WriteLine(WindowsInput.Stack());
+            _writer.Press("Enter");
+            _writer.Focus("File name");
+            output.WriteLine(WindowsInput.Stack());
+            _writer.Press("Escape");
+        }
+        else
+        {
+            _writer.Press("Ctrl+S");
+            _writer.Focus("File name");
+            output.WriteLine(WindowsInput.Stack());
+            _writer.Type(file);
+            _writer.Press("Enter");
+            _writer.Focus("Choose another name");
+            output.WriteLine(WindowsInput.Stack());
+            if (way == "replace")
+            {
+                _writer.Press("Tab");
+                _writer.Focus("Replace");
+                _writer.Press("Enter");
+            }
+            else
+            {
+                _writer.Press("Escape");
+            }
+        }
+
+        Thread.Sleep(500);
+        output.WriteLine(WindowsInput.Stack());
+        _writer.Focus("Document");
     }
 
     [Fact]
@@ -512,7 +616,7 @@ public sealed class WriterFromOutsideTests(ITestOutputHelper output) : IDisposab
         _writer.Type("words");
         _writer.Press("Ctrl+P");
         WindowsControl print = _writer.Dialog("Print");
-        WindowsWriter.Until(() => WindowsControl.Focused.Name, name => name.Length > 0 && name != "Document", "A control of the dialog with the keyboard");
+        WindowsWriter.Until(() => WindowsControl.Focused.Name, name => name.StartsWith("Printer: ", StringComparison.Ordinal), "The list of printers with the keyboard");
         output.WriteLine(print.Describe());
         _writer.Picture("print");
         AssertLaidOut(print);
@@ -572,10 +676,11 @@ public sealed class WriterFromOutsideTests(ITestOutputHelper output) : IDisposab
         _writer.Press("Ctrl+Shift+Left");
         WindowsWriter.Until(() => _writer.Document.SelectedText, text => text == "three", "'three' selected");
         _writer.Picture("high-contrast");
-        _writer.Choose("Format", "Font");
-        _writer.Dialog("Font");
-        _writer.Picture("high-contrast-font");
         AssertLaidOut(_writer.Window);
+        _writer.Choose("Format", "Font");
+        WindowsControl font = _writer.Dialog("Font");
+        _writer.Picture("high-contrast-font");
+        AssertLaidOut(font);
     }
 
     // --- Helpers -----------------------------------------------------------------------------------------------

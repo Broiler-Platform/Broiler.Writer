@@ -9,7 +9,7 @@ namespace Broiler.Writer.Windows.Tests;
 /// <summary>A control of the Writer as UI Automation hands it to another program, such as Narrator or NVDA.</summary>
 /// <remarks>
 /// Everything is asked for anew. One that is gone by then answers with a <see cref="COMException"/>, which
-/// <see cref="WindowsWriter.Until{T}(Func{T}, Func{T, bool}, Func{string})"/> knows as a reason to ask again.
+/// <see cref="WindowsWriter.Until{T}(Func{T}, Func{T, bool}, Func{string}, TimeSpan?)"/> knows as a reason to ask again.
 /// </remarks>
 internal sealed unsafe class WindowsControl(IUIAutomationElement element)
 {
