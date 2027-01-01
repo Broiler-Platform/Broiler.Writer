@@ -308,8 +308,11 @@ public sealed class WriterOutcomeTests
         session.Click(session.Find<StandardButton>("Try again"));
         session.Press("End");
         session.DrawnText();
+        session.Press("O", Ctrl);
+        Assert.IsType<StandardFileDialog>(session.Modal).Accept(folder.BlockedFileAfterUnblocking("refused.rtf"));
+        session.DrawnText();
 
-        Assert.Equal([problem, "Saved refused.rtf"], said.Select(item => item.Message));
+        Assert.Equal([problem, "Saved refused.rtf", "Opened refused.rtf"], said.Select(item => item.Message));
 
         // An error is read before other speech, and only the element that reports it can say it is one.
         Assert.Equal(UiSemanticRole.StatusAnnouncement, said[0].Source.Role);

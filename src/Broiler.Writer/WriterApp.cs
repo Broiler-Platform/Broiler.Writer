@@ -1985,9 +1985,12 @@ internal sealed class WriterApp : IDisposable
         FocusEditor();
 
         // The caption already says what was opened. What it cannot say is that the reader left
-        // something out, and that used to be written down where nobody could see it.
+        // something out, and that used to be written down where nobody could see it. Who hears the
+        // window is told in any case: Narrator does not read the caption again.
         if (!string.Equals(_lastAction, "Opened " + _documentName, StringComparison.Ordinal))
             Confirm(_lastAction);
+        else
+            _session.AnnounceStatus(_statusBar, _lastAction);
     }
 
     /// <summary>

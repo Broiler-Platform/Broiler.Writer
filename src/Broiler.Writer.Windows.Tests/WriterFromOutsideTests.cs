@@ -320,7 +320,7 @@ public sealed class WriterFromOutsideTests(ITestOutputHelper output) : IDisposab
             _writer.UntilGone("Save As");
         }));
         Hears("new line", "Ctrl+N");
-        Assert.Contains("told.rtf", After("Ctrl+O, the name and Enter", "told.rtf", () => Open(file)));
+        Assert.Contains("Opened told.rtf", After("Ctrl+O, the name and Enter", "Opened told.rtf", () => Open(file)));
         Hears("Plain", "Ctrl+Shift+Right");
 
         void Hears(string expected, params string[] keys) =>
