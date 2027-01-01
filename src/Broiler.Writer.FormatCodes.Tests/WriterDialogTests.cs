@@ -62,8 +62,9 @@ public sealed class WriterDialogTests
             StandardButton[] main = [.. buttons.Where(button => button.IsDefault)];
             Assert.True(main.Length == 1, name + " has " + main.Length + " main buttons.");
 
-            // What loses something is never what Enter does.
-            Assert.DoesNotContain(main[0].Text, new[] { "Discard", "Replace", "Save anyway", "Cancel" });
+            // What loses something is never what Enter does. Neither is giving up, where there is anything else.
+            Assert.DoesNotContain(main[0].Text, new[] { "Discard", "Replace", "Save anyway" });
+            Assert.True((main[0].Text == "Cancel") == (name == "another file"), name + " has " + main[0].Text + " as its main button.");
 
             // Broiler.UI has the color dialog's the other way round.
             string last = name is "format.text-color" or "format.highlight" ? "OK" : name == "help.about" ? "OK" : buttons.Length == 1 || name is "view.page-layout" or "graphics.pages" or "problem" ? "Close" : "Cancel";
@@ -315,7 +316,7 @@ public sealed class WriterDialogTests
 
     [Theory]
     [InlineData("unsaved changes", "Save")]
-    [InlineData("another file", "Choose another name")]
+    [InlineData("another file", "Cancel")]
     [InlineData("password", "Password")]
     [InlineData("format.link", "Address, with http, https or mailto")]
     [InlineData("paragraph.named-styles", "Style name")]
@@ -346,7 +347,7 @@ public sealed class WriterDialogTests
 
     [Theory]
     [InlineData("unsaved changes", "Untitled document", "Save changes before continuing?")]
-    [InlineData("another file", "taken.rtf", "what is in it now is lost")]
+    [InlineData("another file", "taken.rtf", "Replace it? What is in it now would be lost.")]
     public void A_Question_Is_Said_Aloud_With_What_It_Is_About(string name, string about, string question)
     {
         using var session = new WriterSession();

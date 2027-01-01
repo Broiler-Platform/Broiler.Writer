@@ -122,10 +122,13 @@ Open and Save As start in the folder of the open document, then in the one a doc
 opened from or saved to, and otherwise in Documents. Pictures have a folder of their own. A folder is
 remembered once something has been read from it or written to it, and one that is gone is passed over.
 
-Saving under the name of another file asks before it is replaced, and a save that would lose
-something shows what. **Enter** never does either: it goes back to the picker, for another name or
-another format. **Replace** and **Save anyway** have to be pressed for themselves. On Android and in
-the browser, what happens to a file of the same name is left to their own pickers.
+Saving under the name of another file asks whether to replace it, and **Cancel** goes back to the
+picker, for another name or another format. A New, Open or Exit that waits for the save goes on
+waiting. The file a document was opened from or last saved to is its own, and nothing asks about it.
+A save that would lose something shows what, after that question if there was one. **Enter** never
+does either: it goes back to the picker. **Replace** and **Save anyway** have to be pressed for
+themselves. On Android and in the browser, what happens to a file of the same name is left to their
+own pickers.
 
 A save is confirmed in the status line until the document changes. What goes wrong — a save, an
 open, a picture, a print job — is shown in a strip under the toolbar that stays until it is resolved

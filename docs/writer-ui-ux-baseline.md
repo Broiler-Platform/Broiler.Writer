@@ -75,7 +75,7 @@ Fixed along the way, each with a test unless it says otherwise:
 - No head was told that the mouse had left the window. A control went on looking pointed at, and showed its tooltip half a second later. On Linux nothing counted the half second either, so a tooltip came with the next key or click at best.
 - Zooming with the keys or the wheel, and Ctrl+Shift+F3, left a tooltip standing.
 - The browser shell had the same faults in its own copy of the code. They were checked in Chromium and have no automated test.
-- Save As replaced an existing file without asking.
+- Save As replaced an existing file without asking. So did **Try again** after a failed save, where a file of that name had turned up since, such as on a drive that was not there before, and **Save anyway**, where one had turned up while the format changes were being read.
 - A click on an empty spot of a dialog left the keyboard on its frame. What was typed then went nowhere, and Enter closed the dialog as if it had been answered: a form without applying it, and the review of a save that loses something by saving anyway.
 - Escape in Page Layout's text editor closed all of it, and the text was gone.
 - A size typed in the Font dialog could not be confirmed with Enter, and Tab stopped on the frame of the box first, where a number typed did nothing. The same went for Print and for the color dialog.
@@ -117,6 +117,6 @@ To be done on Windows, on the published build. Those with a result were done und
 4. Press a button from the inspector. Wine's client cannot, so this has only been tried from inside the process.
 5. With Narrator, create a document, select and bold text, open Font, cancel it, save and reopen. Listen for the names, the menu entries, the results of a search and a failed save.
 6. Rest the mouse on Save until it says so, and leave the window in one movement: the tooltip and the mark on the button go. *Under Wine the frame without them is painted at once, and the virtual display shows it with the next event. On Linux both are gone at once.*
-7. Open **Insert table**, type a letter for the number of columns and press Enter: the field is marked, keeps the keyboard and says why. Put it right and press Enter. Type a size in the Font dialog and press Enter. Save under the name of a file that is there: Enter asks for another name, and only **Replace** writes. Type in Page Layout's text editor and press Escape: it asks. *Passed under Wine. The client read the field as "Columns", with the focus, described as "A table has 1 to 32 columns."*
+7. Open **Insert table**, type a letter for the number of columns and press Enter: the field is marked, keeps the keyboard and says why. Put it right and press Enter. Type a size in the Font dialog and press Enter. Save under the name of a file that is there: **Cancel**, Enter and Escape go back to the picker, and only **Replace** writes. Do that on the way out with Alt+F4: the window stays until the document is saved. Type in Page Layout's text editor and press Escape: it asks. *Passed under Wine. The client read the field as "Columns", with the focus, described as "A table has 1 to 32 columns."*
 8. Repeat at 150% and 200% display scale and with a high-contrast theme.
 9. Publish with NativeAOT. *The compiler step finishes for `win-x64` without a warning. The link step needs Windows.*

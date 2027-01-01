@@ -37,6 +37,7 @@ using Broiler.UI.Splitter.Standard;
 using Broiler.UI.ToggleButton.Standard;
 using Broiler.UI.Toolbar;
 using Broiler.UI.Toolbar.Standard;
+using Broiler.UI.Window;
 using Broiler.UI.Window.Standard;
 using Broiler.Graphics.RenderList;
 using Broiler.Graphics.Geometry;
@@ -93,6 +94,12 @@ internal sealed class WriterApp : IDisposable
     private UiMenuItem? _fontMenuItem;
     private UiMenuItem? _formatCodesMenuItem;
     private string? _currentDocumentPath;
+
+    /// <summary>
+    /// Where this document was last saved with format changes, or null. The document is not in that file,
+    /// which lacks some of it, but the file is no other document either.
+    /// </summary>
+    private string? _lastCopyPath;
     private string _documentName = UntitledDocumentName;
 
     /// <summary>
@@ -1267,7 +1274,7 @@ internal sealed class WriterApp : IDisposable
             return;
         }
 
-        SaveDocumentAs(_currentDocumentPath, completed);
+        SaveDocumentAs(_currentDocumentPath, completed, mayReplace: true);
     }
 
     private void ShowSaveDialog() => ShowSaveDialog(static _ => { });
@@ -1303,12 +1310,10 @@ internal sealed class WriterApp : IDisposable
             GetFileTypeFilterIndex(_saveDocumentFileFilters, extension ?? _currentDocumentPath));
         dialog.ResultCompleted += (_, e) =>
         {
-            if (e.Result.Kind != UiDialogResultKind.Accepted || string.IsNullOrWhiteSpace(e.Result.Value))
-                completed(false);
-            else if (ReplacesAnotherFile(e.Result.Value) is { } other)
-                ConfirmReplacing(other, completed);
-            else
+            if (e.Result.Kind == UiDialogResultKind.Accepted && !string.IsNullOrWhiteSpace(e.Result.Value))
                 SaveDocumentAs(e.Result.Value, completed);
+            else
+                completed(false);
         };
 
         dialog.ShowSaveModal(_rootWindow, WriterDialogs.Place(dialog, _host.ViewportSize));
@@ -1371,8 +1376,10 @@ internal sealed class WriterApp : IDisposable
         try
         {
             string path = ResolveDocumentPath(name);
-            StringComparison comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-            return File.Exists(path) && !path.Equals(_currentDocumentPath, comparison) ? path : null;
+
+            // A format that cannot be written is refused, so there is nothing to ask about.
+            return File.Exists(path) && !IsOwnFile(path) && _documentFormats.FindForSave(Path.GetExtension(path)) is not null
+                ? path : null;
         }
         catch (Exception ex) when (IsFileOperationException(ex))
         {
@@ -1381,36 +1388,55 @@ internal sealed class WriterApp : IDisposable
         }
     }
 
-    /// <summary>Asks before a save takes the place of another file, which nothing would bring back.</summary>
+    /// <summary>Whether a file is the one the document is in, or the one it was last saved to with format changes.</summary>
+    private bool IsOwnFile(string path)
+    {
+        StringComparison comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        return path.Equals(_currentDocumentPath, comparison) || path.Equals(_lastCopyPath, comparison);
+    }
+
+    /// <summary>
+    /// Asks before a save takes the place of another file, which nothing would bring back. Broiler.UI's picker
+    /// does not. Every answer but yes goes back to choosing a name, and a New, Open or Exit that waits for the
+    /// save goes on waiting.
+    /// </summary>
     private void ConfirmReplacing(string path, Action<bool> completed)
     {
         StandardDialog dialog = WriterDialogs.Create("Replace a file");
         string directory = Path.GetDirectoryName(path)!;
         string folder = Path.GetFileName(directory) is { Length: > 0 } name ? name : directory;
+        var replaceButton = new StandardButton { Text = "Replace" };
+
+        // What loses something is never what Enter does, which leaves the way out.
+        var cancelButton = new StandardButton { Text = "Cancel", IsDefault = true };
+        replaceButton.Clicked += (_, _) => dialog.Accept();
+        cancelButton.Clicked += (_, _) => dialog.Cancel();
         dialog.ResultCompleted += (_, e) =>
         {
             if (e.Result.Kind == UiDialogResultKind.Accepted)
-                SaveDocumentAs(path, completed);
-            else if (e.Result.Kind == UiDialogResultKind.Rejected)
+                SaveDocumentAs(path, completed, mayReplace: true);
+            else if (e.Result.CloseReason is null or UiWindowCloseReason.User)
                 ShowSaveDialog(completed, path, Path.GetExtension(path));
             else
-                completed(false);
+                completed(false); // The Writer itself is closing, and there is no window for a picker.
         };
         WriterDialogs.Show(dialog, new WriterForm(Path.GetFileName(path),
-            $"There is already a file with this name in {folder}. If you replace it, what is in it now is lost.", [],
-            [Answer("Choose another name", () => dialog.Reject()), Answer("Replace", () => dialog.Accept()), Answer("Cancel", () => dialog.Cancel())]),
-            _rootWindow, _host.ViewportSize, WriterDialogs.QuestionWidth);
-
-        static StandardButton Answer(string text, Action action)
-        {
-            var button = new StandardButton { Text = text };
-            button.Clicked += (_, _) => action();
-            return button;
-        }
+            $"There is already a file with this name in {folder}. Replace it? What is in it now would be lost.", [],
+            [replaceButton, cancelButton]), _rootWindow, _host.ViewportSize, WriterDialogs.QuestionWidth);
     }
 
-    private void SaveDocumentAs(string path, Action<bool> completed)
+    /// <param name="mayReplace">
+    /// Whether what a file of that name holds may be lost, because the user has said so or the document is in
+    /// it. Otherwise another file is asked about first.
+    /// </param>
+    private void SaveDocumentAs(string path, Action<bool> completed, bool mayReplace = false)
     {
+        if (!mayReplace && ReplacesAnotherFile(path) is { } other)
+        {
+            ConfirmReplacing(other, completed);
+            return;
+        }
+
         ReviewSave(path, Commit, () => ShowSaveDialog(completed, path), () => completed(false), resolvePath: true);
 
         void Commit(WriterPreparedSave save)
@@ -1419,7 +1445,10 @@ internal sealed class WriterApp : IDisposable
             try
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(save.Name)!);
-                WriterSavePolicy.CommitFile(save.Name, save.Bytes);
+
+                // Another file can turn up under the name while the format changes are being read. The save
+                // fails then, and trying again asks about that file.
+                WriterSavePolicy.CommitFile(save.Name, save.Bytes, mayReplace || IsOwnFile(save.Name));
                 FinishReviewedSave(save);
                 _folders.DocumentUsed(save.Name);
                 saved = true;
@@ -1429,7 +1458,7 @@ internal sealed class WriterApp : IDisposable
                 // The file is replaced in one step or not at all, so whatever it held it still
                 // holds, and undoing back to that is still undoing back to a saved document.
                 FailSave(ex.Message, save.Name,
-                    RetryAfter(ex, () => SaveDocumentAs(save.Name, static _ => { })),
+                    RetryAfter(ex, () => SaveDocumentAs(save.Name, static _ => { }, mayReplace)),
                     () => ShowSaveDialog(static _ => { }, save.Name, Path.GetExtension(save.Name)));
             }
             completed(saved);
@@ -1502,11 +1531,18 @@ internal sealed class WriterApp : IDisposable
         // A host can finish a save long after it began. Only the revision that was written counts
         // as saved, so edits made meanwhile stay unsaved, and a document opened meanwhile is
         // neither renamed nor marked by a save that was never about it.
-        if (!save.RequiresReview && save.Generation == _documentGeneration)
+        if (save.Generation == _documentGeneration)
         {
-            _currentDocumentPath = save.Name;
-            _savedDocument = save.Document;
-            SetDocumentName(fileName);
+            if (save.RequiresReview)
+            {
+                _lastCopyPath = save.Name;
+            }
+            else
+            {
+                _currentDocumentPath = save.Name;
+                _savedDocument = save.Document;
+                SetDocumentName(fileName);
+            }
         }
         Resolve(WriterTask.Save);
         FocusEditor();
@@ -2475,6 +2511,7 @@ internal sealed class WriterApp : IDisposable
 
         _documentGeneration++;
         _savedDocument = _editor.Document;
+        _lastCopyPath = null;
     }
 
     /// <summary>

@@ -195,7 +195,9 @@ internal static class WriterSavePolicy
         new(result.BytesWritten, result.Diagnostics.Append(DocumentDiagnostic.Warning(code, message)),
             DocumentResultStatus.Partial, result.DestinationState);
 
-    internal static void CommitFile(string path, byte[] bytes)
+    /// <summary>Writes a file whole or not at all.</summary>
+    /// <param name="overwrite">Whether it may take the place of one that is there. If not, it fails and leaves that one alone.</param>
+    internal static void CommitFile(string path, byte[] bytes, bool overwrite = true)
     {
         string stagingPath = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
@@ -206,7 +208,7 @@ internal static class WriterSavePolicy
                 stream.Flush(flushToDisk: true);
             }
 
-            File.Move(stagingPath, path, overwrite: true);
+            File.Move(stagingPath, path, overwrite);
         }
         finally
         {
