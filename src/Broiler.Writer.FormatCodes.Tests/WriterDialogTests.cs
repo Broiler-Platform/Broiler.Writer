@@ -571,8 +571,12 @@ public sealed class WriterDialogTests
         double[] before = [.. fields.Select(field => field.Bounds.Top)];
         BRect[] buttons = [.. Buttons(session).Select(button => button.Bounds)];
 
-        WriterForms.Set(fields[1], "tall");
-        WriterDialogs.MainButton(dialog)!.Click();
+        // One that takes a second line, however wide the letters are.
+        WriterForm form = WriterForms.Form(dialog);
+        string error = "An error";
+        while (BTextMeasurer.MeasureAdvance(error, WriterDialogs.LabelFont) <= form.Bounds.Width)
+            error += " in many words";
+        form.Refuse(error, 1);
         session.App.RenderFrame();
 
         double line = BTextMeasurer.GetLineHeight(WriterDialogs.LabelFont);

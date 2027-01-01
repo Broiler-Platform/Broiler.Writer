@@ -5,6 +5,7 @@ using Broiler.Documents.Rtf;
 using Broiler.Graphics.Geometry;
 using Broiler.UI.Dialog.Standard;
 using Broiler.UI.FileDialog.Standard;
+using Broiler.UI.Label.Standard;
 
 namespace Broiler.Writer.FormatCodes.Tests;
 
@@ -93,7 +94,8 @@ public sealed class WriterSaveReviewTests
         session.Command("file.save-as");
         Assert.IsType<StandardFileDialog>(session.Modal).Accept(folder.File(name));
         Assert.Equal("somebody else's", File.ReadAllText(folder.File("taken.rtf")));
-        Assert.Contains(session.DrawnText(), text => text.Contains(Path.GetFileName(folder.Path), StringComparison.Ordinal));
+        Assert.Contains(WriterSession.Visible([session.Modal!]).OfType<StandardLabel>(),
+            label => label.Text.Contains(Path.GetFileName(folder.Path), StringComparison.Ordinal));
         WriterForms.Button(session.Modal, answer).Click();
 
         Assert.Null(session.Modal);
