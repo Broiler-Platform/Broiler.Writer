@@ -1017,12 +1017,12 @@ internal static partial class WriterPageLayout
             var stories = WriterPageOccurrences.ReadableLines(page)
                 .Where(line => !_embedded || line.Story != WriterPageStory.Body).ToLookup(line => line.Story);
             var text = new UiSemanticNode(UiSemanticRole.Group, $"Rendered page {page.Number} of {_preview.PageCount}", paper,
-                UiSemanticState.Visible | UiSemanticState.ReadOnly,
+                UiSemanticState.Visible | UiSemanticState.Enabled | UiSemanticState.ReadOnly,
                 [.. new[] { WriterPageStory.Header, WriterPageStory.Body, WriterPageStory.Note, WriterPageStory.Footer }
                     .Where(story => stories.Contains(story))
                     .Select(story => new UiSemanticNode(UiSemanticRole.Label,
                         string.Join("\n", stories[story].Select(line => line.Text)), paper,
-                        UiSemanticState.Visible | UiSemanticState.ReadOnly, [])
+                        UiSemanticState.Visible | UiSemanticState.Enabled | UiSemanticState.ReadOnly, [])
                     {
                         Description = story switch
                         {
@@ -1036,8 +1036,7 @@ internal static partial class WriterPageLayout
             {
                 Role = _typing ? UiSemanticRole.RichEdit : UiSemanticRole.Group,
                 Name = _embedded ? DocumentName : _typing ? "Page Layout editor" : _graphicsMode ? "Page Layout objects" : "Page Layout content",
-                State = _typing ? node.State | UiSemanticState.Enabled |
-                    (Session?.FocusedElement == this ? UiSemanticState.Focused : UiSemanticState.None) : node.State,
+                State = node.State | UiSemanticState.Enabled | (Session?.FocusedElement == this ? UiSemanticState.Focused : UiSemanticState.None),
                 TextInfo = _typing ? _body.GetSemanticNode().TextInfo : null,
                 Children = [.. text.Children.Count > 0 || !_embedded ? [text] : Array.Empty<UiSemanticNode>(),
                     .. GraphicsSemantics(), .. node.Children],

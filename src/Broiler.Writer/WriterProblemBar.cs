@@ -185,7 +185,7 @@ internal sealed class WriterProblemBar : UiElement
         {
             Role = UiSemanticRole.StatusAnnouncement,
             Name = _problem.Text,
-            State = node.State | UiSemanticState.Invalid,
+            State = node.State | UiSemanticState.Enabled | UiSemanticState.Invalid,
         };
     }
 

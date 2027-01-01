@@ -176,12 +176,18 @@ internal sealed class WriterStatusBar : UiElement
         }
     }
 
-    protected override UiSemanticNode GetSemanticNodeCore() => base.GetSemanticNodeCore() with
+    protected override UiSemanticNode GetSemanticNodeCore()
     {
-        Role = UiSemanticRole.Group,
-        Name = "Status",
-        Description = _status.Everything,
-    };
+        UiSemanticNode node = base.GetSemanticNodeCore();
+        return node with
+        {
+            Role = UiSemanticRole.Group,
+            Name = "Status",
+            Description = _status.Everything,
+            // What does not say so is read out as unavailable.
+            State = node.State | UiSemanticState.Enabled,
+        };
+    }
 
     /// <summary>The most that can be said in <paramref name="width"/> without cutting any of it.</summary>
     private Line Fit(double width)
