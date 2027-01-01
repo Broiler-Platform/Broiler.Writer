@@ -97,7 +97,27 @@ internal sealed class WriterApp : IDisposable
     private StandardButton? _fontToolbarButton;
     private string? _currentDocumentPath;
     private string _documentName = UntitledDocumentName;
-    private bool _isModified;
+
+    /// <summary>
+    /// The document as the file behind it holds it, or null when no file is known to: a recovered
+    /// draft, or a host's save that may have stopped half way.
+    /// </summary>
+    /// <remarks>
+    /// The model is immutable and the editor's history keeps the documents themselves, so undoing
+    /// back to a save brings back this very object, and a different edit made from the same point
+    /// never does. Whether anything is unsaved is therefore whether the editor shows this object,
+    /// whatever the change was: text, formatting, a table or a picture.
+    /// </remarks>
+    private RichTextDocument? _savedDocument;
+
+    /// <summary>
+    /// Which document is open, counted up each time another replaces it. A save that finishes
+    /// late uses it to tell an edited document from a different one.
+    /// </summary>
+    private int _documentGeneration;
+
+    /// <summary>Whether the caption currently carries the mark for unsaved changes.</summary>
+    private bool _isMarkedModified;
 
     /// <summary>True from the moment the print dialog opens until its job has been handed over.</summary>
     private bool _printing;
@@ -348,7 +368,7 @@ internal sealed class WriterApp : IDisposable
         _session.AddRoot(_rootWindow);
         FocusEditor();
         _documentChanges = new WriterDocumentChanges(_rootWindow, () => _host.ViewportSize,
-            () => _isModified, () => _documentName, SaveDocument);
+            () => IsModified, () => _documentName, SaveDocument);
         _rootWindow.Closing += (_, e) =>
         {
             e.Cancel = true;
@@ -358,7 +378,7 @@ internal sealed class WriterApp : IDisposable
         _editor.SelectionChanged += (_, _) => RefreshUi();
         _editor.DocumentChanged += (_, _) =>
         {
-            MarkModified();
+            RefreshModifiedMark();
             RefreshUi();
         };
         _editor.CommandExecuted += (_, e) =>
@@ -572,7 +592,7 @@ internal sealed class WriterApp : IDisposable
 
         try
         {
-            RichTextDocument document = _editor.Document;
+            RichTextDocument document = BeginSave();
             DocumentWriteResult result = WriteDocument(displayName, document, out byte[] bytes);
             WriterSavePolicy.EnsureComplete(result);
             stream.Write(bytes, 0, bytes.Length);
@@ -580,7 +600,7 @@ internal sealed class WriterApp : IDisposable
             if (updateIdentity)
             {
                 _lastSaveNotes = result.Diagnostics.Count == 0 ? null : (Path.GetFileName(displayName), result.Diagnostics);
-                FinishReviewedSave(new WriterPreparedSave(displayName, document, bytes, result));
+                FinishReviewedSave(new WriterPreparedSave(displayName, document, _documentGeneration, bytes, result));
             }
             return true;
         }
@@ -626,7 +646,9 @@ internal sealed class WriterApp : IDisposable
             _editor.Document = result.Document;
             _editor.Selection = RichTextRange.Caret(RichTextDocument.Start);
         });
-        SetDocumentName(_lastReadFileName, modified: true);
+        // The checkpoint is the Writer's own, so nothing the user saved holds this draft yet.
+        _savedDocument = null;
+        SetDocumentName(_lastReadFileName);
         _lastAction = "Recovered draft";
         FocusEditor();
         RefreshUi();
@@ -635,10 +657,19 @@ internal sealed class WriterApp : IDisposable
     private static DocumentReadOptions CreateRecoveryReadOptions() =>
         new(resourcePolicy: DocumentResourcePolicy.AllowOwnDocuments);
 
-    /// <summary>Reports a host failure opening or closing a save stream.</summary>
+    /// <summary>
+    /// Reports a host failure opening or closing a save stream. The host writes straight into the
+    /// file, so what the file holds now is not known to be any revision of the document.
+    /// </summary>
     public void ReportSaveFailure(string message)
     {
-        MarkModified();
+        _savedDocument = null;
+        RefreshModifiedMark();
+        FailSave(message);
+    }
+
+    private void FailSave(string message)
+    {
         _problem = _lastAction = "Save failed: " + message;
         RefreshUi();
     }
@@ -1270,7 +1301,7 @@ internal sealed class WriterApp : IDisposable
     {
         _currentDocumentPath = null;
         ReplaceDocument(() => _editor.SetPlainText(string.Empty));
-        SetDocumentName(UntitledDocumentName, modified: false);
+        SetDocumentName(UntitledDocumentName);
         _lastAction = "New document";
         FocusEditor();
         RefreshUi();
@@ -1432,7 +1463,9 @@ internal sealed class WriterApp : IDisposable
             }
             catch (Exception ex) when (IsFileOperationException(ex))
             {
-                ReportSaveFailure(ex.Message);
+                // The file is replaced in one step or not at all, so whatever it held it still
+                // holds, and undoing back to that is still undoing back to a saved document.
+                FailSave(ex.Message);
             }
             completed(saved);
         }
@@ -1447,11 +1480,11 @@ internal sealed class WriterApp : IDisposable
         {
             if (resolvePath)
                 name = ResolveDocumentPath(name);
-            RichTextDocument document = _editor.Document;
+            RichTextDocument document = BeginSave();
             DocumentWriteResult result = WriteDocument(name, document, out byte[] bytes);
             _lastSaveNotes = result.Diagnostics.Count == 0 ? null : (Path.GetFileName(name), result.Diagnostics);
             WriterSavePolicy.EnsureComplete(result);
-            save = new WriterPreparedSave(name, document, bytes, result);
+            save = new WriterPreparedSave(name, document, _documentGeneration, bytes, result);
         }
         catch (Exception ex) when (IsFileOperationException(ex))
         {
@@ -1487,13 +1520,29 @@ internal sealed class WriterApp : IDisposable
         RefreshUi();
     }
 
+    /// <summary>
+    /// The document a save is about to write. Taking it also ends the run of typing in progress:
+    /// what is typed next would otherwise join the same undo step, and a step that reaches across
+    /// a save leaves no way to undo back to it.
+    /// </summary>
+    private RichTextDocument BeginSave()
+    {
+        _editor.BreakUndoGroup();
+        return _editor.Document;
+    }
+
     internal void FinishReviewedSave(WriterPreparedSave save)
     {
         string fileName = Path.GetFileName(save.Name);
-        if (!save.RequiresReview && ReferenceEquals(save.Document, _editor.Document))
+
+        // A host can finish a save long after it began. Only the revision that was written counts
+        // as saved, so edits made meanwhile stay unsaved, and a document opened meanwhile is
+        // neither renamed nor marked by a save that was never about it.
+        if (!save.RequiresReview && save.Generation == _documentGeneration)
         {
             _currentDocumentPath = save.Name;
-            SetDocumentName(fileName, modified: false);
+            _savedDocument = save.Document;
+            SetDocumentName(fileName);
         }
         _lastAction = save.RequiresReview
             ? "Saved " + fileName + " with format changes. Editing copy kept."
@@ -1800,16 +1849,19 @@ internal sealed class WriterApp : IDisposable
 
     private void SeedDocument()
     {
-        ReplaceDocument(() => _editor.SetPlainText(
-            "Broiler Writer\n" +
-            "This preview is a Broiler.UI window with a Broiler-rendered menu and StandardRichEdit document surface.\n" +
-            "Use the Edit and Format menus, or keyboard shortcuts such as Ctrl+B, Ctrl+I, Ctrl+U, Ctrl+Z, and Ctrl+Y. The editor is drawn through Broiler.Graphics rather than a native RICHEDIT control."));
+        ReplaceDocument(() =>
+        {
+            _editor.SetPlainText(
+                "Broiler Writer\n" +
+                "This preview is a Broiler.UI window with a Broiler-rendered menu and StandardRichEdit document surface.\n" +
+                "Use the Edit and Format menus, or keyboard shortcuts such as Ctrl+B, Ctrl+I, Ctrl+U, Ctrl+Z, and Ctrl+Y. The editor is drawn through Broiler.Graphics rather than a native RICHEDIT control.");
 
-        RichTextPosition start = RichTextDocument.Start;
-        RichTextPosition end = _editor.Document.ParagraphEnd(start);
-        _editor.Selection = new RichTextRange(start, end);
-        _editor.ExecuteCommand(RichEditCommand.Bold);
-        _editor.Selection = RichTextRange.Caret(_editor.Document.End);
+            RichTextPosition start = RichTextDocument.Start;
+            RichTextPosition end = _editor.Document.ParagraphEnd(start);
+            _editor.Selection = new RichTextRange(start, end);
+            _editor.ExecuteCommand(RichEditCommand.Bold);
+            _editor.Selection = RichTextRange.Caret(_editor.Document.End);
+        });
         _lastAction = "Ready";
     }
 
@@ -1999,13 +2051,13 @@ internal sealed class WriterApp : IDisposable
         _resources = DocumentConversionContextBuilder.Continuing(
             selection.Result.Resources, DocumentResourcePolicy.AllowOwnDocuments);
         _currentDocumentPath = documentPath;
-        SetDocumentName(Path.GetFileName(documentPath), modified: false);
         _lastAction = DescribeOpen(Path.GetFileName(documentPath), selection.Result);
         ReplaceDocument(() =>
         {
             _editor.Document = selection.Result.Document;
             _editor.Selection = RichTextRange.Caret(RichTextDocument.Start);
         });
+        SetDocumentName(Path.GetFileName(documentPath));
         FocusEditor();
     }
 
@@ -2469,34 +2521,31 @@ internal sealed class WriterApp : IDisposable
     }
 
     /// <summary>
-    /// Names the document, and says whether it has unsaved changes. Everything the user sees of a
-    /// document's identity comes through here.
+    /// Names the document. Everything the user sees of a document's identity comes through here.
     /// </summary>
-    private void SetDocumentName(string? name, bool modified)
+    private void SetDocumentName(string? name)
     {
         // Naming a document means an open or a save just succeeded, which retires the last problem.
         _problem = null;
         _documentName = string.IsNullOrWhiteSpace(name) ? UntitledDocumentName : name;
-        _isModified = modified;
         UpdateWindowTitle();
     }
 
     /// <summary>
-    /// Records that the document has been edited since it was last opened or saved.
+    /// Brings the caption's mark in line with <see cref="IsModified"/>, which an edit, an undo and
+    /// a redo can each change in either direction.
     /// </summary>
-    private void MarkModified()
+    private void RefreshModifiedMark()
     {
-        // A load raises DocumentChanged exactly as a keystroke does, so without this a file would
-        // be modified the instant it finished opening.
-        if (_replacingDocument > 0 || _isModified)
-            return;
-
-        _isModified = true;
-        UpdateWindowTitle();
+        // A load raises DocumentChanged exactly as a keystroke does, before the document it brings
+        // in has been recorded as the saved one.
+        if (_replacingDocument == 0 && IsModified != _isMarkedModified)
+            UpdateWindowTitle();
     }
 
     /// <summary>
-    /// Replaces the document without that counting as an edit.
+    /// Replaces the document with one that counts as saved as it stands: an empty one, or one that
+    /// was just read from its file.
     /// </summary>
     private void ReplaceDocument(Action replace)
     {
@@ -2510,6 +2559,9 @@ internal sealed class WriterApp : IDisposable
         {
             _replacingDocument--;
         }
+
+        _documentGeneration++;
+        _savedDocument = _editor.Document;
     }
 
     /// <summary>
@@ -2518,10 +2570,11 @@ internal sealed class WriterApp : IDisposable
     /// got into the file name.
     /// </summary>
     internal string WindowTitle =>
-        (_isModified ? "• " : string.Empty) + _documentName + " — " + ApplicationName;
+        (IsModified ? "• " : string.Empty) + _documentName + " — " + ApplicationName;
 
     private void UpdateWindowTitle()
     {
+        _isMarkedModified = IsModified;
         string title = WindowTitle;
         _rootWindow.Title = title;
         _setWindowTitle?.Invoke(title);
@@ -2537,8 +2590,8 @@ internal sealed class WriterApp : IDisposable
     /// <summary>The name of the open document, with no decoration.</summary>
     internal string DocumentName => _documentName;
 
-    /// <summary>Whether the document has been edited since it was last opened or saved.</summary>
-    internal bool IsModified => _isModified;
+    /// <summary>Whether the document differs from what was last opened or saved.</summary>
+    internal bool IsModified => !ReferenceEquals(_editor.Document, _savedDocument);
 
     private string CurrentStyleText()
     {

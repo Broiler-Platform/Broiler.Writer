@@ -10,7 +10,9 @@ using Broiler.Documents.Rtf;
 
 namespace Broiler.Writer;
 
-internal sealed record WriterPreparedSave(string Name, RichTextDocument Document, byte[] Bytes, DocumentWriteResult Result)
+/// <param name="Document">The revision that was written, which is the only one the save makes clean.</param>
+/// <param name="Generation">Which open document it is a revision of, so a late save cannot speak for the next one.</param>
+internal sealed record WriterPreparedSave(string Name, RichTextDocument Document, int Generation, byte[] Bytes, DocumentWriteResult Result)
 {
     internal bool RequiresReview => WriterSavePolicy.RequiresReview(Result);
 }
