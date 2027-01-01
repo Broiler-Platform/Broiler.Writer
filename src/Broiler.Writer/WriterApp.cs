@@ -19,6 +19,7 @@ using Broiler.UI.ComboBox;
 using Broiler.UI.ComboBox.Standard;
 using Broiler.UI.Dialog;
 using Broiler.UI.Dialog.Standard;
+using Broiler.UI.Edit.Standard;
 using Broiler.UI.FileDialog;
 using Broiler.UI.FileDialog.Standard;
 using Broiler.UI.FontDialog.Standard;
@@ -26,7 +27,6 @@ using Broiler.UI.FormatCodeView.Standard;
 using Broiler.UI.Label;
 using Broiler.UI.Label.Standard;
 using Broiler.UI.Menu;
-using Broiler.UI.Menu.Standard;
 using Broiler.UI.PrintDialog;
 using Broiler.UI.PrintDialog.Standard;
 using Broiler.UI.RichEdit;
@@ -37,7 +37,6 @@ using Broiler.UI.Splitter.Standard;
 using Broiler.UI.ToggleButton.Standard;
 using Broiler.UI.Toolbar;
 using Broiler.UI.Toolbar.Standard;
-using Broiler.UI.Tooltip.Standard;
 using Broiler.UI.Window.Standard;
 using Broiler.Graphics.RenderList;
 using Broiler.Graphics.Geometry;
@@ -59,6 +58,7 @@ internal sealed class WriterApp : IDisposable
     private readonly WriterDocumentChanges _documentChanges;
     private readonly bool _compactMode;
     private readonly UiSession _session;
+    private readonly WriterUiDispatcher _uiDispatcher;
     private readonly StandardWindow _rootWindow;
     private readonly StandardRichEdit _editor;
     private readonly WriterPageLayout.PageLayoutContent _pageEditor;
@@ -66,33 +66,55 @@ internal sealed class WriterApp : IDisposable
     private readonly StandardSplitter _formatCodesSplitter;
     private readonly WriterFormatCodesController _formatCodesController;
     private readonly WriterContent _content;
-    private readonly StandardMenu _menu;
+    private readonly WriterMenu _menu;
     private readonly StandardToolbar _toolbar;
-    private readonly StandardLabel _paneHeader;
-    private readonly StandardLabel _status;
-    private readonly StandardLabel _statusState;
+    private readonly WriterFormatCodesHeader _paneHeader;
+    private readonly WriterWorkspaceKeeper _workspace;
+    private readonly WriterStatusBar _statusBar;
     private readonly Action<string>? _setWindowTitle;
     private readonly Action<bool>? _setTicking;
-    private readonly StandardTooltip _tooltip;
-    private readonly StandardTooltipController _tooltips;
-    private bool _isTicking;
+    private readonly WriterTooltip _tooltip;
+    private readonly WriterTextFocus _textFocus;
     private readonly WriterDocumentFormats _documentFormats;
     private readonly DocumentCodecCatalog _documentCatalog;
     private readonly UiFileDialogFilter[] _openDocumentFileFilters;
     private readonly UiFileDialogFilter[] _saveDocumentFileFilters;
     private readonly List<(UiMenuItem Item, RichEditCommand Command)> _richEditMenuItems = [];
-    private readonly List<(StandardButton Button, RichEditCommand Command)> _toolbarActionButtons = [];
-    private readonly List<(StandardToggleButton Button, RichEditCommand Command)> _toolbarToggleButtons = [];
-    private readonly List<(UiMenuItem Item, double Zoom)> _zoomMenuItems = [];
-    private StandardComboBox? _zoomCombo;
-    private double _zoom = WriterZoom.Default;
-    private bool _isControlHeld;
+    private readonly WriterToolbarButtons _toolbarButtons;
+
+    /// <summary>The View menu's and the toolbar's zoom. The page surface has the number itself.</summary>
+    private WriterZoomControls? _zoomControls;
+
+    /// <summary>
+    /// The shortcut whose key went down and has not come up yet. No head tells the Writer which
+    /// key-downs are a held key repeating, so this is what keeps a held Ctrl+S to one save.
+    /// </summary>
+    private WriterShortcut? _heldShortcut;
     private UiMenuItem? _fontMenuItem;
     private UiMenuItem? _formatCodesMenuItem;
-    private StandardButton? _fontToolbarButton;
     private string? _currentDocumentPath;
     private string _documentName = UntitledDocumentName;
-    private bool _isModified;
+
+    /// <summary>
+    /// The document as the file behind it holds it, or null when no file is known to: a recovered
+    /// draft, or a host's save that may have stopped half way.
+    /// </summary>
+    /// <remarks>
+    /// The model is immutable and the editor's history keeps the documents themselves, so undoing
+    /// back to a save brings back this very object, and a different edit made from the same point
+    /// never does. Whether anything is unsaved is therefore whether the editor shows this object,
+    /// whatever the change was: text, formatting, a table or a picture.
+    /// </remarks>
+    private RichTextDocument? _savedDocument;
+
+    /// <summary>
+    /// Which document is open, counted up each time another replaces it. A save that finishes
+    /// late uses it to tell an edited document from a different one.
+    /// </summary>
+    private int _documentGeneration;
+
+    /// <summary>Whether the caption currently carries the mark for unsaved changes.</summary>
+    private bool _isMarkedModified;
 
     /// <summary>True from the moment the print dialog opens until its job has been handed over.</summary>
     private bool _printing;
@@ -110,15 +132,14 @@ internal sealed class WriterApp : IDisposable
     /// every file would be marked modified the instant it finished opening.
     /// </summary>
     private int _replacingDocument;
-    private string _lastDirectory = Environment.CurrentDirectory;
+    private readonly WriterFolders _folders = new();
 
     /// <summary>
     /// The decisions made about this document's pictures. Replaced when a
     /// document is opened, and added to when one is inserted, so a save writes
     /// exactly the resources this session decided on.
     /// </summary>
-    private DocumentConversionContextBuilder _resources =
-        new(DocumentResourcePolicy.AllowOwnDocuments);
+    private DocumentConversionContextBuilder _resources = CreateResources();
 
     /// <summary>
     /// PNG encodings of the pictures an opened PDF left as decoded samples, made
@@ -128,18 +149,30 @@ internal sealed class WriterApp : IDisposable
     private string _lastAction = "Ready";
 
     /// <summary>
-    /// The last thing that went wrong, or null. Kept apart from <see cref="_lastAction"/> because
-    /// the status line shows one and not the other: "Bold" is not worth a permanent place on it,
-    /// and "Could not open report.docx" is. Deciding that by looking for words like "failed" in
-    /// the action text was the first attempt, and it missed "Could not" - which is exactly the
-    /// kind of thing sniffing prose gets wrong.
+    /// Shows the last thing that went wrong, until it is put right or dismissed. Kept apart from
+    /// <see cref="_lastAction"/> because one is worth showing and the other is not: "Bold" is not
+    /// worth a place on screen, and "Could not open report.docx" is. Deciding that by looking for
+    /// words like "failed" in the action text was the first attempt, and it missed "Could not" -
+    /// which is exactly the kind of thing sniffing prose gets wrong.
     /// </summary>
-    private string? _problem;
+    private readonly WriterProblemBar _problemBar;
+    private readonly WriterSearchControls _searching;
+    private readonly WriterFontControls _fonts;
+    private readonly WriterTextCounter _textCounter = new();
+
+    /// <summary>
+    /// What the last save, print or open came to, shown on the status line for as long as it is
+    /// true: the next edit makes "Saved report.docx" yesterday's news.
+    /// </summary>
+    private string? _confirmation;
     private IReadOnlyList<DocumentDiagnostic> _lastReadDiagnostics = Array.Empty<DocumentDiagnostic>();
     private (string Name, IReadOnlyList<DocumentDiagnostic> Notes)? _lastSaveNotes;
 
     /// <summary>The prompt waiting for a document's password, or null when none is.</summary>
     private WriterPasswordPrompt? _passwordPrompt;
+
+    /// <summary>The size of the window that the dialogs are placed for.</summary>
+    private BSize _placedIn;
     private StandardDialog? _importReview;
 
     // The Writer opens files its user chose, so reading their pictures and
@@ -182,6 +215,16 @@ internal sealed class WriterApp : IDisposable
     /// desktop heads register the PDF codec for opening) passes its own set here,
     /// which is what keeps that codec out of the heads that did not ask for it.
     /// </param>
+    /// <param name="wakeUiThread">
+    /// Makes the window call <see cref="RunPosted"/> soon, whether or not it is being drawn. It is
+    /// called on any thread. Null where asking for a frame is enough, because every frame does it
+    /// first.
+    /// </param>
+    /// <param name="settings">
+    /// Where this head keeps how the window was set up. Null where there is nowhere to, and then it
+    /// starts the same way every time.
+    /// </param>
+    /// <param name="searchScheduler">Runs the searches of long documents. Null for another thread.</param>
     public WriterApp(
         WriterUiHost host,
         Action requestClose,
@@ -192,7 +235,11 @@ internal sealed class WriterApp : IDisposable
         Action<string>? setWindowTitle = null,
         Action<bool>? setTicking = null,
         IUiPrintHost? printHost = null,
-        Action<Uri>? openUrl = null)
+        Action<Uri>? openUrl = null,
+        Action? wakeUiThread = null,
+        IWriterSettings? settings = null,
+        IWriterSearchScheduler? searchScheduler = null,
+        IUiClock? clock = null)
     {
         _host = host ?? throw new ArgumentNullException(nameof(host));
         _printHost = printHost;
@@ -207,16 +254,16 @@ internal sealed class WriterApp : IDisposable
         _documentCatalog = _documentFormats.CreateOpenCatalog();
         _openDocumentFileFilters = _documentFormats.CreateOpenFilters();
         _saveDocumentFileFilters = _documentFormats.CreateSaveFilters();
-        _session = new StandardUiSessionBuilder()
-            .WithDispatcher(new ImmediateUiDispatcher())
-            .Build(_host);
+        _uiDispatcher = new WriterUiDispatcher(wakeUiThread ?? _host.RequestInvalidate);
+        StandardUiSessionBuilder session = new StandardUiSessionBuilder().WithDispatcher(_uiDispatcher);
+        _session = (clock is null ? session : session.WithClock(clock)).Build(_host);
 
         _editor = new StandardRichEdit
         {
 #if BROILER_SHARED_PARAGRAPH_COMPOSITION
             UseSharedParagraphComposition = true,
 #endif
-            ToolTipText = "Document editor",
+            AccessibleName = WriterPageLayout.DocumentName,
             PreferredSize = new BSize(760, 520),
             PlaceholderText = "Start writing in Broiler Writer...",
             Font = new BFontStyle("Segoe UI", 17),
@@ -233,20 +280,30 @@ internal sealed class WriterApp : IDisposable
             FocusRingThickness = 1.6,
             CornerRadius = 4,
             HorizontalScrollPolicy = RichEditScrollPolicy.Auto,
+            PageSurround = WriterPalette.Canvas,
             PaddingX = 18,
             PaddingY = 16,
         };
-        _pageEditor = WriterPageLayout.CreateEditor(_editor);
+        _pageEditor = WriterPageLayout.CreateEditor(_editor, compactMode);
         _pageEditor.PictureSelectionChanged += (_, _) =>
         {
             _formatCodesController?.RefreshSelection();
             RefreshUi();
         };
+        _pageEditor.ZoomFollowed += (_, _) =>
+        {
+            // In the middle of a layout, so only what shows the zoom. The status line comes after the
+            // page and says it in the same frame.
+            _zoomControls!.Refresh();
+            _statusBar!.Status = _statusBar.Status with
+            {
+                Zoom = WriterZoom.Describe(_pageEditor.Zoom),
+                Fit = _zoomControls.FitName,
+            };
+        };
         _formatCodesView = new StandardFormatCodeView
         {
-            ToolTipText = "Format codes inspector",
             PreferredSize = new BSize(760, 160),
-            Font = new BFontStyle("Cascadia Mono", 14),
             Background = WriterPalette.FormatCodesSurface,
             Foreground = WriterPalette.Title,
             InlineCodeForeground = WriterPalette.FormatCodesInline,
@@ -254,7 +311,7 @@ internal sealed class WriterApp : IDisposable
             StructureCodeForeground = WriterPalette.FormatCodesStructure,
             EscapeForeground = WriterPalette.FormatCodesEscape,
             PendingForeground = WriterPalette.FormatCodesPending,
-            BorderColor = WriterPalette.EditorBorder,
+            BorderColor = WriterPalette.FormatCodesBorder,
             FocusRing = WriterPalette.Accent,
             BorderThickness = 1,
             FocusRingThickness = 1.6,
@@ -262,88 +319,73 @@ internal sealed class WriterApp : IDisposable
         };
         _formatCodesSplitter = new StandardSplitter
         {
-            ToolTipText = "Drag to resize format codes panel",
+            ToolTipText = "Drag to resize the Formatting Codes",
             Orientation = UiSplitterOrientation.Horizontal,
-            Minimum = 0.35,
-            Maximum = 0.82,
-            Value = 0.68,
             PreferredSize = new BSize(760, WriterFormatCodesLayout.SplitterThickness),
-            Background = WriterPalette.FormatCodesSplitter,
+            Background = WriterPalette.Canvas,
             GripColor = WriterPalette.Muted,
             FocusRing = WriterPalette.Accent,
         };
+
+        _workspace = new WriterWorkspaceKeeper(settings, _session, _formatCodesSplitter, () => _content?.SplitHeight ?? 0);
+
+        _searching = new WriterSearchControls(_session, _editor, _pageEditor, _formatCodesView, compactMode, () =>
+        {
+            if (_content is { IsFormatCodesVisible: false })
+                ToggleFormattingCodes();
+        }, () => _textFocus!.Return(), searchScheduler);
+        _toolbarButtons = new WriterToolbarButtons(compactMode, RunToolbarAction, RunRichEditCommand);
+        _fonts = new WriterFontControls(_session, _editor, _toolbarButtons.Extent, takesKeys: true, () => _textFocus!.Return(), done =>
+        {
+            _lastAction = done;
+            RefreshUi();
+        });
 
         _menu = CreateMenu();
         _toolbar = CreateToolbar();
         // The document's name used to be a heading inside the window. It is in the title bar now,
         // where every other application puts it, so the workspace starts directly under the
         // toolbar and the name is not said twice.
-        _paneHeader = new StandardLabel
-        {
-            ToolTipText = "Format codes inspector",
-            Text = "Formatting Codes",
-            Font = new BFontStyle("Segoe UI", 12, BFontWeight.SemiBold),
-            Foreground = WriterPalette.Muted,
-        };
-        _status = new StandardLabel
-        {
-            ToolTipText = "Document word and character counts",
-            Text = string.Empty,
-            Font = new BFontStyle("Segoe UI", 13),
-            Foreground = WriterPalette.Muted,
-            Trimming = UiTextTrimming.CharacterEllipsis,
-        };
-        _statusState = new StandardLabel
-        {
-            ToolTipText = "Document edit and zoom status",
-            Text = string.Empty,
-            Font = new BFontStyle("Segoe UI", 13),
-            Foreground = WriterPalette.Muted,
-            Trimming = UiTextTrimming.CharacterEllipsis,
-        };
+        _paneHeader = new WriterFormatCodesHeader(compactMode, ToggleFormattingCodes);
+        _statusBar = new WriterStatusBar(_pageEditor.StatusNavigation, ToggleFormattingCodes);
 
         _rootWindow = new StandardWindow
         {
             Title = "Broiler Writer",
             Background = WriterPalette.Canvas,
+            // The platform's own frame says which window is in front. In blue this one went all round
+            // the page to say it again.
             BorderColor = WriterPalette.WindowBorder,
-            ActiveBorderColor = WriterPalette.Accent,
+            ActiveBorderColor = WriterPalette.WindowBorder,
             BorderThickness = 1,
         };
         // Icon buttons say nothing about themselves, so the shortcut and the name have to be
-        // reachable by resting on one. The tooltip is an owned window of the root, drawn over
-        // everything else, and deactivated because it is a label rather than somewhere to go.
-        _tooltip = new StandardTooltip
-        {
-            Font = new BFontStyle("Segoe UI", 12),
-            Background = WriterPalette.MenuPopup,
-            Foreground = WriterPalette.Title,
-            BorderColor = WriterPalette.EditorBorder,
-        };
-        _tooltips = new StandardTooltipController(_tooltip);
+        // reachable by resting on one.
+        _tooltip = new WriterTooltip(_session, _host.RequestInvalidate, setTicking, () => _statusBar.Bounds);
+        _host.Overlay = _tooltip.Draw;
+        _problemBar = new WriterProblemBar(compactMode, ShowProblemDetails, () => ShowProblem(null), FocusEditor);
         _content = new WriterContent(
             _menu,
             _toolbar,
+            _zoomControls!,
+            _problemBar,
+            _searching.Bar,
             _pageEditor,
             _formatCodesSplitter,
             _paneHeader,
             _formatCodesView,
-            _status,
-            _statusState);
-        if (compactMode)
-            _content.IsFormatCodesVisible = false;
+            _statusBar);
+        ShowFormattingCodes(_workspace.Current.ShowsFormattingCodes);
         _rootWindow.AddChild(_content);
-        _rootWindow.OpenOwnedWindow(_tooltip, new BRect(0, 0, 1, 1));
-        _tooltip.Deactivate();
 
-        SeedDocument();
-        UpdateWindowTitle();
         _formatCodesController = new WriterFormatCodesController(
             _editor, _formatCodesView, _session.Dispatcher);
         _session.AddRoot(_rootWindow);
+        _textFocus = new WriterTextFocus(_session, _menu, _formatCodesView, () => EditorSurface, FocusEditor,
+            _toolbar, _formatCodesSplitter, _paneHeader, _statusBar);
         FocusEditor();
         _documentChanges = new WriterDocumentChanges(_rootWindow, () => _host.ViewportSize,
-            () => _isModified, () => _documentName, SaveDocument);
+            () => IsModified, () => _documentName, SaveDocument);
         _rootWindow.Closing += (_, e) =>
         {
             e.Cancel = true;
@@ -351,9 +393,12 @@ internal sealed class WriterApp : IDisposable
         };
 
         _editor.SelectionChanged += (_, _) => RefreshUi();
+        WriterFonts.FollowDocument(_editor);
         _editor.DocumentChanged += (_, _) =>
         {
-            MarkModified();
+            _confirmation = null;
+            WriterFonts.FollowDocument(_editor);
+            RefreshModifiedMark();
             RefreshUi();
         };
         _editor.CommandExecuted += (_, e) =>
@@ -362,6 +407,7 @@ internal sealed class WriterApp : IDisposable
                 _lastAction = FriendlyCommandName(e.Command);
             RefreshUi();
         };
+        WriterFormattingVoice.Attach(_session, _editor, _statusBar);
         _menu.ItemInvoked += (_, e) =>
         {
             WriterAdvancedCharacterFormatting.SyncInvokedItem(e.Item, _editor);
@@ -375,11 +421,8 @@ internal sealed class WriterApp : IDisposable
             RefreshUi();
         };
         _formatCodesView.ExitRequested += (_, _) => FocusEditor();
-        _formatCodesView.SearchRequested += (_, _) =>
-        {
-            _lastAction = "Formatting Codes search (Ctrl+F)";
-            RefreshUi();
-        };
+        _formatCodesController.ProjectionChanged += (_, _) => _searching.Search.CodesChanged();
+        _searching.Search.Changed += (_, _) => _statusBar.Status = BuildStatus();
         _formatCodesSplitter.ValueChanged += (_, _) =>
         {
             _content.Invalidate(UiInvalidationKind.Arrange | UiInvalidationKind.Render);
@@ -387,7 +430,9 @@ internal sealed class WriterApp : IDisposable
             RefreshUi();
         };
 
-        RefreshUi();
+        // The same empty page as File, New. A head that was asked for a document, or that has a draft
+        // to bring back, puts it in this one's place.
+        StartUntitled(CreateBlank(), "Ready");
     }
 
     public UiSession Session => _session;
@@ -411,20 +456,49 @@ internal sealed class WriterApp : IDisposable
     /// <summary>The most recent status-bar line, which is where a refused open is reported.</summary>
     internal string LastAction => _lastAction;
 
-    /// <summary>The last thing that went wrong, or null.</summary>
-    internal string? Problem => _problem;
+    /// <summary>What went wrong and is still shown, or null.</summary>
+    internal string? Problem => _problemBar.Problem?.Text;
+
+    /// <summary>Where it is shown, so a test can press what the user would.</summary>
+    internal WriterProblemBar ProblemBar => _problemBar;
+
+    /// <summary>The line along the bottom.</summary>
+    internal WriterStatusBar StatusBar => _statusBar;
+
+    /// <summary>Counts the text for the line along the bottom.</summary>
+    internal WriterTextCounter TextCounter => _textCounter;
+
+    /// <summary>The boxes for the font and its size on the toolbar.</summary>
+    internal WriterFontControls Fonts => _fonts;
+
+    /// <summary>The search, and the strip it is worked from.</summary>
+    internal WriterSearch Search => _searching.Search;
+
+    internal WriterSearchBar SearchBar => _searching.Bar;
+
+    /// <summary>What keeps the Formatting Codes pane in step with the document.</summary>
+    internal WriterFormatCodesController FormatCodesController => _formatCodesController;
 
     /// <summary>The size the document is being read at, which nothing but the view depends on.</summary>
-    internal double Zoom => _zoom;
+    internal double Zoom => _pageEditor.Zoom;
+
+    /// <summary>What that size follows, if it is not a percentage that was chosen.</summary>
+    internal WriterZoomFit ZoomFit => _pageEditor.Fit;
 
     /// <summary>The menu bar, so a test can reach a command surface the user reaches by opening a menu.</summary>
-    internal StandardMenu Menu => _menu;
+    internal WriterMenu Menu => _menu;
 
     /// <summary>The toolbar, so a test can check that nothing on it is drawn past its edge.</summary>
     internal StandardToolbar Toolbar => _toolbar;
 
+    /// <summary>What is said about the control under the mouse, so a test can see when and where.</summary>
+    internal WriterTooltip Tooltip => _tooltip;
+
     /// <summary>The document surface, so a test can type into it and read back where it sits.</summary>
     internal StandardRichEdit Editor => _editor;
+
+    /// <summary>What shows the document in pages, so a test can look at the menu it opens.</summary>
+    internal WriterPageLayout.PageLayoutContent PageEditor => _pageEditor;
 
     /// <summary>True when this head can print, so File, Print and Ctrl+P are offered.</summary>
     internal bool CanPrint => _printHost is not null;
@@ -434,80 +508,93 @@ internal sealed class WriterApp : IDisposable
 
     public BRenderList RenderFrame()
     {
+        RunPosted();
         ReportFinishedPrint();
+        WriterDialogs.Follow(_rootWindow, _host.ViewportSize, ref _placedIn);
         return _session.RenderFrame();
     }
 
-    public void Dispatch(UiInputEvent input)
+    /// <summary>
+    /// Does what other threads have asked of the window. Only the loop that draws it may call this.
+    /// </summary>
+    internal void RunPosted() => _uiDispatcher.RunPosted();
+
+    /// <summary>
+    /// What Back does on a phone: it closes what is in front of the document, as Escape does, be it a dialog, a
+    /// menu or the search, and asks to leave the Writer where there is nothing. It only ever asked to leave, and
+    /// nothing comes of that while a dialog is open.
+    /// </summary>
+    public void GoBack()
     {
-        TrackModifiers(input);
-        if (HandleZoomShortcut(input))
+        if (Take(WriterWindowInput.Escape()))
+            return;
+        if (_searching.Bar.IsOpen)
+            _searching.Bar.Close();
+        else
+            RequestClose();
+    }
+
+    public void Dispatch(UiInputEvent input) => Take(input);
+
+    /// <returns>Whether something answered it.</returns>
+    private bool Take(UiInputEvent input)
+    {
+        input = WriterKeyNames.Normalize(input);
+        _tooltip.Track(input);
+        _textFocus.Note(input);
+        if (!IsDialogOpen && !IsMenuOpen && HandleZoomShortcut(input))
         {
             _host.RequestInvalidate();
-            return;
+            return true;
         }
 
-        if (HandleFormattingCodesShortcut(input))
+        if (AcceptsShortcuts && HandleFormattingCodesShortcut(input))
         {
             _host.RequestInvalidate();
-            return;
+            return true;
         }
 
-        if (input.Kind == UiInputEventKind.KeyboardKey &&
+        if (HandleShortcut(input) || AcceptsShortcuts && (_searching.HandleKey(input) || HandleToggleKey(input)))
+        {
+            _host.RequestInvalidate();
+            return true;
+        }
+
+        if (input.Kind == UiInputEventKind.KeyboardKey && AcceptsShortcuts &&
             WriterPrintShortcut.IsPrint(input.KeyName, input.NativeKeyCode, input.KeyModifiers, input.KeyTransition == KeyboardKeyTransition.Down))
         {
             ShowPrintDialog();
             _host.RequestInvalidate();
-            return;
+            return true;
         }
 
         if (_session.FocusedElement == _editor && WriterTables.HandleTab(_editor, input))
-            return;
-        if (_session.DispatchInput(input))
+            return true;
+        bool isTaken = _textFocus.HandleClosedMenuKey(input) || WriterWindowInput.Dispatch(_session, input);
+        if (isTaken)
             _host.RequestInvalidate();
 
-        UpdateTooltip(input);
+        _textFocus.ReturnAfter(input);
+        return isTaken;
     }
 
     /// <summary>
     /// Lets a pending tooltip's delay advance. A host that only draws when something changed has
     /// to call this while <see cref="WantsTick"/> is true, or the delay never elapses.
     /// </summary>
-    public void AnimationTick()
-    {
-        if (_tooltips.Tick())
-            _host.RequestInvalidate();
-
-        SyncTicking();
-    }
+    public void AnimationTick() => _tooltip.Tick();
 
     /// <summary>Whether anything is currently waiting on the clock rather than on input.</summary>
-    public bool WantsTick => _tooltips.IsWaiting;
+    public bool WantsTick => _tooltip.IsWaiting;
 
-    /// <summary>
-    /// Points the tooltip at whatever the pointer is resting on. Anything that is not a pointer
-    /// move dismisses it: a click, a keystroke or a menu opening all mean the user has moved on.
-    /// </summary>
-    private void UpdateTooltip(UiInputEvent input)
+    /// <summary>Whether something follows the mouse wherever it goes, such as a selection being dragged or an open menu.</summary>
+    public bool HoldsPointer => _session.CapturedElement is not null;
+
+    /// <summary>Told by the head when the mouse has left the window.</summary>
+    public void PointerLeft()
     {
-        bool changed = input.Kind == UiInputEventKind.PointerMove
-            ? _tooltips.PointerMoved(input.Position)
-            : _tooltips.Dismiss();
-
-        SyncTicking();
-        if (changed)
-            _host.RequestInvalidate();
-    }
-
-    /// <summary>Tells the head to start or stop ticking, and only when the answer changes.</summary>
-    private void SyncTicking()
-    {
-        bool wanted = _tooltips.IsWaiting;
-        if (wanted == _isTicking)
-            return;
-
-        _isTicking = wanted;
-        _setTicking?.Invoke(wanted);
+        if (!HoldsPointer)
+            Dispatch(WriterWindowInput.PointerLeft());
     }
 
     public void Invalidate() => _host.RequestInvalidate();
@@ -533,7 +620,7 @@ internal sealed class WriterApp : IDisposable
                 if (PasswordNeed(selection) is { } need && CopyForRetry(stream, start) is { } reopen)
                     AskForPassword(displayName, selection.Match!, need.Support, need.Reason, reopen, CommitOpened);
                 else
-                    _problem = _lastAction = DescribeRefusedOpen(Path.GetFileName(displayName), selection);
+                    FailOpen(DescribeRefusedOpen(Path.GetFileName(displayName), selection));
 
                 RefreshUi();
                 return false;
@@ -547,7 +634,7 @@ internal sealed class WriterApp : IDisposable
         }
         catch (Exception ex) when (IsFileOperationException(ex))
         {
-            _problem = _lastAction = "Open failed: " + ex.Message;
+            FailOpen("Open failed: " + ex.Message);
             RefreshUi();
             return false;
         }
@@ -560,7 +647,7 @@ internal sealed class WriterApp : IDisposable
 
         try
         {
-            RichTextDocument document = _editor.Document;
+            RichTextDocument document = BeginSave();
             DocumentWriteResult result = WriteDocument(displayName, document, out byte[] bytes);
             WriterSavePolicy.EnsureComplete(result);
             stream.Write(bytes, 0, bytes.Length);
@@ -568,14 +655,13 @@ internal sealed class WriterApp : IDisposable
             if (updateIdentity)
             {
                 _lastSaveNotes = result.Diagnostics.Count == 0 ? null : (Path.GetFileName(displayName), result.Diagnostics);
-                FinishReviewedSave(new WriterPreparedSave(displayName, document, bytes, result));
+                FinishReviewedSave(new WriterPreparedSave(displayName, document, _documentGeneration, bytes, result));
             }
             return true;
         }
         catch (Exception ex) when (IsFileOperationException(ex))
         {
-            _problem = _lastAction = "Save failed: " + ex.Message;
-            RefreshUi();
+            FailSave(ex.Message, path: null, retry: null, ShowSaveDialog);
             return false;
         }
     }
@@ -583,10 +669,12 @@ internal sealed class WriterApp : IDisposable
     internal void WriteRecoveryCheckpoint(string path)
     {
         RichTextDocument document = _pictureEncoding.EncodeDecodedPictures(_editor.Document, _resources, out _);
-        var candidate = WriterRecoveryCheckpoint.Capture(document,
-            new DocumentWriteOptions(resources: _resources.Build()), CreateRecoveryReadOptions());
-        WriterSavePolicy.CommitFile(path, candidate.Bytes);
+        WriterSavePolicy.CommitFile(path, CaptureCheckpoint(document, _resources));
     }
+
+    private static byte[] CaptureCheckpoint(RichTextDocument document, DocumentConversionContextBuilder resources) =>
+        WriterRecoveryCheckpoint.Capture(document,
+            new DocumentWriteOptions(resources: resources.Build()), CreateRecoveryReadOptions()).Bytes;
 
     internal void RestoreRecoveryCheckpoint(string path, bool legacyRtf)
     {
@@ -596,6 +684,15 @@ internal sealed class WriterApp : IDisposable
             throw new InvalidDataException("The recovery file exceeds the size limit.");
         byte[] bytes = new byte[(int)input.Length];
         input.ReadExactly(bytes);
+
+        // An empty page nobody had touched is kept like any other when the application is left. It comes
+        // back as the empty page it was, and not as a draft with changes to save. What it was read back
+        // as would not say so: the format gives every document a page size, whether it stated one or not.
+        if (bytes.AsSpan().SequenceEqual(CaptureCheckpoint(CreateBlank(), CreateResources())))
+        {
+            NewDocumentCore();
+            return;
+        }
 
         string format = !legacyRtf && WriterRecoveryCheckpoint.IsDocx(bytes)
             ? WriterRecoveryCheckpoint.DocxV1
@@ -614,7 +711,10 @@ internal sealed class WriterApp : IDisposable
             _editor.Document = result.Document;
             _editor.Selection = RichTextRange.Caret(RichTextDocument.Start);
         });
-        SetDocumentName(_lastReadFileName, modified: true);
+        // The checkpoint is the Writer's own, so nothing the user saved holds this draft yet.
+        _savedDocument = null;
+        SetDocumentName(_lastReadFileName);
+        ShowProblem(null);
         _lastAction = "Recovered draft";
         FocusEditor();
         RefreshUi();
@@ -623,23 +723,88 @@ internal sealed class WriterApp : IDisposable
     private static DocumentReadOptions CreateRecoveryReadOptions() =>
         new(resourcePolicy: DocumentResourcePolicy.AllowOwnDocuments);
 
-    /// <summary>Reports a host failure opening or closing a save stream.</summary>
+    /// <summary>
+    /// Reports a host failure opening or closing a save stream. The host writes straight into the
+    /// file, so what the file holds now is not known to be any revision of the document.
+    /// </summary>
     public void ReportSaveFailure(string message)
     {
-        MarkModified();
-        _problem = _lastAction = "Save failed: " + message;
+        _savedDocument = null;
+        RefreshModifiedMark();
+        FailSave(message, _currentDocumentPath, SaveDocument, ShowSaveDialog);
+    }
+
+    private void FailSave(string message, string? path, Action? retry, Action chooseAnother) =>
+        ShowProblem(new WriterProblem(WriterTask.Save, "Save failed: " + message)
+        {
+            Path = path,
+            Retry = retry,
+            ChooseAnother = chooseAnother,
+        });
+
+    private void FailOpen(string text, string? path = null, Action? retry = null) =>
+        ShowProblem(new WriterProblem(WriterTask.Open, text)
+        {
+            Path = path,
+            Retry = retry,
+            ChooseAnother = ShowOpenDialog,
+        });
+
+    /// <summary>
+    /// Shows a problem, or takes away the one being shown. It is said aloud here and nowhere else,
+    /// so a screen reader hears it once however often the window is drawn.
+    /// </summary>
+    private void ShowProblem(WriterProblem? problem)
+    {
+        _problemBar.Problem = problem;
+        if (problem is not null)
+        {
+            _confirmation = null;
+            _lastAction = problem.Text;
+            _session.AnnounceStatus(_problemBar, problem.Text);
+        }
+
         RefreshUi();
     }
 
+    /// <summary>Takes a problem away because what it was about has now worked.</summary>
+    private void Resolve(WriterTask task)
+    {
+        if (_problemBar.Problem?.Task == task)
+            ShowProblem(null);
+    }
+
+    private void ShowProblemDetails(WriterProblem problem)
+    {
+        WriterDialogs.Show(WriterNotes.CreateProblemDialog(problem), _rootWindow, _host.ViewportSize);
+        RefreshUi();
+    }
+
+    /// <summary>Says on the status line that something worked, and says it aloud.</summary>
+    private void Confirm(string text)
+    {
+        _lastAction = _confirmation = text;
+        RefreshUi();
+        _session.AnnounceStatus(_statusBar, text);
+    }
+
+    /// <summary>
+    /// <paramref name="retry"/> when trying again could go differently. A disk makes room and a
+    /// drive comes back; a name nobody can write stays one.
+    /// </summary>
+    private static Action? RetryAfter(Exception error, Action retry) =>
+        error is IOException or UnauthorizedAccessException ? retry : null;
+
     public void Dispose()
     {
+        _searching.Dispose();
         _formatCodesController.Dispose();
         _session.Dispose();
     }
 
-    private StandardMenu CreateMenu()
+    private WriterMenu CreateMenu()
     {
-        var dispatcher = new StandardCommandDispatcher();
+        var dispatcher = new WriterCommands();
         dispatcher.Add(new StandardCommand("file.new", NewDocument));
         dispatcher.Add(new StandardCommand("file.open", ShowOpenDialog));
         dispatcher.Add(new StandardCommand("file.save", SaveDocument));
@@ -648,10 +813,6 @@ internal sealed class WriterApp : IDisposable
         dispatcher.Add(new StandardCommand("file.exit", RequestClose));
         dispatcher.Add(new StandardCommand("insert.picture", ShowInsertPictureDialog));
         dispatcher.Add(new StandardCommand("view.formatting-codes", ToggleFormattingCodes));
-        dispatcher.Add(new StandardCommand("view.zoom.in", () => StepZoom(WriterZoomStep.In)));
-        dispatcher.Add(new StandardCommand("view.zoom.out", () => StepZoom(WriterZoomStep.Out)));
-        dispatcher.Add(new StandardCommand("view.zoom.reset", () => StepZoom(WriterZoomStep.Reset)));
-        AddZoomLevelCommands(dispatcher);
         AddFormatCodeCommands(dispatcher);
         dispatcher.Add(new StandardCommand("format.text-color", () => ShowCharacterColor(RichEditCommand.SetForeground),
             () => _editor.GetCommandState(RichEditCommand.SetForeground).IsEnabled));
@@ -660,6 +821,8 @@ internal sealed class WriterApp : IDisposable
         dispatcher.Add(new StandardCommand("format.link", ShowLinkEditor,
             () => _editor.GetCommandState(RichEditCommand.InsertText).IsEnabled));
         dispatcher.Add(new StandardCommand("format.font", ShowFontDialog, () => _editor.GetCommandState(RichEditCommand.SetFont).IsEnabled));
+        dispatcher.Add(new StandardCommand(WriterShortcuts.FontFamily.CommandName, () => OpenFontBox(_fonts.Family)));
+        dispatcher.Add(new StandardCommand(WriterShortcuts.FontSize.CommandName, () => OpenFontBox(_fonts.Size)));
         AddRichEditCommand(dispatcher, "edit.undo", RichEditCommand.Undo);
         AddRichEditCommand(dispatcher, "edit.redo", RichEditCommand.Redo);
         AddRichEditCommand(dispatcher, "edit.cut", RichEditCommand.Cut);
@@ -683,38 +846,39 @@ internal sealed class WriterApp : IDisposable
         AddRichEditCommand(dispatcher, "paragraph.outdent", RichEditCommand.Outdent);
 
         var file = new UiMenuItem("file", "File") { AccessKey = 'F' };
-        file.Children.Add(new UiMenuItem("new", "New document") { CommandName = "file.new", AccessKey = 'N' });
-        file.Children.Add(new UiMenuItem("open", "Open...") { CommandName = "file.open", AccessKey = 'O' });
+        file.Children.Add(ShortcutItem("new", "New document", WriterShortcuts.New, 'N'));
+        file.Children.Add(ShortcutItem("open", "Open...", WriterShortcuts.Open, 'O'));
         file.Children.Add(new UiMenuItem("save-separator", "") { IsSeparator = true });
-        file.Children.Add(new UiMenuItem("save", "Save") { CommandName = "file.save", AccessKey = 'S' });
-        file.Children.Add(new UiMenuItem("save-as", "Save as...") { CommandName = "file.save-as", AccessKey = 'A' });
+        file.Children.Add(ShortcutItem("save", "Save", WriterShortcuts.Save, 'S'));
+        file.Children.Add(ShortcutItem("save-as", "Save as...", WriterShortcuts.SaveAs, 'A'));
         file.Children.Add(new UiMenuItem("print-separator", "") { IsSeparator = true });
         file.Children.Add(new UiMenuItem("page-layout", "Page Layout...") { CommandName = "view.page-layout" });
         var pageSetup = new UiMenuItem("page-setup", "Page setup") { AccessKey = 'U' };
         WriterFormattingDialog.AddPageStructureCommands(dispatcher, pageSetup, _editor, () => _rootWindow,
-            () => _host.ViewportSize, action => action());
+            () => _host.ViewportSize, Run);
         file.Children.Add(pageSetup);
         file.Children.Add(new UiMenuItem("print", "Print...") { CommandName = "file.print", AccessKey = 'P', Accelerator = "Ctrl+P" });
         file.Children.Add(new UiMenuItem("exit-separator", "") { IsSeparator = true });
         file.Children.Add(new UiMenuItem("exit", "Exit") { CommandName = "file.exit", AccessKey = 'X' });
 
         var edit = new UiMenuItem("edit", "Edit") { AccessKey = 'E' };
-        edit.Children.Add(RichEditItem("undo", "Undo", "edit.undo", RichEditCommand.Undo, 'U'));
-        edit.Children.Add(RichEditItem("redo", "Redo", "edit.redo", RichEditCommand.Redo, 'R'));
+        edit.Children.Add(RichEditItem("undo", "Undo", "edit.undo", RichEditCommand.Undo, 'U', accelerator: "Ctrl+Z"));
+        edit.Children.Add(RichEditItem("redo", "Redo", "edit.redo", RichEditCommand.Redo, 'R', accelerator: "Ctrl+Y"));
         edit.Children.Add(new UiMenuItem("clipboard-separator", "") { IsSeparator = true });
-        edit.Children.Add(RichEditItem("cut", "Cut", "edit.cut", RichEditCommand.Cut, 'T'));
-        edit.Children.Add(RichEditItem("copy", "Copy", "edit.copy", RichEditCommand.Copy, 'C'));
-        edit.Children.Add(RichEditItem("paste", "Paste", "edit.paste", RichEditCommand.Paste, 'P'));
+        edit.Children.Add(RichEditItem("cut", "Cut", "edit.cut", RichEditCommand.Cut, 'T', accelerator: "Ctrl+X"));
+        edit.Children.Add(RichEditItem("copy", "Copy", "edit.copy", RichEditCommand.Copy, 'C', accelerator: "Ctrl+C"));
+        edit.Children.Add(RichEditItem("paste", "Paste", "edit.paste", RichEditCommand.Paste, 'P', accelerator: "Ctrl+V"));
         edit.Children.Add(new UiMenuItem("selection-separator", "") { IsSeparator = true });
-        edit.Children.Add(RichEditItem("select-all", "Select all", "edit.select-all", RichEditCommand.SelectAll, 'A'));
+        edit.Children.Add(RichEditItem("select-all", "Select all", "edit.select-all", RichEditCommand.SelectAll, 'A', accelerator: "Ctrl+A"));
+        _searching.AddTo(dispatcher, edit, Run);
 
         var format = new UiMenuItem("format", "Format") { AccessKey = 'O' };
         _fontMenuItem = new UiMenuItem("font", "Font...") { CommandName = "format.font", AccessKey = 'F' };
         format.Children.Add(_fontMenuItem);
         format.Children.Add(new UiMenuItem("styles-separator", "") { IsSeparator = true });
-        format.Children.Add(RichEditItem("bold", "Bold", "format.bold", RichEditCommand.Bold, 'B', checkable: true));
-        format.Children.Add(RichEditItem("italic", "Italic", "format.italic", RichEditCommand.Italic, 'I', checkable: true));
-        format.Children.Add(RichEditItem("underline", "Underline", "format.underline", RichEditCommand.Underline, 'U', checkable: true));
+        format.Children.Add(RichEditItem("bold", "Bold", "format.bold", RichEditCommand.Bold, 'B', checkable: true, accelerator: "Ctrl+B"));
+        format.Children.Add(RichEditItem("italic", "Italic", "format.italic", RichEditCommand.Italic, 'I', checkable: true, accelerator: "Ctrl+I"));
+        format.Children.Add(RichEditItem("underline", "Underline", "format.underline", RichEditCommand.Underline, 'U', checkable: true, accelerator: "Ctrl+U"));
         format.Children.Add(RichEditItem("strike", "Strikethrough", "format.strike", RichEditCommand.Strikethrough, 'S', checkable: true));
         format.Children.Add(RichEditItem("all-caps", "All caps", "format.all-caps", RichEditCommand.AllCaps, 'A', checkable: true));
         format.Children.Add(RichEditItem("small-caps", "Small caps", "format.small-caps", RichEditCommand.SmallCaps, 'M', checkable: true));
@@ -760,10 +924,10 @@ internal sealed class WriterApp : IDisposable
         });
 
         var paragraph = new UiMenuItem("paragraph", "Paragraph") { AccessKey = 'P' };
-        paragraph.Children.Add(RichEditItem("left", "Align left", "paragraph.left", RichEditCommand.AlignLeft, 'L', checkable: true));
-        paragraph.Children.Add(RichEditItem("center", "Align center", "paragraph.center", RichEditCommand.AlignCenter, 'C', checkable: true));
-        paragraph.Children.Add(RichEditItem("right", "Align right", "paragraph.right", RichEditCommand.AlignRight, 'R', checkable: true));
-        paragraph.Children.Add(RichEditItem("justify", "Justify", "paragraph.justify", RichEditCommand.AlignJustify, 'J', checkable: true));
+        paragraph.Children.Add(RichEditItem("left", "Align left", WriterShortcuts.AlignLeft.CommandName, RichEditCommand.AlignLeft, 'L', checkable: true, WriterShortcuts.AlignLeft.Gesture));
+        paragraph.Children.Add(RichEditItem("center", "Align center", WriterShortcuts.AlignCenter.CommandName, RichEditCommand.AlignCenter, 'C', checkable: true, WriterShortcuts.AlignCenter.Gesture));
+        paragraph.Children.Add(RichEditItem("right", "Align right", WriterShortcuts.AlignRight.CommandName, RichEditCommand.AlignRight, 'R', checkable: true, WriterShortcuts.AlignRight.Gesture));
+        paragraph.Children.Add(RichEditItem("justify", "Justify", WriterShortcuts.Justify.CommandName, RichEditCommand.AlignJustify, 'J', checkable: true, WriterShortcuts.Justify.Gesture));
         paragraph.Children.Add(new UiMenuItem("lists-separator", "") { IsSeparator = true });
         paragraph.Children.Add(RichEditItem("bullets", "Bullets", "paragraph.bullets", RichEditCommand.BulletList, 'B', checkable: true));
         paragraph.Children.Add(RichEditItem("numbered", "Numbered", "paragraph.numbered", RichEditCommand.NumberedList, 'N', checkable: true));
@@ -772,7 +936,7 @@ internal sealed class WriterApp : IDisposable
         paragraph.Children.Add(RichEditItem("outdent", "Outdent", "paragraph.outdent", RichEditCommand.Outdent, 'O'));
         paragraph.Children.Add(new UiMenuItem("properties-separator", "") { IsSeparator = true });
         WriterFormattingDialog.AddParagraphCommands(dispatcher, paragraph, _editor, () => _rootWindow,
-            () => _host.ViewportSize, action => action());
+            () => _host.ViewportSize, Run);
         format.Children.Add(new UiMenuItem("paragraph-separator", "") { IsSeparator = true });
         format.Children.Add(paragraph);
 
@@ -780,25 +944,32 @@ internal sealed class WriterApp : IDisposable
         _formatCodesMenuItem = new UiMenuItem("formatting-codes", "Formatting Codes")
         {
             CommandName = "view.formatting-codes",
+            Accelerator = "Ctrl+Shift+F3",
             AccessKey = 'F',
             IsCheckable = true,
             IsChecked = true,
         };
         view.Children.Add(_formatCodesMenuItem);
         WriterPageLayout.AddPaginationMenu(dispatcher, view, _pageEditor, RefreshUi);
-        dispatcher.Add(new StandardCommand("view.page-layout", () => WriterPageLayout.Show(_rootWindow, _host.ViewportSize, _editor, _editor.Font.FamilyName)));
+        dispatcher.Add(new StandardCommand("view.page-layout", () =>
+            WriterPageLayout.Show(_rootWindow, _host.ViewportSize, _editor, _editor.Font.FamilyName)));
         WriterAdvancedCharacterFormatting.AddViewItem(dispatcher, view, _editor, RefreshUi);
         dispatcher.Add(new StandardCommand("view.notes", ShowEditingViewNotes));
         view.Children.Add(new UiMenuItem("zoom-separator", "") { IsSeparator = true });
-        view.Children.Add(new UiMenuItem("zoom-in", "Zoom in") { CommandName = "view.zoom.in", AccessKey = 'I' });
-        view.Children.Add(new UiMenuItem("zoom-out", "Zoom out") { CommandName = "view.zoom.out", AccessKey = 'O' });
-        view.Children.Add(new UiMenuItem("zoom-reset", "Actual size") { CommandName = "view.zoom.reset", AccessKey = 'A' });
-        view.Children.Add(CreateZoomMenu());
+        _zoomControls = new WriterZoomControls(_pageEditor, dispatcher, said =>
+        {
+            _lastAction = said;
+            RefreshUi();
+        });
+        _zoomControls.AddTo(view);
 
         view.Children.Add(new UiMenuItem("notes-separator", "") { IsSeparator = true });
         view.Children.Add(new UiMenuItem("view-notes", "Editing view notes...") { CommandName = "view.notes" });
 
         var help = new UiMenuItem("help", "Help") { AccessKey = 'H' };
+        help.Children.Add(new UiMenuItem("sample", "Open sample document") { CommandName = "help.sample", AccessKey = 'S' });
+        dispatcher.Add(new StandardCommand("help.sample", OpenSampleDocument));
+        help.Children.Add(new UiMenuItem("sample-separator", "") { IsSeparator = true });
         help.Children.Add(new UiMenuItem("notes", "Notes for this document...") { CommandName = "help.notes", AccessKey = 'N' });
         dispatcher.Add(new StandardCommand("help.notes", ShowDocumentNotes, () => _lastReadDiagnostics.Count > 0));
         help.Children.Add(new UiMenuItem("save-notes", "Last save notes...") { CommandName = "help.save-notes" });
@@ -807,23 +978,8 @@ internal sealed class WriterApp : IDisposable
         help.Children.Add(new UiMenuItem("about", "About Broiler Writer") { CommandName = "help.about", AccessKey = 'A' });
         dispatcher.Add(new StandardCommand("help.about", ShowAbout));
 
-        var menu = new StandardMenu
-        {
-            PresentationMode = UiMenuPresentationMode.MenuBar,
-            PreferredSize = new BSize(360, _compactMode ? 40 : 30),
-            MenuBarHeight = _compactMode ? 40 : 30,
-            ItemHeight = _compactMode ? 44 : 28,
-            PopupWidth = 210,
-            Font = new BFontStyle("Segoe UI", 14),
-            Background = WriterPalette.MenuSurface,
-            PopupBackground = WriterPalette.MenuPopup,
-            Foreground = WriterPalette.Title,
-            BorderColor = WriterPalette.EditorBorder,
-            SelectedBackground = WriterPalette.MenuSelected,
-            CommandDispatcher = dispatcher,
-        };
         var table = WriterFormattingDialog.CreateTableMenu(dispatcher, _editor, () => _rootWindow,
-            () => _host.ViewportSize, action => action());
+            () => _host.ViewportSize, Run);
         var graphics = WriterFormattingDialog.CreateGraphicsMenu(dispatcher, _editor, () => _rootWindow,
             () => _host.ViewportSize, action =>
             {
@@ -832,118 +988,12 @@ internal sealed class WriterApp : IDisposable
                 _pageEditor.Invalidate(UiInvalidationKind.Render | UiInvalidationKind.Semantic);
                 RefreshUi();
             });
-        menu.SetItems([file, edit, format, view, table, graphics, help]);
-        return menu;
+        return new WriterMenu(dispatcher, [file, edit, format, view, table, graphics, help], _compactMode);
+
+        static void Run(Action action) => action();
     }
 
-    /// <summary>
-    /// One command per level on the ladder, named after the percentage it
-    /// selects. The menu and the toolbar both go through these rather than
-    /// setting the zoom themselves, so every way of choosing 150% is the same
-    /// way.
-    /// </summary>
-    private void AddZoomLevelCommands(StandardCommandDispatcher dispatcher)
-    {
-        foreach (double level in WriterZoom.Levels)
-        {
-            double zoom = level;
-            dispatcher.Add(new StandardCommand(ZoomCommandName(zoom), () => ApplyZoom(zoom)));
-        }
-    }
-
-    private static string ZoomCommandName(double zoom) =>
-        "view.zoom." + Math.Round(zoom * 100).ToString("0", CultureInfo.InvariantCulture);
-
-    /// <summary>
-    /// The ladder as a checkable submenu. It offers the levels and says which one
-    /// the document is being read at, which is the half of it a menu can do that
-    /// Zoom in and Zoom out cannot.
-    /// </summary>
-    private UiMenuItem CreateZoomMenu()
-    {
-        var zoom = new UiMenuItem("zoom", "Zoom") { AccessKey = 'Z' };
-        foreach (double level in WriterZoom.Levels)
-        {
-            var item = new UiMenuItem(
-                "zoom-" + Math.Round(level * 100).ToString("0", CultureInfo.InvariantCulture),
-                WriterZoom.Describe(level))
-            {
-                CommandName = ZoomCommandName(level),
-                IsCheckable = true,
-                IsChecked = WriterZoom.Same(level, _zoom),
-            };
-            _zoomMenuItems.Add((item, level));
-            zoom.Children.Add(item);
-        }
-
-        return zoom;
-    }
-
-    /// <summary>
-    /// The toolbar's zoom picker. It shows the level the document is being read
-    /// at and drops down the whole ladder, which is the one control that answers
-    /// "what am I looking at" without opening a menu.
-    /// </summary>
-    private StandardComboBox CreateZoomCombo()
-    {
-        var combo = new StandardComboBox
-        {
-            ToolTipText = "Zoom level",
-            PreferredSize = new BSize(74, _compactMode ? 40 : 30),
-            MaxDropDownItems = WriterZoom.Levels.Count,
-            ItemHeight = _compactMode ? 40 : 26,
-            Font = new BFontStyle("Segoe UI", 13),
-            Background = WriterPalette.ToolbarButton,
-            Foreground = WriterPalette.Title,
-            BorderColor = WriterPalette.ToolbarButtonBorder,
-            PopupBackground = WriterPalette.MenuPopup,
-            SelectedBackground = WriterPalette.MenuSelected,
-            FocusRing = WriterPalette.Accent,
-            CornerRadius = 5,
-        };
-
-        var items = new List<UiComboBoxItem>(WriterZoom.Levels.Count);
-        foreach (double level in WriterZoom.Levels)
-            items.Add(new UiComboBoxItem(ZoomCommandName(level), WriterZoom.Describe(level)));
-        combo.SetItems(items);
-        combo.SelectIndex(Math.Max(0, WriterZoom.IndexOf(_zoom)));
-
-        // Only a choice that differs is acted on: RefreshUi drives the selection
-        // back from the zoom, and answering that would report a zoom the user
-        // never asked for.
-        combo.SelectionChanged += (_, e) =>
-        {
-            if ((uint)e.NewIndex >= (uint)WriterZoom.Levels.Count)
-                return;
-
-            double level = WriterZoom.Levels[e.NewIndex];
-            if (!WriterZoom.Same(level, _zoom))
-                ApplyZoom(level);
-        };
-        return combo;
-    }
-
-    /// <summary>
-    /// Reads the document at <paramref name="zoom"/>. The editor is where the
-    /// number lives; the menu, the picker and the status line are told from here,
-    /// so none of them can disagree with what is on screen.
-    /// </summary>
-    private void ApplyZoom(double zoom)
-    {
-        double resolved = WriterZoom.Normalize(zoom);
-        bool changed = !WriterZoom.Same(resolved, _zoom);
-        _zoom = resolved;
-        _editor.Zoom = resolved;
-        _pageEditor.SetZoom(resolved);
-        _lastAction = changed
-            ? "Zoom " + WriterZoom.Describe(resolved)
-            : "Zoom already " + WriterZoom.Describe(resolved);
-        RefreshUi();
-    }
-
-    private void StepZoom(WriterZoomStep step) => ApplyZoom(WriterZoom.Apply(_zoom, step));
-
-    private void AddFormatCodeCommands(StandardCommandDispatcher dispatcher)
+    private void AddFormatCodeCommands(WriterCommands dispatcher)
     {
         dispatcher.Add(new StandardCommand("formatcodes.insert.bold", () => RunFormatCodePalette(FormatCodePaletteEntry.Bold)));
         dispatcher.Add(new StandardCommand("formatcodes.insert.italic", () => RunFormatCodePalette(FormatCodePaletteEntry.Italic)));
@@ -960,7 +1010,8 @@ internal sealed class WriterApp : IDisposable
         dispatcher.Add(new StandardCommand("formatcodes.insert.shape",
             () => WriterFormattingDialog.ShowInsertShapeDialog(_rootWindow, _host.ViewportSize, _editor),
             () => _editor.IsEnabled && !_editor.IsReadOnly));
-        dispatcher.Add(new StandardCommand("formatcodes.remove-code", RemoveCurrentFormatCode));
+        dispatcher.Add(new StandardCommand("formatcodes.remove-code", RemoveCurrentFormatCode,
+            () => _content.IsFormatCodesVisible && _formatCodesController.FindRemovable(_formatCodesView) is not null));
     }
 
     private void RunFormatCodePalette(FormatCodePaletteEntry entry)
@@ -972,39 +1023,16 @@ internal sealed class WriterApp : IDisposable
 
     private void RemoveCurrentFormatCode()
     {
-        FormatCodeToken? token = _formatCodesView.CurrentToken;
-        if (token?.EditDescriptor is null && _formatCodesView.HasSelection && _formatCodesController.Projection is { } projection)
-        {
-            int start = _formatCodesView.SelectionStart;
-            foreach (FormatCodeToken candidate in projection.Tokens)
-            {
-                if (candidate.ProjectedStart <= start && start < candidate.ProjectedStart + candidate.ProjectedLength)
-                {
-                    token = candidate;
-                    break;
-                }
-            }
-        }
-        if (token is not null)
+        if (_formatCodesController.FindRemovable(_formatCodesView) is { } token)
             _formatCodesController.RemoveTokenFormatting(token);
         _lastAction = _formatCodesController.Status;
         RefreshUi();
     }
 
-    /// <summary>
-    /// The side of an icon button. Square, because there is no caption to make it wider, and a
-    /// row of squares is what stops the bar reading as a row of form buttons.
-    /// </summary>
-    private double IconButtonExtent => _compactMode ? 40 : 30;
-
-    /// <summary>The icon inside that button. A touch bar gets a larger one along with a larger button.</summary>
-    private double IconExtent => _compactMode ? 22 : 16;
-
     private StandardToolbar CreateToolbar()
     {
         var toolbar = new StandardToolbar
         {
-            ToolTipText = "Document actions toolbar",
             Title = "Document toolbar",
             PreferredSize = new BSize(0, _compactMode ? 50 : 40),
             Orientation = UiToolbarOrientation.Horizontal,
@@ -1025,42 +1053,35 @@ internal sealed class WriterApp : IDisposable
             PopupBackground = WriterPalette.MenuPopup,
             Font = new BFontStyle("Segoe UI", 15),
         };
-        StandardButton newButton = ToolbarAction("New", "New document (Ctrl+N)", NewDocument, WriterIcons.NewDocument);
-        StandardButton openButton = ToolbarAction("Open", "Open... (Ctrl+O)", ShowOpenDialog, WriterIcons.OpenDocument);
-        StandardButton saveButton = ToolbarAction("Save", "Save (Ctrl+S)", SaveDocument, WriterIcons.Save);
-        StandardButton saveAsButton = ToolbarAction("Save as", "Save as...", ShowSaveDialog, WriterIcons.SaveAs);
-        StandardButton undoButton = ToolbarCommand("Undo", "Undo (Ctrl+Z)", RichEditCommand.Undo, WriterIcons.Undo);
-        StandardButton redoButton = ToolbarCommand("Redo", "Redo (Ctrl+Y)", RichEditCommand.Redo, WriterIcons.Redo);
+        StandardButton newButton = _toolbarButtons.Action("New", WriterShortcuts.New.Describe("New document"), NewDocument, WriterIcons.NewDocument);
+        StandardButton openButton = _toolbarButtons.Action("Open", WriterShortcuts.Open.Describe("Open..."), ShowOpenDialog, WriterIcons.OpenDocument);
+        StandardButton saveButton = _toolbarButtons.Action("Save", WriterShortcuts.Save.Describe("Save"), SaveDocument, WriterIcons.Save);
+        StandardButton saveAsButton = _toolbarButtons.Action("Save as", WriterShortcuts.SaveAs.Describe("Save as..."), ShowSaveDialog, WriterIcons.SaveAs);
+        StandardButton undoButton = _toolbarButtons.Command("Undo", "Undo (Ctrl+Z)", RichEditCommand.Undo, WriterIcons.Undo);
+        StandardButton redoButton = _toolbarButtons.Command("Redo", "Redo (Ctrl+Y)", RichEditCommand.Redo, WriterIcons.Redo);
 
-        // Font and the zoom level keep their words: a typeface name and a percentage are values,
-        // not commands, and no picture states either of them.
-        StandardButton fontButton = ToolbarText("Font...", "Font...", 62, ShowFontDialog);
-        _fontToolbarButton = fontButton;
-
-        // B, I, U and S stay letters too. A letterform is the one icon a font draws better than
+        // B, I, U and S stay letters. A letterform is the one icon a font draws better than
         // geometry does, and everybody already reads these four.
-        StandardToggleButton boldButton = ToolbarToggle("B", "Bold (Ctrl+B)", RichEditCommand.Bold, BFontWeight.Bold);
-        StandardToggleButton italicButton = ToolbarToggle("I", "Italic (Ctrl+I)", RichEditCommand.Italic, BFontWeight.Normal, BFontSlant.Italic);
-        StandardToggleButton underlineButton = ToolbarToggle("U", "Underline (Ctrl+U)", RichEditCommand.Underline, BFontWeight.Normal);
-        StandardToggleButton strikeButton = ToolbarToggle("S", "Strikethrough", RichEditCommand.Strikethrough, BFontWeight.Normal);
-        StandardButton clearButton = ToolbarCommand("Clear", "Clear formatting", RichEditCommand.ClearFormatting, WriterIcons.ClearFormatting);
-        StandardToggleButton leftButton = ToolbarToggle("Left", "Align left (Ctrl+L)", RichEditCommand.AlignLeft, BFontWeight.Normal, icon: WriterIcons.AlignLeft);
-        StandardToggleButton centerButton = ToolbarToggle("Center", "Align center (Ctrl+E)", RichEditCommand.AlignCenter, BFontWeight.Normal, icon: WriterIcons.AlignCenter);
-        StandardToggleButton rightButton = ToolbarToggle("Right", "Align right (Ctrl+R)", RichEditCommand.AlignRight, BFontWeight.Normal, icon: WriterIcons.AlignRight);
-        StandardToggleButton justifyButton = ToolbarToggle("Justify", "Justify (Ctrl+J)", RichEditCommand.AlignJustify, BFontWeight.Normal, icon: WriterIcons.AlignJustify);
-        StandardToggleButton bulletsButton = ToolbarToggle("Bullets", "Bullet list", RichEditCommand.BulletList, BFontWeight.Normal, icon: WriterIcons.BulletList);
-        StandardToggleButton numberedButton = ToolbarToggle("Numbered", "Numbered list", RichEditCommand.NumberedList, BFontWeight.Normal, icon: WriterIcons.NumberedList);
-        StandardButton indentButton = ToolbarCommand("Indent", "Indent", RichEditCommand.Indent, WriterIcons.Indent);
-        StandardButton outdentButton = ToolbarCommand("Outdent", "Outdent", RichEditCommand.Outdent, WriterIcons.Outdent);
+        StandardToggleButton boldButton = _toolbarButtons.Toggle("B", "Bold (Ctrl+B)", RichEditCommand.Bold, WriterIcons.Letter("B", BFontWeight.Bold));
+        StandardToggleButton italicButton = _toolbarButtons.Toggle("I", "Italic (Ctrl+I)", RichEditCommand.Italic, WriterIcons.Letter("I", slant: BFontSlant.Italic));
+        StandardToggleButton underlineButton = _toolbarButtons.Toggle("U", "Underline (Ctrl+U)", RichEditCommand.Underline, WriterIcons.Letter("U", isUnderlined: true));
+        StandardToggleButton strikeButton = _toolbarButtons.Toggle("S", "Strikethrough", RichEditCommand.Strikethrough, WriterIcons.Letter("S", isStruck: true));
+        StandardButton clearButton = _toolbarButtons.Command("Clear", "Clear formatting", RichEditCommand.ClearFormatting, WriterIcons.ClearFormatting);
+        StandardToggleButton leftButton = _toolbarButtons.Toggle("Left", WriterShortcuts.AlignLeft.Describe("Align left"), RichEditCommand.AlignLeft, WriterIcons.AlignLeft);
+        StandardToggleButton centerButton = _toolbarButtons.Toggle("Center", WriterShortcuts.AlignCenter.Describe("Align center"), RichEditCommand.AlignCenter, WriterIcons.AlignCenter);
+        StandardToggleButton rightButton = _toolbarButtons.Toggle("Right", WriterShortcuts.AlignRight.Describe("Align right"), RichEditCommand.AlignRight, WriterIcons.AlignRight);
+        StandardToggleButton justifyButton = _toolbarButtons.Toggle("Justify", WriterShortcuts.Justify.Describe("Justify"), RichEditCommand.AlignJustify, WriterIcons.AlignJustify);
+        StandardToggleButton bulletsButton = _toolbarButtons.Toggle("Bullets", "Bullet list", RichEditCommand.BulletList, WriterIcons.BulletList);
+        StandardToggleButton numberedButton = _toolbarButtons.Toggle("Numbered", "Numbered list", RichEditCommand.NumberedList, WriterIcons.NumberedList);
+        StandardButton indentButton = _toolbarButtons.Command("Indent", "Indent", RichEditCommand.Indent, WriterIcons.Indent);
+        StandardButton outdentButton = _toolbarButtons.Command("Outdent", "Outdent", RichEditCommand.Outdent, WriterIcons.Outdent);
 
         // Ahead of the formatting groups rather than after them: this toolbar is
         // already wider than the window it opens in, and a control at the end is
         // one the user never sees. The compact toolbar drops the group entirely
         // and reaches zoom through the View menu, as it does alignment and lists.
-        StandardButton zoomOutButton = ToolbarText("-", "Zoom out (Ctrl+minus)", IconButtonExtent, () => StepZoom(WriterZoomStep.Out));
-        StandardButton zoomInButton = ToolbarText("+", "Zoom in (Ctrl+plus)", IconButtonExtent, () => StepZoom(WriterZoomStep.In));
-        StandardComboBox zoomCombo = CreateZoomCombo();
-        _zoomCombo = zoomCombo;
+        StandardButton zoomOutButton = _toolbarButtons.Action("-", "Zoom out (Ctrl+minus)", () => _zoomControls!.Step(WriterZoomStep.Out), WriterIcons.ZoomOut);
+        StandardButton zoomInButton = _toolbarButtons.Action("+", "Zoom in (Ctrl+plus)", () => _zoomControls!.Step(WriterZoomStep.In), WriterIcons.ZoomIn);
 
         toolbar.AddChild(newButton);
         toolbar.AddChild(openButton);
@@ -1071,10 +1092,8 @@ internal sealed class WriterApp : IDisposable
         if (!_compactMode)
         {
             toolbar.AddChild(redoButton);
-            toolbar.AddChild(zoomOutButton);
-            toolbar.AddChild(zoomCombo);
-            toolbar.AddChild(zoomInButton);
-            toolbar.AddChild(fontButton);
+            _zoomControls!.AddTo(toolbar, zoomOutButton, zoomInButton, _compactMode);
+            _fonts.AddTo(toolbar);
         }
         toolbar.AddChild(boldButton);
         toolbar.AddChild(italicButton);
@@ -1101,13 +1120,11 @@ internal sealed class WriterApp : IDisposable
         toolbar.SetBreakBefore(undoButton, UiToolbarBreak.Gap);
         if (_compactMode)
         {
-            // The compact bar has no Font button, so the character group has to open at B.
+            // The compact bar has no boxes for the font, so the character group has to open at B.
             toolbar.SetBreakBefore(boldButton, UiToolbarBreak.Gap);
         }
         else
         {
-            toolbar.SetBreakBefore(zoomOutButton, UiToolbarBreak.Gap);
-            toolbar.SetBreakBefore(fontButton, UiToolbarBreak.Gap);
             toolbar.SetBreakBefore(leftButton, UiToolbarBreak.Gap);
             toolbar.SetBreakBefore(bulletsButton, UiToolbarBreak.Gap);
             toolbar.SetBreakBefore(indentButton, UiToolbarBreak.Gap);
@@ -1116,115 +1133,37 @@ internal sealed class WriterApp : IDisposable
         return toolbar;
     }
 
-    /// <summary>An icon button that runs an application action.</summary>
-    private StandardButton ToolbarAction(
-        string text,
-        string tip,
-        Action action,
-        Action<BRenderList, BRect, BColor> icon)
+    /// <summary>
+    /// Runs a button's action with the focus already back in the text, which is where a dialog the
+    /// action shows then returns it to.
+    /// </summary>
+    private void RunToolbarAction(Action action)
     {
-        StandardButton button = CreateToolbarButton(text, tip, IconButtonExtent, icon);
-        button.Clicked += (_, _) =>
-        {
-            action();
-            RefreshUi();
-        };
-        return button;
+        _textFocus.Return();
+        action();
+        RefreshUi();
     }
 
-    /// <summary>A button that keeps its caption, for the values no picture states.</summary>
-    private StandardButton ToolbarText(string text, string tip, double width, Action action)
-    {
-        StandardButton button = CreateToolbarButton(text, tip, width, icon: null);
-        button.Clicked += (_, _) =>
+    private void AddRichEditCommand(WriterCommands dispatcher, string name, RichEditCommand command) =>
+        dispatcher.Add(new StandardCommand(name, () => RunRichEditCommand(command), () => WriterClipboard.CanRun(_editor, command, _host)));
+
+    /// <summary>A menu entry for a command that has a shortcut, which both come from the same table.</summary>
+    private static UiMenuItem ShortcutItem(string id, string text, WriterShortcut shortcut, char accessKey) =>
+        new(id, text)
         {
-            action();
-            RefreshUi();
+            CommandName = shortcut.CommandName,
+            Accelerator = shortcut.Gesture,
+            AccessKey = accessKey,
         };
-        return button;
-    }
 
-    private StandardButton ToolbarCommand(
-        string text,
-        string tip,
-        RichEditCommand command,
-        Action<BRenderList, BRect, BColor> icon)
-    {
-        StandardButton button = CreateToolbarButton(text, tip, IconButtonExtent, icon);
-        button.Clicked += (_, _) => RunRichEditCommand(command);
-        _toolbarActionButtons.Add((button, command));
-        return button;
-    }
-
-    private StandardToggleButton ToolbarToggle(
-        string text,
-        string tip,
-        RichEditCommand command,
-        BFontWeight weight,
-        BFontSlant slant = BFontSlant.Normal,
-        Action<BRenderList, BRect, BColor>? icon = null)
-    {
-        var button = new StandardToggleButton
-        {
-            Text = text,
-            ToolTipText = tip,
-            PreferredSize = new BSize(IconButtonExtent, IconButtonExtent),
-            Font = new BFontStyle("Segoe UI", 13, weight, slant),
-            PaddingX = 7,
-            PaddingY = 5,
-            IconPainter = icon,
-            IconExtent = IconExtent,
-            Background = WriterPalette.ToolbarButton,
-            CheckedBackground = WriterPalette.ToolbarButtonActive,
-            IndeterminateBackground = WriterPalette.ToolbarButtonActive,
-            Foreground = WriterPalette.Title,
-            BorderColor = WriterPalette.ToolbarButtonBorder,
-            DisabledForeground = WriterPalette.Muted,
-            HoverBackground = WriterPalette.ToolbarButtonHover,
-            PressedBackground = WriterPalette.ToolbarButtonPressed,
-            FocusRing = WriterPalette.Accent,
-            CornerRadius = 5,
-        };
-        button.Clicked += (_, _) => RunRichEditCommand(command);
-        _toolbarToggleButtons.Add((button, command));
-        return button;
-    }
-
-    private StandardButton CreateToolbarButton(
-        string text,
-        string tip,
-        double width,
-        Action<BRenderList, BRect, BColor>? icon) =>
-        new()
-        {
-            // The caption stays set even when an icon is what gets drawn: it is the name the
-            // button reports to a screen reader, and the name the overflow drop-down finds it by.
-            Text = text,
-            ToolTipText = tip,
-            PreferredSize = new BSize(width, IconButtonExtent),
-            Font = new BFontStyle("Segoe UI", 13),
-            PaddingX = 7,
-            PaddingY = 5,
-            IconPainter = icon,
-            IconExtent = IconExtent,
-            Background = WriterPalette.ToolbarButton,
-            Foreground = WriterPalette.Title,
-            BorderColor = WriterPalette.ToolbarButtonBorder,
-            DisabledForeground = WriterPalette.Muted,
-            SecondaryHoverBackground = WriterPalette.ToolbarButtonHover,
-            SecondaryPressedBackground = WriterPalette.ToolbarButtonPressed,
-            FocusRing = WriterPalette.Accent,
-            CornerRadius = 5,
-        };
-    private void AddRichEditCommand(StandardCommandDispatcher dispatcher, string name, RichEditCommand command) =>
-        dispatcher.Add(new StandardCommand(name, () => RunRichEditCommand(command), () => _editor.GetCommandState(command).IsEnabled));
-
-    private UiMenuItem RichEditItem(string id, string text, string commandName, RichEditCommand command, char accessKey, bool checkable = false)
+    private UiMenuItem RichEditItem(string id, string text, string commandName, RichEditCommand command, char accessKey,
+        bool checkable = false, string? accelerator = null)
     {
         var item = new UiMenuItem(id, text)
         {
             CommandName = commandName,
             AccessKey = accessKey,
+            Accelerator = accelerator,
             IsCheckable = checkable,
         };
         _richEditMenuItems.Add((item, command));
@@ -1233,22 +1172,51 @@ internal sealed class WriterApp : IDisposable
 
     private void RunRichEditCommand(RichEditCommand command)
     {
-        bool ran = WriterCapitalization.Execute(_editor, command);
+        bool ran = WriterToggles.Execute(_editor, command);
+        if (ran && command is (RichEditCommand.AllCaps or RichEditCommand.SmallCaps))
+            WriterFormattingVoice.Say(command, _session, _editor, _statusBar);
         _lastAction = ran ? FriendlyCommandName(command) : FriendlyCommandName(command) + " unavailable";
         FocusEditor();
         RefreshUi();
     }
 
-    public void RequestClose() => _documentChanges.Run(_requestClose);
+    public void RequestClose()
+    {
+        // The close button is on the frame of the window, where a press does not reach an open menu.
+        _menu.ClosePopup();
+        _documentChanges.Run(_requestClose);
+    }
 
     private void NewDocument() => _documentChanges.Run(NewDocumentCore);
 
-    private void NewDocumentCore()
+    private void NewDocumentCore() => StartUntitled(CreateBlank(), "New document");
+
+    private static RichTextDocument CreateBlank() => RichTextDocument.FromPlainText(string.Empty);
+
+    /// <summary>The picture decisions of a document that has none yet.</summary>
+    private static DocumentConversionContextBuilder CreateResources() => new(DocumentResourcePolicy.AllowOwnDocuments);
+
+    /// <summary>Opens a copy of the sample, once the document before it has been saved or given up.</summary>
+    internal void OpenSampleDocument() => _documentChanges.Run(() =>
+        StartUntitled(WriterSampleDocument.Create(canPrint: _printHost is not null), "Sample document"));
+
+    /// <summary>
+    /// Puts a document without a file in the editor, with the caret at its start. It counts as saved
+    /// as it stands, because nothing in it is the user's yet.
+    /// </summary>
+    private void StartUntitled(RichTextDocument document, string action)
     {
         _currentDocumentPath = null;
-        ReplaceDocument(() => _editor.SetPlainText(string.Empty));
-        SetDocumentName(UntitledDocumentName, modified: false);
-        _lastAction = "New document";
+        _resources = CreateResources();
+        _lastReadDiagnostics = [];
+        ReplaceDocument(() =>
+        {
+            _editor.Document = document;
+            _editor.Selection = RichTextRange.Caret(RichTextDocument.Start);
+        });
+        SetDocumentName(UntitledDocumentName);
+        ShowProblem(null);
+        _lastAction = action;
         FocusEditor();
         RefreshUi();
     }
@@ -1268,18 +1236,20 @@ internal sealed class WriterApp : IDisposable
         var dialog = new StandardFileDialog
         {
             Mode = UiFileDialogMode.Open,
-            CurrentDirectory = GetDialogDirectory(),
+            CurrentDirectory = _folders.ForDocuments(_currentDocumentPath),
             FileName = _currentDocumentPath is null ? string.Empty : Path.GetFileName(_currentDocumentPath),
             PreferredSize = FileDialogPreferredSize,
         };
         dialog.SetFileTypeFilters(_openDocumentFileFilters);
+        WriterTypedPath typed = WriterTypedPath.In(dialog);
         dialog.ResultCompleted += (_, e) =>
         {
             if (e.Result.Kind == UiDialogResultKind.Accepted && !string.IsNullOrWhiteSpace(e.Result.Value))
-                OpenDocument(e.Result.Value);
+                OpenDocument(typed.Or(e.Result.Value));
         };
 
-        dialog.ShowOpenModal(_rootWindow, GetDialogPlacement());
+        dialog.ShowOpenModal(_rootWindow, WriterDialogs.Place(dialog, _host.ViewportSize));
+        FocusFileName(dialog);
         _lastAction = "Open document";
         RefreshUi();
     }
@@ -1305,7 +1275,10 @@ internal sealed class WriterApp : IDisposable
 
     private void ShowSaveDialog() => ShowSaveDialog(static _ => { });
 
-    private void ShowSaveDialog(Action<bool> completed)
+    /// <param name="completed">Told whether the document was saved in the end.</param>
+    /// <param name="name">The name to suggest, for a save that got as far as having one. Null suggests the document's own.</param>
+    /// <param name="extension">The format to start with. Null starts with the document's own.</param>
+    private void ShowSaveDialog(Action<bool> completed, string? name = null, string? extension = null)
     {
         if (_requestSaveDocument is not null)
         {
@@ -1315,31 +1288,46 @@ internal sealed class WriterApp : IDisposable
             return;
         }
 
-        string fileName = _currentDocumentPath is null
-            ? "Untitled"
-            : Path.GetFileNameWithoutExtension(_currentDocumentPath);
+        string? fileName = Path.GetFileNameWithoutExtension(name ?? _currentDocumentPath);
         if (string.IsNullOrWhiteSpace(fileName))
             fileName = "Untitled";
 
         var dialog = new StandardFileDialog
         {
             Mode = UiFileDialogMode.Save,
-            CurrentDirectory = GetDialogDirectory(),
+            // The folder that was chosen a moment ago, where there is one.
+            CurrentDirectory = Path.GetDirectoryName(name) is { Length: > 0 } folder && Directory.Exists(folder)
+                ? folder : _folders.ForDocuments(_currentDocumentPath),
             FileName = fileName,
             PreferredSize = FileDialogPreferredSize,
         };
         dialog.SetFileTypeFilters(
             _saveDocumentFileFilters,
-            GetFileTypeFilterIndex(_saveDocumentFileFilters, _currentDocumentPath));
+            GetFileTypeFilterIndex(_saveDocumentFileFilters, extension ?? _currentDocumentPath));
+        WriterTypedPath typed = WriterTypedPath.In(dialog);
         dialog.ResultCompleted += (_, e) =>
         {
-            if (e.Result.Kind == UiDialogResultKind.Accepted && !string.IsNullOrWhiteSpace(e.Result.Value))
-                SaveDocumentAs(e.Result.Value, completed);
-            else
+            if (e.Result.Kind != UiDialogResultKind.Accepted || string.IsNullOrWhiteSpace(e.Result.Value))
+            {
                 completed(false);
+                return;
+            }
+
+            string path = typed.Or(e.Result.Value);
+            if (typed.Value is not null && Path.GetDirectoryName(path) is { Length: > 0 } missing && !Directory.Exists(missing))
+            {
+                // A slip of the finger is not a wish for another folder.
+                FailSave("There is no folder " + missing, path, retry: null, () => ShowSaveDialog(static _ => { }, path, Path.GetExtension(path)));
+                completed(false);
+            }
+            else if (ReplacesAnotherFile(path) is { } other)
+                ConfirmReplacing(other, completed);
+            else
+                SaveDocumentAs(path, completed);
         };
 
-        dialog.ShowSaveModal(_rootWindow, GetDialogPlacement());
+        dialog.ShowSaveModal(_rootWindow, WriterDialogs.Place(dialog, _host.ViewportSize));
+        FocusFileName(dialog);
         _lastAction = "Save document as";
         RefreshUi();
     }
@@ -1372,7 +1360,7 @@ internal sealed class WriterApp : IDisposable
                 }
                 else
                 {
-                    _problem = _lastAction = DescribeRefusedOpen(Path.GetFileName(fullPath), selection);
+                    FailOpen(DescribeRefusedOpen(Path.GetFileName(fullPath), selection), fullPath);
                 }
 
                 RefreshUi();
@@ -1384,15 +1372,61 @@ internal sealed class WriterApp : IDisposable
         }
         catch (Exception ex) when (IsFileOperationException(ex))
         {
-            _problem = _lastAction = "Open failed: " + ex.Message;
+            // The document may have been edited since, so a second try asks about it again.
+            FailOpen("Open failed: " + ex.Message, path,
+                RetryAfter(ex, () => _documentChanges.Run(() => OpenDocument(path))));
         }
 
         RefreshUi();
     }
 
+    /// <summary>The file a save under a name would replace, if there is one that is not the document's own.</summary>
+    private string? ReplacesAnotherFile(string name)
+    {
+        try
+        {
+            string path = ResolveDocumentPath(name);
+            StringComparison comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            return File.Exists(path) && !path.Equals(_currentDocumentPath, comparison) ? path : null;
+        }
+        catch (Exception ex) when (IsFileOperationException(ex))
+        {
+            // The save comes across the same thing, and says what it is.
+            return null;
+        }
+    }
+
+    /// <summary>Asks before a save takes the place of another file, which nothing would bring back.</summary>
+    private void ConfirmReplacing(string path, Action<bool> completed)
+    {
+        StandardDialog dialog = WriterDialogs.Create("Replace a file");
+        string directory = Path.GetDirectoryName(path)!;
+        string folder = Path.GetFileName(directory) is { Length: > 0 } name ? name : directory;
+        dialog.ResultCompleted += (_, e) =>
+        {
+            if (e.Result.Kind == UiDialogResultKind.Accepted)
+                SaveDocumentAs(path, completed);
+            else if (e.Result.Kind == UiDialogResultKind.Rejected)
+                ShowSaveDialog(completed, path, Path.GetExtension(path));
+            else
+                completed(false);
+        };
+        WriterDialogs.Show(dialog, new WriterForm(Path.GetFileName(path),
+            $"There is already a file with this name in {folder}. If you replace it, what is in it now is lost.", [],
+            [Answer("Choose another name", () => dialog.Reject()), Answer("Replace", () => dialog.Accept()), Answer("Cancel", () => dialog.Cancel())]),
+            _rootWindow, _host.ViewportSize, WriterDialogs.QuestionWidth);
+
+        static StandardButton Answer(string text, Action action)
+        {
+            var button = new StandardButton { Text = text };
+            button.Clicked += (_, _) => action();
+            return button;
+        }
+    }
+
     private void SaveDocumentAs(string path, Action<bool> completed)
     {
-        ReviewSave(path, Commit, () => ShowSaveDialog(completed), () => completed(false), resolvePath: true);
+        ReviewSave(path, Commit, () => ShowSaveDialog(completed, path), () => completed(false), resolvePath: true);
 
         void Commit(WriterPreparedSave save)
         {
@@ -1402,12 +1436,16 @@ internal sealed class WriterApp : IDisposable
                 Directory.CreateDirectory(Path.GetDirectoryName(save.Name)!);
                 WriterSavePolicy.CommitFile(save.Name, save.Bytes);
                 FinishReviewedSave(save);
-                _lastDirectory = Path.GetDirectoryName(save.Name) ?? _lastDirectory;
+                _folders.DocumentUsed(save.Name);
                 saved = true;
             }
             catch (Exception ex) when (IsFileOperationException(ex))
             {
-                ReportSaveFailure(ex.Message);
+                // The file is replaced in one step or not at all, so whatever it held it still
+                // holds, and undoing back to that is still undoing back to a saved document.
+                FailSave(ex.Message, save.Name,
+                    RetryAfter(ex, () => SaveDocumentAs(save.Name, static _ => { })),
+                    () => ShowSaveDialog(static _ => { }, save.Name, Path.GetExtension(save.Name)));
             }
             completed(saved);
         }
@@ -1422,17 +1460,16 @@ internal sealed class WriterApp : IDisposable
         {
             if (resolvePath)
                 name = ResolveDocumentPath(name);
-            RichTextDocument document = _editor.Document;
+            RichTextDocument document = BeginSave();
             DocumentWriteResult result = WriteDocument(name, document, out byte[] bytes);
             _lastSaveNotes = result.Diagnostics.Count == 0 ? null : (Path.GetFileName(name), result.Diagnostics);
             WriterSavePolicy.EnsureComplete(result);
-            save = new WriterPreparedSave(name, document, bytes, result);
+            save = new WriterPreparedSave(name, document, _documentGeneration, bytes, result);
         }
         catch (Exception ex) when (IsFileOperationException(ex))
         {
-            _problem = _lastAction = "Save failed: " + ex.Message;
+            FailSave(ex.Message, name, retry: null, chooseAnother);
             FocusEditor();
-            RefreshUi();
             cancel();
             return;
         }
@@ -1458,23 +1495,39 @@ internal sealed class WriterApp : IDisposable
                 cancel();
             }
         };
-        dialog.ShowModal(_rootWindow, GetFontDialogPlacement());
+        WriterDialogs.Show(dialog, _rootWindow, _host.ViewportSize);
         RefreshUi();
+    }
+
+    /// <summary>
+    /// The document a save is about to write. Taking it also ends the run of typing in progress:
+    /// what is typed next would otherwise join the same undo step, and a step that reaches across
+    /// a save leaves no way to undo back to it.
+    /// </summary>
+    private RichTextDocument BeginSave()
+    {
+        _editor.BreakUndoGroup();
+        return _editor.Document;
     }
 
     internal void FinishReviewedSave(WriterPreparedSave save)
     {
         string fileName = Path.GetFileName(save.Name);
-        if (!save.RequiresReview && ReferenceEquals(save.Document, _editor.Document))
+
+        // A host can finish a save long after it began. Only the revision that was written counts
+        // as saved, so edits made meanwhile stay unsaved, and a document opened meanwhile is
+        // neither renamed nor marked by a save that was never about it.
+        if (!save.RequiresReview && save.Generation == _documentGeneration)
         {
             _currentDocumentPath = save.Name;
-            SetDocumentName(fileName, modified: false);
+            _savedDocument = save.Document;
+            SetDocumentName(fileName);
         }
-        _lastAction = save.RequiresReview
-            ? "Saved " + fileName + " with format changes. Editing copy kept."
-            : "Saved " + fileName;
+        Resolve(WriterTask.Save);
         FocusEditor();
-        RefreshUi();
+        Confirm(save.RequiresReview
+            ? "Saved " + fileName + " with format changes. Editing copy kept."
+            : "Saved " + fileName);
     }
 
     private void ShowInsertPictureDialog()
@@ -1482,17 +1535,19 @@ internal sealed class WriterApp : IDisposable
         var dialog = new StandardFileDialog
         {
             Mode = UiFileDialogMode.Open,
-            CurrentDirectory = GetDialogDirectory(),
+            CurrentDirectory = _folders.ForPictures(_currentDocumentPath),
             PreferredSize = FileDialogPreferredSize,
         };
         dialog.SetFileTypeFilters(OpenPictureFileFilters);
+        WriterTypedPath typed = WriterTypedPath.In(dialog);
         dialog.ResultCompleted += (_, e) =>
         {
             if (e.Result.Kind == UiDialogResultKind.Accepted && !string.IsNullOrWhiteSpace(e.Result.Value))
-                InsertPicture(e.Result.Value);
+                InsertPicture(typed.Or(e.Result.Value));
         };
 
-        dialog.ShowOpenModal(_rootWindow, GetDialogPlacement());
+        dialog.ShowOpenModal(_rootWindow, WriterDialogs.Place(dialog, _host.ViewportSize));
+        FocusFileName(dialog);
         _lastAction = "Insert picture";
         RefreshUi();
     }
@@ -1511,12 +1566,10 @@ internal sealed class WriterApp : IDisposable
             string? contentType = WriterImageFormats.ContentTypeFor(fullPath, bytes);
             if (contentType is null)
             {
-                _lastAction = "Insert picture failed: unsupported image format";
-                RefreshUi();
+                FailPicture("Insert picture failed: unsupported image format", fullPath);
                 return false;
             }
 
-            _lastDirectory = Path.GetDirectoryName(fullPath) ?? _lastDirectory;
             BSize size = WriterImageFormats.MeasureDisplaySize(bytes, MaxInsertedPictureWidth);
             // A picture the user picked from their own disk is theirs, and
             // admitting it here is what lets a later save write it out.
@@ -1540,20 +1593,33 @@ internal sealed class WriterApp : IDisposable
                     InlineImage.PlaceholderText,
                     _editor.CaretInlineStyle with { Image = image }),
             ]));
-            _lastAction = inserted
-                ? "Inserted picture " + Path.GetFileName(fullPath)
-                : "Insert picture unavailable";
+            if (!inserted)
+            {
+                FailPicture("Insert picture failed: this document cannot be edited", fullPath);
+                return false;
+            }
+
+            _folders.PictureUsed(fullPath);
+            Resolve(WriterTask.InsertPicture);
+            _lastAction = "Inserted picture " + Path.GetFileName(fullPath);
             FocusEditor();
             RefreshUi();
-            return inserted;
+            return true;
         }
         catch (Exception ex) when (IsFileOperationException(ex))
         {
-            _lastAction = "Insert picture failed: " + ex.Message;
-            RefreshUi();
+            FailPicture("Insert picture failed: " + ex.Message, path, RetryAfter(ex, () => InsertPicture(path)));
             return false;
         }
     }
+
+    private void FailPicture(string text, string path, Action? retry = null) =>
+        ShowProblem(new WriterProblem(WriterTask.InsertPicture, text)
+        {
+            Path = path,
+            Retry = retry,
+            ChooseAnother = ShowInsertPictureDialog,
+        });
 
     private void RefreshAdvancedCharacterFormatting()
     {
@@ -1568,6 +1634,13 @@ internal sealed class WriterApp : IDisposable
     private void ShowLinkEditor() =>
         WriterFormattingDialog.ShowLink(_rootWindow, _host.ViewportSize, _editor, _openUrl ?? WriterAbout.OpenDesktopUrl);
 
+    /// <summary>Opens the font or the size on the toolbar. A phone's has neither, and the dialog has both.</summary>
+    private void OpenFontBox(WriterValueBox box)
+    {
+        if (!_fonts.Open(box) && !box.IsOpen)
+            ShowFontDialog();
+    }
+
     private void ShowFontDialog()
     {
         if (!_editor.GetCommandState(RichEditCommand.SetFont).IsEnabled)
@@ -1580,20 +1653,19 @@ internal sealed class WriterApp : IDisposable
         var dialog = new StandardFontDialog
         {
             PreferredSize = FontDialogPreferredSize,
-            SelectedFont = CurrentEditorFont(),
-            Underline = _editor.GetCommandState(RichEditCommand.Underline).IsToggled,
-            Strikethrough = _editor.GetCommandState(RichEditCommand.Strikethrough).IsToggled,
             SampleText = "Broiler Writer font preview",
-            TitleFont = new BFontStyle("Segoe UI", 14, BFontWeight.SemiBold),
-            LabelFont = new BFontStyle("Segoe UI", 13),
         };
+        WriterFonts.Show(dialog, _editor);
         dialog.ResultCompleted += (_, e) =>
         {
             if (e.Result.Kind == UiDialogResultKind.Accepted)
                 ApplySelectedFont(dialog.SelectedFont, dialog.Underline, dialog.Strikethrough);
         };
 
-        dialog.ShowFontModal(_rootWindow, GetFontDialogPlacement());
+        WriterAccessibleNames.Apply(dialog);
+        WriterDialogs.Style(dialog);
+        dialog.ShowFontModal(_rootWindow, WriterDialogs.Place(dialog, _host.ViewportSize));
+        WriterDialogs.Begin(dialog);
         _lastAction = "Font dialog";
         RefreshUi();
     }
@@ -1649,7 +1721,7 @@ internal sealed class WriterApp : IDisposable
         }
 
         StandardDialog dialog = WriterNotes.CreateDialog(_lastReadFileName, _lastReadDiagnostics);
-        dialog.ShowModal(_rootWindow, GetFontDialogPlacement());
+        WriterDialogs.Show(dialog, _rootWindow, _host.ViewportSize);
         _lastAction = "Notes for " + _lastReadFileName;
         RefreshUi();
     }
@@ -1660,14 +1732,14 @@ internal sealed class WriterApp : IDisposable
             return;
 
         StandardDialog dialog = WriterNotes.CreateDialog("saving " + save.Name, save.Notes);
-        dialog.ShowModal(_rootWindow, GetFontDialogPlacement());
+        WriterDialogs.Show(dialog, _rootWindow, _host.ViewportSize);
         RefreshUi();
     }
 
     private void ShowEditingViewNotes()
     {
         StandardDialog dialog = WriterNotes.CreateViewDialog(_editor.Document, _editor.ShowHiddenText, IsPaginationEnabled);
-        dialog.ShowModal(_rootWindow, GetFontDialogPlacement());
+        WriterDialogs.Show(dialog, _rootWindow, _host.ViewportSize);
         RefreshUi();
     }
 
@@ -1694,12 +1766,15 @@ internal sealed class WriterApp : IDisposable
         Task<UiPrintResult> printing;
         try
         {
-            printing = UiPrintDialog.PrintAsync(_printHost, document, CreatePrintDialog, _rootWindow, GetPrintDialogPlacement());
+            UiPrintDialog? dialog = null;
+            printing = UiPrintDialog.PrintAsync(_printHost, document, () => dialog = CreatePrintDialog(), _rootWindow,
+                StandardDialogPlacement.Center(_host.ViewportSize, PrintDialogPreferredSize));
+            if (dialog is not null)
+                WriterDialogs.Begin(dialog);
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            _problem = "Could not print: " + exception.Message;
-            RefreshUi();
+            FailPrint(exception.Message);
             return;
         }
 
@@ -1713,13 +1788,16 @@ internal sealed class WriterApp : IDisposable
         }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
     }
 
-    private UiPrintDialog CreatePrintDialog() =>
-        new StandardPrintDialog
+    private UiPrintDialog CreatePrintDialog()
+    {
+        var dialog = new StandardPrintDialog
         {
             PreferredSize = PrintDialogPreferredSize,
-            TitleFont = new BFontStyle("Segoe UI", 14, BFontWeight.SemiBold),
-            LabelFont = new BFontStyle("Segoe UI", 13),
         };
+        WriterAccessibleNames.Apply(dialog);
+        WriterDialogs.Style(dialog);
+        return dialog;
+    }
 
     /// <summary>Shows on the status line how the last print job ended.</summary>
     private void ReportFinishedPrint()
@@ -1731,8 +1809,7 @@ internal sealed class WriterApp : IDisposable
         _printing = false;
         if (finished.IsFaulted)
         {
-            _problem = "Could not print: " + (finished.Exception?.GetBaseException().Message ?? "the job failed");
-            RefreshUi();
+            FailPrint(finished.Exception?.GetBaseException().Message ?? "the job failed");
             return;
         }
 
@@ -1740,30 +1817,24 @@ internal sealed class WriterApp : IDisposable
         switch (result.Outcome)
         {
             case UiPrintOutcome.Printed:
-                _lastAction = result.PagesPrinted == 1
+                Resolve(WriterTask.Print);
+                Confirm(result.PagesPrinted == 1
                     ? "Printed 1 page"
-                    : "Printed " + result.PagesPrinted.ToString(CultureInfo.CurrentCulture) + " pages";
+                    : "Printed " + result.PagesPrinted.ToString(CultureInfo.CurrentCulture) + " pages");
                 break;
             case UiPrintOutcome.Cancelled:
                 _lastAction = "Printing cancelled";
+                RefreshUi();
                 break;
             default:
-                _problem = "Could not print: " + (result.Message ?? "the printer refused the job");
+                FailPrint(result.Message ?? "the printer refused the job");
                 break;
         }
-
-        RefreshUi();
     }
 
-    private BRect GetPrintDialogPlacement()
-    {
-        BSize viewport = _host.ViewportSize;
-        double width = PrintDialogPreferredSize.Width;
-        double height = PrintDialogPreferredSize.Height;
-        double x = Math.Max(12, (viewport.Width - width) / 2);
-        double y = Math.Max(42, (viewport.Height - height) / 2);
-        return new BRect(x, y, Math.Min(width, Math.Max(420, viewport.Width - 24)), Math.Min(height, Math.Max(320, viewport.Height - 64)));
-    }
+    /// <summary>The print dialog is where another printer is chosen, so trying again is all there is to offer.</summary>
+    private void FailPrint(string message) =>
+        ShowProblem(new WriterProblem(WriterTask.Print, "Could not print: " + message) { Retry = ShowPrintDialog });
 
     private void ShowAbout()
     {
@@ -1771,85 +1842,22 @@ internal sealed class WriterApp : IDisposable
         WriterAbout.Show(_rootWindow, _host.ViewportSize, typeof(WriterApp).Assembly, _openUrl);
     }
 
-    private void SeedDocument()
-    {
-        ReplaceDocument(() => _editor.SetPlainText(
-            "Broiler Writer\n" +
-            "This preview is a Broiler.UI window with a Broiler-rendered menu and StandardRichEdit document surface.\n" +
-            "Use the Edit and Format menus, or keyboard shortcuts such as Ctrl+B, Ctrl+I, Ctrl+U, Ctrl+Z, and Ctrl+Y. The editor is drawn through Broiler.Graphics rather than a native RICHEDIT control."));
-
-        RichTextPosition start = RichTextDocument.Start;
-        RichTextPosition end = _editor.Document.ParagraphEnd(start);
-        _editor.Selection = new RichTextRange(start, end);
-        _editor.ExecuteCommand(RichEditCommand.Bold);
-        _editor.Selection = RichTextRange.Caret(_editor.Document.End);
-        _lastAction = "Ready";
-    }
-
     /// <summary>
-    /// The caret's font as the font dialog should show it: size in <b>points</b>.
+    /// Puts the caret in a file dialog's name box with the suggested name selected, so the first
+    /// thing typed replaces it. The dialog itself opens with the focus on its frame. Not on the
+    /// compact head, where focusing a text box brings up a keyboard over the files it lists.
     /// </summary>
-    /// <remarks>
-    /// A font dialog shows points, because that is the number a person means when
-    /// they say twelve, and it is the number the document stores. The editor
-    /// measures in its own device-independent pixels, so the caret's fallback is
-    /// converted and the document's own size is used as it stands. This used to
-    /// hand the dialog whichever number came first, so the size a user saw for a
-    /// twelve-point document depended on whether that document had said anything.
-    /// </remarks>
-    private BFontStyle CurrentEditorFont()
+    private void FocusFileName(StandardFileDialog dialog)
     {
-        InlineStyle style = _editor.CaretInlineStyle;
-        return _editor.Font with
-        {
-            FamilyName = string.IsNullOrWhiteSpace(style.FontFamily) ? _editor.Font.FamilyName : style.FontFamily,
-            Size = style.FontSize is > 0
-                ? style.FontSize.Value
-                : BFontStyle.PixelsToPoints(_editor.Font.Size),
-            Weight = style.Bold ? BFontWeight.Bold : _editor.Font.Weight,
-            Slant = style.Italic ? BFontSlant.Italic : _editor.Font.Slant,
-        };
-    }
+        WriterAccessibleNames.Apply(dialog);
+        WriterDialogs.Style(dialog);
+        if (_compactMode)
+            return;
 
-    private BRect GetDialogPlacement()
-    {
-        BSize viewport = _host.ViewportSize;
-        double width = FileDialogPreferredSize.Width;
-        double height = FileDialogPreferredSize.Height;
-        double x = Math.Max(12, (viewport.Width - width) / 2);
-        double y = Math.Max(42, (viewport.Height - height) / 2);
-        return new BRect(x, y, Math.Min(width, Math.Max(280, viewport.Width - 24)), Math.Min(height, Math.Max(180, viewport.Height - 64)));
-    }
-
-    private BRect GetFontDialogPlacement()
-    {
-        BSize viewport = _host.ViewportSize;
-        double width = FontDialogPreferredSize.Width;
-        double height = FontDialogPreferredSize.Height;
-        double x = Math.Max(12, (viewport.Width - width) / 2);
-        double y = Math.Max(72, (viewport.Height - height) / 2);
-        return new BRect(x, y, Math.Min(width, Math.Max(320, viewport.Width - 24)), Math.Min(height, Math.Max(220, viewport.Height - 84)));
-    }
-
-    private BRect GetPasswordDialogPlacement()
-    {
-        BSize viewport = _host.ViewportSize;
-        BSize preferred = WriterPasswordPrompt.PreferredSize;
-        double x = Math.Max(12, (viewport.Width - preferred.Width) / 2);
-        double y = Math.Max(72, (viewport.Height - preferred.Height) / 2);
-        return new BRect(x, y, Math.Min(preferred.Width, Math.Max(320, viewport.Width - 24)), Math.Min(preferred.Height, Math.Max(180, viewport.Height - 84)));
-    }
-
-    private string GetDialogDirectory()
-    {
-        if (!string.IsNullOrWhiteSpace(_currentDocumentPath))
-        {
-            string? directory = Path.GetDirectoryName(_currentDocumentPath);
-            if (!string.IsNullOrWhiteSpace(directory) && Directory.Exists(directory))
-                return directory;
-        }
-
-        return Directory.Exists(_lastDirectory) ? _lastDirectory : Environment.CurrentDirectory;
+        // Asked of the box rather than of this window: a dialog with a window of its own has a
+        // session of its own too.
+        dialog.FileNameEdit.SelectAll();
+        dialog.FileNameEdit.Session?.SetFocus(dialog.FileNameEdit);
     }
 
     private string SuggestedDocumentName()
@@ -1930,7 +1938,7 @@ internal sealed class WriterApp : IDisposable
             }
             RefreshUi();
         };
-        dialog.ShowModal(_rootWindow, GetFontDialogPlacement());
+        WriterDialogs.Show(dialog, _rootWindow, _host.ViewportSize);
         RefreshUi();
         return true;
     }
@@ -1956,8 +1964,8 @@ internal sealed class WriterApp : IDisposable
     /// <summary>Puts a document read from a file in the editor.</summary>
     private void CommitOpenedFile(string fullPath, DocumentCodecSelection selection)
     {
-        _lastDirectory = Path.GetDirectoryName(fullPath) ?? _lastDirectory;
         CommitOpened(fullPath, selection);
+        _folders.DocumentUsed(fullPath);
     }
 
     /// <summary>Puts a document that was read in the editor, under the name it came with.</summary>
@@ -1966,14 +1974,23 @@ internal sealed class WriterApp : IDisposable
         _resources = DocumentConversionContextBuilder.Continuing(
             selection.Result.Resources, DocumentResourcePolicy.AllowOwnDocuments);
         _currentDocumentPath = documentPath;
-        SetDocumentName(Path.GetFileName(documentPath), modified: false);
         _lastAction = DescribeOpen(Path.GetFileName(documentPath), selection.Result);
         ReplaceDocument(() =>
         {
             _editor.Document = WriterTables.NormalizeContinuationCells(selection.Result.Document);
             _editor.Selection = RichTextRange.Caret(RichTextDocument.Start);
         });
+        SetDocumentName(Path.GetFileName(documentPath));
+        ShowProblem(null);
         FocusEditor();
+
+        // The caption already says what was opened. What it cannot say is that the reader left
+        // something out, and that used to be written down where nobody could see it. Who hears the
+        // window is told in any case: Narrator does not read the caption again.
+        if (!string.Equals(_lastAction, "Opened " + _documentName, StringComparison.Ordinal))
+            Confirm(_lastAction);
+        else
+            _session.AnnounceStatus(_statusBar, _lastAction);
     }
 
     /// <summary>
@@ -2023,12 +2040,12 @@ internal sealed class WriterApp : IDisposable
             fileName,
             reason,
             password => ReadWithPassword(documentPath, match, support, password, reopen, commit),
-            () => DeclinePassword(fileName, reason));
+            () => DeclinePassword(fileName, reason,
+                () => AskForPassword(documentPath, match, support, reason, reopen, commit)));
 
         _passwordPrompt = prompt;
         _lastAction = "Password needed to open " + fileName;
-        prompt.Dialog.ShowModal(_rootWindow, GetPasswordDialogPlacement());
-        prompt.Focus();
+        prompt.Show(_rootWindow, _host.ViewportSize);
     }
 
     private void ReadWithPassword(
@@ -2051,22 +2068,21 @@ internal sealed class WriterApp : IDisposable
             else if (support.ReasonFor(selection.Result) is var again && again != WriterPasswordReason.None)
                 AskForPassword(documentPath, match, support, again, reopen, commit);
             else
-                _problem = _lastAction = DescribeRefusedOpen(Path.GetFileName(documentPath), selection);
+                FailOpen(DescribeRefusedOpen(Path.GetFileName(documentPath), selection));
         }
         catch (Exception ex) when (IsFileOperationException(ex))
         {
-            _problem = _lastAction = "Open failed: " + ex.Message;
+            FailOpen("Open failed: " + ex.Message);
         }
 
         RefreshUi();
     }
 
-    private void DeclinePassword(string fileName, WriterPasswordReason reason)
+    private void DeclinePassword(string fileName, WriterPasswordReason reason, Action askAgain)
     {
         _passwordPrompt = null;
-        _problem = _lastAction = DescribeDeclinedPassword(fileName, reason);
+        FailOpen(DescribeDeclinedPassword(fileName, reason), path: null, () => _documentChanges.Run(askAgain));
         FocusEditor();
-        RefreshUi();
     }
 
     /// <summary>The status line after the user cancels a password prompt.</summary>
@@ -2207,37 +2223,34 @@ internal sealed class WriterApp : IDisposable
     private static bool IsFileOperationException(Exception ex) =>
         ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException;
 
+    /// <summary>Shows the pane or puts it away, and offers the other of the two.</summary>
+    private void ShowFormattingCodes(bool shown)
+    {
+        _content.IsFormatCodesVisible = shown;
+        _statusBar.OffersCodes = !shown;
+        if (!shown)
+            _searching.Search.LeaveCodes();
+    }
+
     private void ToggleFormattingCodes()
     {
-        _content.IsFormatCodesVisible = !_content.IsFormatCodesVisible;
-        if (_formatCodesMenuItem is not null)
-            _formatCodesMenuItem.IsChecked = _content.IsFormatCodesVisible;
+        // The pane, its splitter or the button that puts it away: none of them can keep the keyboard
+        // once they are gone.
+        bool leavesPane = _session.FocusedElement is { } focused && (focused == _formatCodesView ||
+            focused == _formatCodesSplitter || focused.IsDescendantOf(_paneHeader));
+        ShowFormattingCodes(!_content.IsFormatCodesVisible);
+        _workspace.PaneShown(_content.IsFormatCodesVisible);
 
-        if (!_content.IsFormatCodesVisible &&
-            (_session.FocusedElement == _formatCodesView || _session.FocusedElement == _formatCodesSplitter))
-        {
-            FocusEditor();
-        }
-        else if (_content.IsFormatCodesVisible)
-        {
+        if (_content.IsFormatCodesVisible)
             _formatCodesController.Refresh();
-        }
+        else if (leavesPane)
+            FocusEditor();
 
         _lastAction = _content.IsFormatCodesVisible
             ? "Formatting Codes shown"
             : "Formatting Codes hidden";
         RefreshUi();
-    }
-
-    /// <summary>
-    /// Remembers whether Ctrl is down. A wheel notch is where that has to be
-    /// known and not every head fills a pointer event's modifiers in, but every
-    /// head delivers the key events that raise and drop the flag.
-    /// </summary>
-    private void TrackModifiers(UiInputEvent input)
-    {
-        if (input.Kind == UiInputEventKind.KeyboardKey)
-            _isControlHeld = (input.KeyModifiers & KeyboardModifierState.Control) != KeyboardModifierState.None;
+        _session.AnnounceStatus(_statusBar, _lastAction);
     }
 
     /// <summary>
@@ -2245,6 +2258,11 @@ internal sealed class WriterApp : IDisposable
     /// and Ctrl with the wheel. They are answered before the session sees them,
     /// or Ctrl and the wheel would scroll the document it was asked to resize.
     /// </summary>
+    /// <remarks>
+    /// Whether Ctrl is down is read off the wheel event. It used to be remembered from the last
+    /// key event, and a dialog with a window of its own takes the key-up with it: after Ctrl+S
+    /// the wheel would have gone on zooming a document it was asked to scroll.
+    /// </remarks>
     private bool HandleZoomShortcut(UiInputEvent input)
     {
         WriterZoomStep step = input.Kind switch
@@ -2255,7 +2273,7 @@ internal sealed class WriterApp : IDisposable
                 input.KeyModifiers,
                 input.KeyTransition == KeyboardKeyTransition.Down),
             UiInputEventKind.PointerWheel => WriterZoom.StepForWheel(
-                _isControlHeld || (input.KeyModifiers & KeyboardModifierState.Control) != KeyboardModifierState.None,
+                (input.KeyModifiers & KeyboardModifierState.Control) != KeyboardModifierState.None,
                 input.WheelDeltaNotches),
             _ => WriterZoomStep.None,
         };
@@ -2263,7 +2281,74 @@ internal sealed class WriterApp : IDisposable
         if (step == WriterZoomStep.None)
             return false;
 
-        StepZoom(step);
+        _zoomControls!.Step(step);
+        return true;
+    }
+
+    /// <summary>Whether a dialog is in front of the document, drawn in this window or in one of its own.</summary>
+    private bool IsDialogOpen => _session.ModalElement is not null || _session.IsBlockedByExternalModal;
+
+    /// <summary>Whether a menu is open, which then has the keys and the mouse for itself.</summary>
+    private bool IsMenuOpen => _menu.IsOpen || _pageEditor.IsContextMenuOpen;
+
+    /// <summary>
+    /// Whether the application's own shortcuts may act. A dialog owns the keyboard until it closes,
+    /// and so does an open menu. So does an input method: while it composes, Ctrl+N and Ctrl+P
+    /// choose between its candidates.
+    /// </summary>
+    private bool AcceptsShortcuts =>
+        !IsDialogOpen && !IsMenuOpen &&
+        _editor.CompositionText.Length == 0 && _formatCodesView.CompositionText.Length == 0 && !_searching.Bar.IsComposing && !_fonts.IsComposing;
+
+    /// <summary>
+    /// Runs the command a shortcut names, through the dispatcher the menu uses, once for each time
+    /// the key is pressed.
+    /// </summary>
+    private bool HandleShortcut(UiInputEvent input)
+    {
+        // A click is a deliberate act of its own, so whatever was held before it is over.
+        if (input.Kind == UiInputEventKind.PointerButton)
+            _heldShortcut = null;
+        if (input.Kind != UiInputEventKind.KeyboardKey)
+            return false;
+
+        if (input.KeyTransition != KeyboardKeyTransition.Down)
+        {
+            if (_heldShortcut?.IsLetterOf(input) == true)
+                _heldShortcut = null;
+            return false;
+        }
+
+        // What the keys would do to a paragraph is not meant for it while somebody types what to find, or a size.
+        if (WriterShortcuts.PressedBy(input) is not { } shortcut || !AcceptsShortcuts ||
+            (_searching.Bar.HasFocus || _session.FocusedElement is StandardEdit) &&
+                shortcut.CommandName.StartsWith("paragraph.", StringComparison.Ordinal))
+        {
+            _heldShortcut = null;
+            return false;
+        }
+
+        if (ReferenceEquals(shortcut, _heldShortcut))
+            return true;
+
+        _heldShortcut = shortcut;
+        _menu.CommandDispatcher!.TryExecute(shortcut.CommandName);
+
+        // A dialog the command opened may have a window of its own, and then the key comes up over
+        // there. It keeps the repeats away by itself, and waiting here for a key-up that is not
+        // coming would lose the next press instead.
+        if (!AcceptsShortcuts)
+            _heldShortcut = null;
+        return true;
+    }
+
+    /// <summary>A key of the editor's own, where the editor would take away what only some of a selection has.</summary>
+    private bool HandleToggleKey(UiInputEvent input)
+    {
+        if (_session.FocusedElement != EditorSurface || WriterToggles.MisreadKey(_editor, input) is not { } command)
+            return false;
+
+        RunRichEditCommand(command);
         return true;
     }
 
@@ -2298,127 +2383,104 @@ internal sealed class WriterApp : IDisposable
         _pageEditor.FocusEditor();
     }
 
+    /// <summary>
+    /// Moves between the parts of the window with F6: the document, the codes below it, then back
+    /// round to the menu at the top and a problem shown under it. What is hidden is not a stop, and
+    /// from anywhere else the first press comes back to the document.
+    /// </summary>
     private void CycleFormattingCodesFocus(bool reverse)
     {
-        UiElement? focused = _session.FocusedElement;
-        if (!_content.IsFormatCodesVisible)
-        {
-            _session.SetFocus(focused == _menu ? EditorSurface : _menu);
-            return;
-        }
+        var stops = new List<UiElement> { EditorSurface };
+        if (_content.IsFormatCodesVisible)
+            stops.Add(_formatCodesView);
+        stops.Add(_menu);
+        if (_problemBar.Problem is not null)
+            stops.Add(_problemBar);
+        if (_searching.Bar.IsOpen)
+            stops.Add(_searching.Bar);
 
-        UiElement next = reverse
-            ? focused == EditorSurface ? _menu : focused == _menu ? _formatCodesView : EditorSurface
-            : focused == EditorSurface ? _formatCodesView : focused == _formatCodesView ? _menu : EditorSurface;
-        _session.SetFocus(next);
+        UiElement? focused = _session.FocusedElement;
+        int current = stops.FindIndex(stop => stop == focused || focused?.IsDescendantOf(stop) == true);
+        UiElement next = current < 0
+            ? EditorSurface
+            : stops[(current + (reverse ? stops.Count - 1 : 1)) % stops.Count];
+        if (next == _problemBar)
+            _problemBar.FocusActions();
+        else if (next == _searching.Bar)
+            _searching.Bar.FocusLastField();
+        else
+            _session.SetFocus(next);
         _lastAction = "Focus moved with F6";
         RefreshUi();
     }
 
     private void RefreshUi()
     {
-        _paneHeader.Text = "Formatting Codes";
-        _paneHeader.ToolTipText = _paneHeader.Text;
+        WriterFormatting formatting = WriterFormatting.Of(_editor);
         foreach ((UiMenuItem item, RichEditCommand command) in _richEditMenuItems)
         {
-            RichEditCommandState state = WriterCapitalization.GetState(_editor, command);
-            item.IsEnabled = state.IsEnabled;
+            item.IsEnabled = _editor.GetCommandState(command).IsEnabled;
             if (item.IsCheckable)
-                item.IsChecked = state.IsToggled;
+                _menu.Mark(item, formatting.IsOn(command));
         }
 
-        bool fontEnabled = _editor.GetCommandState(RichEditCommand.SetFont).IsEnabled;
         if (_fontMenuItem is not null)
-            _fontMenuItem.IsEnabled = fontEnabled;
-        if (_fontToolbarButton is not null)
-            _fontToolbarButton.IsEnabled = fontEnabled;
-
-        foreach ((StandardButton button, RichEditCommand command) in _toolbarActionButtons)
-            button.IsEnabled = _editor.GetCommandState(command).IsEnabled;
-
-        foreach ((StandardToggleButton button, RichEditCommand command) in _toolbarToggleButtons)
-        {
-            RichEditCommandState state = _editor.GetCommandState(command);
-            button.IsEnabled = state.IsEnabled;
-            button.IsChecked = state.IsToggled;
-        }
+            _fontMenuItem.IsEnabled = _editor.GetCommandState(RichEditCommand.SetFont).IsEnabled;
+        _fonts.Refresh(formatting);
+        _toolbarButtons.Refresh(_editor, formatting);
 
         if (_formatCodesMenuItem is not null)
             _formatCodesMenuItem.IsChecked = _content.IsFormatCodesVisible;
 
-        foreach ((UiMenuItem item, double level) in _zoomMenuItems)
-            item.IsChecked = WriterZoom.Same(level, _zoom);
-
-        int zoomIndex = WriterZoom.IndexOf(_zoom);
-        if (_zoomCombo is not null && zoomIndex >= 0)
-            _zoomCombo.SelectIndex(zoomIndex);
-
-        _status.Text = BuildStatusFacts();
-        _statusState.Text = BuildStatusState();
+        _zoomControls!.Refresh();
+        _searching.Search.ViewChanged();
+        _menu.Refresh();
+        _statusBar.Status = BuildStatus();
         _host.RequestInvalidate();
     }
 
     /// <summary>
-    /// What the status line says on the left: what is in the document. These are facts about the
-    /// document that do not change while you look at them, which is what makes them worth a fixed
-    /// place to look.
-    /// </summary>
-    private string BuildStatusFacts()
-    {
-        int paragraphs = _editor.Document.ParagraphCount;
-        int chars = _editor.GetPlainText().Length;
-        string paragraphText = paragraphs.ToString(CultureInfo.InvariantCulture) + (paragraphs == 1 ? " paragraph" : " paragraphs");
-        string charText = chars.ToString(CultureInfo.InvariantCulture) + (chars == 1 ? " character" : " characters");
-        string facts = paragraphText + " · " + charText;
-        return _editor.Selection.IsEmpty ? facts : facts + " · selection";
-    }
-
-    /// <summary>
-    /// What it says on the right: the state you are working in.
+    /// What the status line says: on the left what is in the document, which does not change while
+    /// you look at it and so is worth a fixed place to look, and on the right the state you are
+    /// working in.
     /// </summary>
     /// <remarks>
     /// The line used to carry seven pipe-separated segments, three of which restated something
     /// already on screen - whether the Formatting Codes pane was shown, which the pane itself
     /// answers by being there, and the last command run, which was often just "Open document" and
     /// is not a status at all. What is left is the formatting under the caret and the zoom, both
-    /// of which are things you cannot otherwise see. A refused open or a failed save still needs
-    /// saying, so an action that reports a problem takes the slot until the next one replaces it.
+    /// of which are things you cannot otherwise see, and what the last save or print came to for as
+    /// long as that holds. What went wrong has a row of its own, the <see cref="WriterProblemBar"/>.
     /// </remarks>
-    private string BuildStatusState()
-    {
-        string state = CurrentStyleText() + " · " + WriterZoom.Describe(_zoom);
-        return _problem is null ? state : _problem + " · " + state;
-    }
+    private WriterStatus BuildStatus() => new(
+        _editor.Document.ParagraphCount, _textCounter.Count(_editor.Document),
+        _editor.Selection.IsEmpty ? null : _textCounter.Count(_editor.Document, _editor.Selection),
+        WriterFormatting.Of(_editor).Describe(_editor.Document), WriterZoom.Describe(_pageEditor.Zoom), _searching.Outcome ?? _confirmation, _zoomControls!.FitName);
 
     /// <summary>
-    /// Names the document, and says whether it has unsaved changes. Everything the user sees of a
-    /// document's identity comes through here.
+    /// Names the document. Everything the user sees of a document's identity comes through here.
     /// </summary>
-    private void SetDocumentName(string? name, bool modified)
+    private void SetDocumentName(string? name)
     {
-        // Naming a document means an open or a save just succeeded, which retires the last problem.
-        _problem = null;
         _documentName = string.IsNullOrWhiteSpace(name) ? UntitledDocumentName : name;
-        _isModified = modified;
         UpdateWindowTitle();
     }
 
     /// <summary>
-    /// Records that the document has been edited since it was last opened or saved.
+    /// Brings the caption's mark in line with <see cref="IsModified"/>, which an edit, an undo and
+    /// a redo can each change in either direction.
     /// </summary>
-    private void MarkModified()
+    private void RefreshModifiedMark()
     {
-        // A load raises DocumentChanged exactly as a keystroke does, so without this a file would
-        // be modified the instant it finished opening.
-        if (_replacingDocument > 0 || _isModified)
-            return;
-
-        _isModified = true;
-        UpdateWindowTitle();
+        // A load raises DocumentChanged exactly as a keystroke does, before the document it brings
+        // in has been recorded as the saved one.
+        if (_replacingDocument == 0 && IsModified != _isMarkedModified)
+            UpdateWindowTitle();
     }
 
     /// <summary>
-    /// Replaces the document without that counting as an edit.
+    /// Replaces the document with one that counts as saved as it stands: an empty one, or one that
+    /// was just read from its file.
     /// </summary>
     private void ReplaceDocument(Action replace)
     {
@@ -2432,6 +2494,9 @@ internal sealed class WriterApp : IDisposable
         {
             _replacingDocument--;
         }
+
+        _documentGeneration++;
+        _savedDocument = _editor.Document;
     }
 
     /// <summary>
@@ -2440,10 +2505,11 @@ internal sealed class WriterApp : IDisposable
     /// got into the file name.
     /// </summary>
     internal string WindowTitle =>
-        (_isModified ? "• " : string.Empty) + _documentName + " — " + ApplicationName;
+        (IsModified ? "• " : string.Empty) + _documentName + " — " + ApplicationName;
 
     private void UpdateWindowTitle()
     {
+        _isMarkedModified = IsModified;
         string title = WindowTitle;
         _rootWindow.Title = title;
         _setWindowTitle?.Invoke(title);
@@ -2459,23 +2525,8 @@ internal sealed class WriterApp : IDisposable
     /// <summary>The name of the open document, with no decoration.</summary>
     internal string DocumentName => _documentName;
 
-    /// <summary>Whether the document has been edited since it was last opened or saved.</summary>
-    internal bool IsModified => _isModified;
-
-    private string CurrentStyleText()
-    {
-        InlineStyle style = _editor.CaretInlineStyle;
-        var names = new List<string>();
-        if (style.Bold) names.Add("bold");
-        if (style.Italic) names.Add("italic");
-        if (style.Underline) names.Add("underline");
-        if (style.Strikethrough) names.Add("strike");
-        if (style.Capitalization == TextCapitalization.AllCaps) names.Add("all caps");
-        if (style.Capitalization == TextCapitalization.SmallCaps) names.Add("small caps");
-        if (!string.IsNullOrWhiteSpace(style.FontFamily)) names.Add(style.FontFamily);
-        if (style.FontSize is > 0) names.Add(style.FontSize.Value.ToString("0.###", CultureInfo.InvariantCulture));
-        return names.Count == 0 ? "plain" : string.Join(" + ", names);
-    }
+    /// <summary>Whether the document differs from what was last opened or saved.</summary>
+    internal bool IsModified => !ReferenceEquals(_editor.Document, _savedDocument);
 
     private static string FriendlyCommandName(RichEditCommand command) =>
         command switch
@@ -2513,52 +2564,52 @@ internal sealed class WriterApp : IDisposable
     {
         private const double Margin = 24;
         private const double WorkspaceTop = 14;
-        private const double StatusLabelHeight = 22;
-        private double StatusHeight => _pageNavigation?.Visibility == UiVisibility.Visible ? 30 : StatusLabelHeight;
         private const double StatusGap = 12;
-        private const double PaneHeaderHeight = 20;
         private const double MinWidth = 900;
         private const double MinHeight = 620;
 
-        private readonly StandardMenu _menu;
+        private readonly WriterMenu _menu;
         private readonly StandardToolbar _toolbar;
+        private readonly WriterZoomControls _zoomControls;
+        private readonly WriterProblemBar _problemBar;
+        private readonly WriterSearchBar _searchBar;
         private readonly UiElement _editor;
         private readonly StandardSplitter _formatCodesSplitter;
-        private readonly StandardLabel _paneHeader;
+        private readonly WriterFormatCodesHeader _paneHeader;
         private readonly StandardFormatCodeView _formatCodesView;
-        private readonly StandardLabel _status;
-        private readonly StandardLabel _statusState;
-        private readonly UiElement? _pageNavigation;
+        private readonly WriterStatusBar _statusBar;
         private bool _isFormatCodesVisible = true;
 
         public WriterContent(
-            StandardMenu menu,
+            WriterMenu menu,
             StandardToolbar toolbar,
+            WriterZoomControls zoomControls,
+            WriterProblemBar problemBar,
+            WriterSearchBar searchBar,
             UiElement editor,
             StandardSplitter formatCodesSplitter,
-            StandardLabel paneHeader,
+            WriterFormatCodesHeader paneHeader,
             StandardFormatCodeView formatCodesView,
-            StandardLabel status,
-            StandardLabel statusState)
+            WriterStatusBar statusBar)
         {
             _menu = menu;
             _toolbar = toolbar;
+            _zoomControls = zoomControls;
+            _problemBar = problemBar;
+            _searchBar = searchBar;
             _editor = editor;
-            _pageNavigation = (editor as WriterPageLayout.PageLayoutContent)?.StatusNavigation;
-            if (_pageNavigation is not null)
-                AddChild(_pageNavigation);
             _formatCodesSplitter = formatCodesSplitter;
             _paneHeader = paneHeader;
             _formatCodesView = formatCodesView;
-            _status = status;
-            _statusState = statusState;
+            _statusBar = statusBar;
 
             AddChild(_editor);
             AddChild(_formatCodesSplitter);
             AddChild(_paneHeader);
             AddChild(_formatCodesView);
-            AddChild(_status);
-            AddChild(_statusState);
+            AddChild(_statusBar);
+            AddChild(_problemBar);
+            AddChild(_searchBar);
 
             // Children paint in order. Keep command popups above the document.
             AddChild(_toolbar);
@@ -2581,9 +2632,12 @@ internal sealed class WriterApp : IDisposable
             }
         }
 
+        /// <summary>The height the document and the codes had to share when the window was last laid out.</summary>
+        public double SplitHeight { get; private set; }
+
         /// <summary>The height the pane's own chrome takes above the code view, or zero when hidden.</summary>
         private double PaneChromeHeight =>
-            _isFormatCodesVisible ? WriterFormatCodesLayout.SplitterThickness + PaneHeaderHeight : 0;
+            _isFormatCodesVisible ? WriterFormatCodesLayout.SplitterThickness + _paneHeader.LineHeight : 0;
 
         protected override BSize MeasureCore(BSize availableSize)
         {
@@ -2592,17 +2646,19 @@ internal sealed class WriterApp : IDisposable
             double contentWidth = Math.Max(0, width - (Margin * 2));
 
             _menu.Measure(new BSize(width, _menu.MenuBarHeight));
+            _zoomControls.MakeRoomOn(_toolbar, width);
             _toolbar.Measure(new BSize(width, _toolbar.PreferredSize.Height));
+            _problemBar.Measure(new BSize(width, height));
+            _searchBar.Measure(new BSize(width, height));
             _editor.Measure(new BSize(contentWidth, Math.Max(240, height - ChromeHeight())));
             if (_isFormatCodesVisible)
             {
                 _formatCodesSplitter.Measure(new BSize(contentWidth, WriterFormatCodesLayout.SplitterThickness));
-                _paneHeader.Measure(new BSize(contentWidth, PaneHeaderHeight));
+                _paneHeader.Measure(new BSize(contentWidth, _paneHeader.LineHeight));
+                _formatCodesView.Font = WriterFonts.OneWidth(14);
                 _formatCodesView.Measure(new BSize(contentWidth, Math.Max(WriterFormatCodesLayout.MinimumPaneHeight, height * 0.25)));
             }
-            _pageNavigation?.Measure(new BSize(contentWidth, StatusHeight));
-            _status.Measure(new BSize(contentWidth, StatusLabelHeight));
-            _statusState.Measure(new BSize(contentWidth, StatusLabelHeight));
+            _statusBar.Measure(new BSize(contentWidth, _statusBar.LineHeight));
 
             return new BSize(width, height);
         }
@@ -2613,7 +2669,8 @@ internal sealed class WriterApp : IDisposable
         /// the number 182.
         /// </summary>
         private double ChromeHeight() =>
-            _menu.MenuBarHeight + _toolbar.PreferredSize.Height + WorkspaceTop + StatusGap + StatusHeight + (Margin * 2);
+            _menu.MenuBarHeight + _toolbar.PreferredSize.Height + _problemBar.DesiredSize.Height + _searchBar.DesiredSize.Height +
+            WorkspaceTop + StatusGap + _statusBar.LineHeight + (Margin * 2);
 
         protected override void ArrangeCore(BRect finalRect)
         {
@@ -2621,17 +2678,26 @@ internal sealed class WriterApp : IDisposable
             _menu.Arrange(new BRect(finalRect.Left, finalRect.Top, finalRect.Width, _menu.MenuBarHeight));
             _toolbar.Arrange(new BRect(finalRect.Left, finalRect.Top + _menu.MenuBarHeight, finalRect.Width, toolbarHeight));
 
+            // Empty when nothing is wrong, and then it takes no room either.
+            double problemTop = finalRect.Top + _menu.MenuBarHeight + toolbarHeight;
+            double problemHeight = _problemBar.DesiredSize.Height;
+            _problemBar.Arrange(new BRect(finalRect.Left, problemTop, finalRect.Width, problemHeight));
+            double searchTop = problemTop + problemHeight;
+            double searchHeight = _searchBar.DesiredSize.Height;
+            _searchBar.Arrange(new BRect(finalRect.Left, searchTop, finalRect.Width, searchHeight));
+
             double margin = finalRect.Width < 600 ? 12 : Margin;
             double x = finalRect.Left + margin;
-            double y = finalRect.Top + _menu.MenuBarHeight + toolbarHeight + WorkspaceTop;
+            double y = searchTop + searchHeight + WorkspaceTop;
             double width = Math.Max(0, finalRect.Width - (margin * 2));
 
-            double statusTop = finalRect.Bottom - margin - StatusHeight;
+            double statusTop = finalRect.Bottom - margin - _statusBar.LineHeight;
             double workspaceHeight = Math.Max(0, statusTop - y - StatusGap);
 
             // The pane's header and splitter come out of the workspace before it is split, so the
             // ratio the splitter reports still means what it says about the two text surfaces.
             double splitHeight = Math.Max(0, workspaceHeight - PaneChromeHeight);
+            SplitHeight = splitHeight;
             WriterFormatCodesLayoutResult layout = WriterFormatCodesLayout.Calculate(
                 splitHeight, _formatCodesSplitter.Value, _isFormatCodesVisible);
 
@@ -2643,23 +2709,11 @@ internal sealed class WriterApp : IDisposable
                 _formatCodesSplitter.Arrange(new BRect(x, splitterTop, width, layout.SplitterHeight));
 
                 double headerTop = splitterTop + layout.SplitterHeight;
-                _paneHeader.Arrange(new BRect(x, headerTop, width, PaneHeaderHeight));
-                _formatCodesView.Arrange(new BRect(x, headerTop + PaneHeaderHeight, width, layout.PaneHeight));
+                _paneHeader.Arrange(new BRect(x, headerTop, width, _paneHeader.LineHeight));
+                _formatCodesView.Arrange(new BRect(x, headerTop + _paneHeader.LineHeight, width, layout.PaneHeight));
             }
 
-            double navigationWidth = _pageNavigation?.Visibility == UiVisibility.Visible
-                ? Math.Min(width, _pageNavigation.DesiredSize.Width)
-                : 0;
-            double stateWidth = Math.Min(width - navigationWidth, _statusState.DesiredSize.Width);
-            double navigationLeft = Math.Min(x + (width - navigationWidth) / 2,
-                x + width - stateWidth - navigationWidth);
-            double factsRight = navigationWidth > 0 ? navigationLeft : x + width - stateWidth;
-            double factsWidth = Math.Max(0, factsRight - x - 16);
-            double labelTop = statusTop + (StatusHeight - StatusLabelHeight) / 2;
-            _status.Arrange(new BRect(x, labelTop, factsWidth, StatusLabelHeight));
-            _statusState.Arrange(new BRect(x + width - stateWidth, labelTop, stateWidth, StatusLabelHeight));
-            if (navigationWidth > 0)
-                _pageNavigation!.Arrange(new BRect(navigationLeft, statusTop, navigationWidth, StatusHeight));
+            _statusBar.Arrange(new BRect(x, statusTop, width, _statusBar.LineHeight));
         }
 
         protected override void RenderCore(UiRenderContext context)
@@ -2669,6 +2723,15 @@ internal sealed class WriterApp : IDisposable
             context.RenderList.FillRect(new BRect(Bounds.Left, Bounds.Top + _menu.MenuBarHeight, Bounds.Width, 1), WriterPalette.MenuRule);
             context.RenderList.FillRect(new BRect(Bounds.Left, Bounds.Top + _menu.MenuBarHeight + _toolbar.PreferredSize.Height, Bounds.Width, 1), WriterPalette.MenuRule);
             base.RenderCore(context);
+
+            // The bar marks the menu that is open, and with none open nothing says that the keys go
+            // to it now.
+            if (Session is { IsFocusVisible: true } session && session.FocusedElement == _menu && !_menu.IsOpen)
+            {
+                BRect bar = _menu.Bounds;
+                context.RenderList.StrokeRect(new BRect(bar.Left + 2, bar.Top + 2,
+                    Math.Max(0, bar.Width - 4), Math.Max(0, bar.Height - 4)), WriterPalette.Accent, 2);
+            }
         }
     }
 }

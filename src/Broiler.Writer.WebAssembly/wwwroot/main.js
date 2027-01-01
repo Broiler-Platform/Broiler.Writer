@@ -20,7 +20,11 @@ const CURSORS = {
 
 // Ctrl/Cmd chords the managed editor consumes; prevent the browser's own default so they reach it.
 // Copy/Cut/Paste (C/X/V) are deliberately excluded so the trusted clipboard events still fire.
-const EDITOR_CTRL_KEYS = new Set(['b', 'i', 'u', 'z', 'y', 'a', 's', 'o', 'n']);
+const SETTINGS_KEY = 'broiler.writer.settings.v1';
+const EDITOR_CTRL_KEYS = new Set(['b', 'i', 'u', 'z', 'y', 'a', 's', 'o', 'n', 'f', 'h']);
+
+// Ctrl with these zooms the document, as Ctrl and the wheel do. The browser would zoom the page as well.
+const ZOOM_KEYS = new Set(['+', '=', '-', '_', '0']);
 
 let writerExports;
 let recovery, officeWebMenu;
@@ -115,9 +119,18 @@ function canonicalKey(key) {
 function dispatchKey(event, down) {
     const key = canonicalKey(event.key);
     if (nativeCompositionActive && (event.isComposing || key === 'Process')) return;
-    if ((event.ctrlKey || event.metaKey) && EDITOR_CTRL_KEYS.has(key.toLowerCase())) {
+
+    // The browser brings what is to be pasted with the paste event that follows. The editor would ask for it
+    // as well, for which the browser asks the user, and would then paste it a second time.
+    if (event.target === textInput && !event.altKey &&
+        ((event.ctrlKey || event.metaKey) && key.toLowerCase() === 'v' || event.shiftKey && key === 'Insert')) return;
+    if ((event.ctrlKey || event.metaKey) && (EDITOR_CTRL_KEYS.has(key.toLowerCase()) ||
+        event.ctrlKey && !event.altKey && ZOOM_KEYS.has(key))) {
         // Keep the browser's Save-page / open / formatting defaults from firing; the managed editor
         // (and the app-level Ctrl+S / Ctrl+O accelerators) handle these instead.
+        event.preventDefault();
+    } else if (key === 'F3') {
+        // The browser would look in the page, which has no text of the document in it.
         event.preventDefault();
     } else if (!event.ctrlKey && !event.metaKey &&
         (key === 'Space' ? event.target !== textInput :
@@ -310,6 +323,10 @@ function attachInput() {
         const point = localPoint(event);
         writerExports.UiPointerMove(point.x, point.y, event.buttons, event.timeStamp);
     });
+    // Over nothing from here on. What the mouse was over last would go on looking as if it were still there.
+    addListener(canvas, 'pointerleave', event => {
+        if (event.buttons === 0) writerExports.UiPointerMove(-1, -1, 0, event.timeStamp);
+    });
     // The app draws its own context menu. Keep native menus elsewhere on the page.
     for (const target of [canvas, textInput])
         addListener(target, 'contextmenu', event => event.preventDefault());
@@ -415,6 +432,9 @@ setModuleImports('main.js', {
         },
         failed: (exceptionType, details) => showError(`${exceptionType}: ${details}`),
         publishFrame,
+        // How the window was set up, and nothing about a document. Storage can be turned off or full.
+        readSettings: () => { try { return localStorage.getItem(SETTINGS_KEY) ?? ''; } catch { return ''; } },
+        writeSettings: text => { try { localStorage.setItem(SETTINGS_KEY, text); } catch { /* They last as long as the page. */ } },
         prefersDarkScheme: () => prefersDark(),
         prefersReducedMotion: () => prefersReducedMotion(),
         requestOpenFile: accept => requestOpenFile(accept),

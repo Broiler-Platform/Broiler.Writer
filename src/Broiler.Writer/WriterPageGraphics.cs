@@ -55,7 +55,6 @@ internal static partial class WriterPageLayout
                 if (_graphicsOwner is not null)
                     WriterFormattingDialog.ShowSelectedGraphics(_graphicsOwner, _graphicsViewport, _body);
             });
-            AddChild(_objects); AddChild(_objectProperties);
         }
 
         internal void BeginGraphics()
@@ -63,7 +62,7 @@ internal static partial class WriterPageLayout
             _graphicsMode = !_graphicsMode;
             _objects.Text = _graphicsMode ? "Finish objects" : "Edit objects";
             _preview.ToolTipText = _graphicsMode
-                ? "Drag objects or their handles. Arrows move; Alt+arrows resize; Shift uses ten points. Tab selects objects."
+                ? "Drag objects or their handles. Arrows move; Alt+arrows resize; Shift uses ten points. Tab selects objects; Ctrl+Tab moves to the buttons."
                 : "Click text to place the caret. Shift-click to select text.";
             _objectDrag = null; _objectGhost = null;
             Focusable = _graphicsMode;
@@ -71,7 +70,7 @@ internal static partial class WriterPageLayout
             if (_graphicsMode)
             {
                 Session?.SetFocus(this);
-                Session?.AnnounceStatus(this, "Select an object. Drag to move; use the handles to resize. Arrows move, Alt+arrows resize, Shift uses ten points. Tab selects the next object. Escape cancels a drag.");
+                Session?.AnnounceStatus(this, "Select an object. Drag to move; use the handles to resize. Arrows move, Alt+arrows resize, Shift uses ten points. Tab selects the next object; Ctrl+Tab moves to the buttons. Escape cancels a drag.");
             }
             else FocusPreview();
             UpdateNavigation();
@@ -195,13 +194,17 @@ internal static partial class WriterPageLayout
         {
             if (input.Kind != UiInputEventKind.KeyboardKey || input.KeyTransition != KeyboardKeyTransition.Down || Session?.FocusedElement != this) return false;
             if (input.KeyName == "Escape")
-            { _objectDrag = null; _objectGhost = null; Invalidate(UiInvalidationKind.Render); return true; }
-            if (input.KeyName == "Tab")
+            {
+                // Without a drag to give up it is for the dialog.
+                if (_objectDrag is null) return false;
+                _objectDrag = null; _objectGhost = null; Invalidate(UiInvalidationKind.Render); return true;
+            }
+            if (input.KeyName == "Tab" && !input.KeyModifiers.HasFlag(KeyboardModifierState.Control))
             { WriterGraphics.Next(_body, input.KeyModifiers.HasFlag(KeyboardModifierState.Shift) ? -1 : 1); RevealSelectedObject(); UpdateNavigation(); Invalidate(UiInvalidationKind.Render | UiInvalidationKind.Semantic); return true; }
             if (input.KeyName is "PageUp" or "PageDown")
             { _preview.PageIndex += input.KeyName == "PageUp" ? -1 : 1; return true; }
             if (_body.IsReadOnly || !_body.IsEnabled) return false;
-            if (input.KeyModifiers.HasFlag(KeyboardModifierState.Control) && input.KeyName is "z" or "Z")
+            if (input.KeyModifiers.HasFlag(KeyboardModifierState.Control) && input.IsKey('Z', "Z"))
             { _body.ExecuteCommand(RichEditCommand.Undo); SyncGraphics(); return true; }
             if (WriterGraphics.Selected(_body) is not { } shape || !WriterGraphics.Editable(shape)) return false;
             if (input.KeyName == "Delete")
@@ -255,7 +258,8 @@ internal static partial class WriterPageLayout
                 if (string.IsNullOrWhiteSpace(label)) label = item.Source.Geometry.ToString();
                 if (label.Length > 200) label = label[..200];
                 yield return new UiSemanticNode(UiSemanticRole.ImageView, label, bounds,
-                    UiSemanticState.Visible | (ReferenceEquals(item.Source, WriterGraphics.Selected(_body)) ? UiSemanticState.Selected : UiSemanticState.None), [])
+                    UiSemanticState.Visible | UiSemanticState.Enabled |
+                        (ReferenceEquals(item.Source, WriterGraphics.Selected(_body)) ? UiSemanticState.Selected : UiSemanticState.None), [])
                 { Description = "Floating object. Tab selects objects; arrows move; Alt+arrows resize; Enter opens properties." };
             }
         }

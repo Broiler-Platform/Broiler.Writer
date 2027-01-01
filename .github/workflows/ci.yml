@@ -49,6 +49,12 @@ jobs:
             os: windows-latest
             solution: Broiler.Writer.Tests.slnx
             test: true
+          # The Writer itself, started on the runner's desktop and reached with keys, the mouse
+          # and UI Automation, which is all that somebody with a screen reader has of it.
+          - name: Windows head from outside
+            os: windows-latest
+            solution: Broiler.Windows.Writer.Tests.slnx
+            test: true
 
     steps:
       - name: Check out
@@ -60,9 +66,37 @@ jobs:
       - name: Build
         run: dotnet build ${{ matrix.solution }} -c Release
 
+      # A screen reader, to hear what somebody is told who cannot see the window. Without it, as on a
+      # day when its site is down, the check that listens to it is left out and says so.
+      - name: Get NVDA
+        if: matrix.name == 'Windows head from outside'
+        continue-on-error: true
+        shell: pwsh
+        env:
+          VERSION: 2026.3.3
+          SHA256: 30825468FF67AFA161C7BE0BA28560FAA5A93A16A99F7E374A0F966612AEEB8E
+        run: |
+          $setup = Join-Path $env:RUNNER_TEMP 'nvda-setup.exe'
+          $folder = Join-Path $env:RUNNER_TEMP 'nvda'
+          Invoke-WebRequest "https://download.nvaccess.org/releases/$env:VERSION/nvda_$env:VERSION.exe" -OutFile $setup
+          if ((Get-FileHash $setup -Algorithm SHA256).Hash -ne $env:SHA256) { throw 'This is another NVDA than the one that was looked at.' }
+          Start-Process $setup -ArgumentList '--create-portable-silent', "--portable-path=$folder", '--minimal' -Wait
+          if (-not (Test-Path "$folder\nvda.exe")) { throw 'NVDA made no portable copy of itself.' }
+          "BROILER_NVDA=$folder\nvda.exe" >> $env:GITHUB_ENV
+
       - name: Test
         if: matrix.test
+        env:
+          BROILER_WRITER_PICTURES: ${{ runner.temp }}/pictures
         run: dotnet test ${{ matrix.solution }} -c Release --no-build
+
+      # What the Writer looked like on Windows while it was checked, for somebody to look at.
+      - name: Keep the pictures
+        if: always() && matrix.name == 'Windows head from outside'
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-pictures
+          path: ${{ runner.temp }}/pictures
 
   android:
     name: Android head
@@ -83,6 +117,60 @@ jobs:
 
       - name: Build
         run: dotnet build Broiler.Android.Writer.slnx -c Release
+
+  # The same for Android, on an emulator of a phone. What goes wrong there is between Android and the Writer: the
+  # keyboard of the screen, a phone that is turned, an application that is ended behind the home screen. None of
+  # that shows in a build.
+  android-from-outside:
+    name: Android head from outside
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+
+      - name: Set up
+        uses: ./.github/actions/setup-broiler
+
+      # Starts while the application is built. Only its group may use the processor for it as it comes.
+      - name: Start an emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          export ANDROID_USER_HOME="$HOME/.android" ANDROID_AVD_HOME="$HOME/.android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          tools="$ANDROID_HOME/cmdline-tools/latest/bin"
+          image='system-images;android-34;google_apis;x86_64'
+          (yes || true) | "$tools/sdkmanager" emulator platform-tools "$image" > /dev/null
+          echo no | "$tools/avdmanager" create avd -n writer -k "$image" -d pixel_6 > /dev/null
+          nohup "$ANDROID_HOME/emulator/emulator" -avd writer -no-window -gpu swiftshader_indirect -no-audio -no-boot-anim \
+            -no-snapshot -no-metrics > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+
+      - name: Install the Android workload
+        run: dotnet workload install android
+
+      - name: Build an apk for it
+        run: dotnet build src/Broiler.Writer.Android/Broiler.Writer.Android.csproj -c Debug -p:BroilerAndroidAbis=android-x64
+
+      - name: Wait for the emulator
+        run: |
+          timeout 300 adb wait-for-device || { cat "$RUNNER_TEMP/emulator.log"; exit 1; }
+          timeout 300 sh -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 2; done'
+          adb install -r "$(find src/Broiler.Writer.Android/bin/Debug -name '*-Signed.apk' | head -1)"
+
+      - name: Test
+        run: dotnet test src/Broiler.Writer.Android.Tests/Broiler.Writer.Android.Tests.csproj -c Release
+        env:
+          BROILER_WRITER_PICTURES: ${{ runner.temp }}/pictures
+
+      - name: Keep the pictures
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-pictures
+          path: ${{ runner.temp }}/pictures
+          if-no-files-found: ignore
 
   # Disabled until WebAssembly head is migrated from submodules to NuGet packages:
   # webassembly:
@@ -153,4 +241,12 @@ jobs:
 
       - name: Publish
         run: dotnet publish ${{ matrix.project }} -c ${{ matrix.configuration }} -p:PublishAot=true
+
+      # Trimming takes away what nothing seems to call, and what calls the accessibility of a window
+      # is Windows. Only the program that is released shows whether that is still there.
+      - name: Check the published Writer from outside
+        if: runner.os == 'Windows'
+        env:
+          BROILER_WRITER_EXE: ${{ github.workspace }}\src\Broiler.Writer.Windows\bin\Release-Windows\net10.0-windows\win-x64\publish\Broiler.Writer.Windows.exe
+        run: dotnet test src/Broiler.Writer.Windows.Tests/Broiler.Writer.Windows.Tests.csproj -c Release
 

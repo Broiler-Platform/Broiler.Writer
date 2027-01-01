@@ -87,9 +87,8 @@ public sealed class WriterInsertPageBreakTests
         app.Editor.SetPlainText("first\nsecond");
         app.Editor.Selection = RichTextRange.Caret(app.Document.End);
 
-        // The pane is visible by default, so nothing has to be turned on here -
-        // toggling would turn it off.
-        app.Menu.CommandDispatcher!.TryExecute("formatcodes.insert.page-break");
+        app.Menu.CommandDispatcher!.TryExecute("view.formatting-codes");
+        app.Menu.CommandDispatcher.TryExecute("formatcodes.insert.page-break");
 
         Assert.Contains(
             app.RenderFrame().Commands.OfType<BRenderCommand.DrawText>(),
@@ -103,13 +102,11 @@ public sealed class WriterInsertPageBreakTests
         app.Editor.SetPlainText("first\nsecond");
         app.Editor.Selection = RichTextRange.Caret(app.Document.End);
 
-        // The pane is on by default and it *does* change - drawing the code is
-        // its whole job - so it has to come off for this to be a question about
-        // the document view rather than about the pane beside it.
-        Assert.True(app.Menu.CommandDispatcher!.TryExecute("view.formatting-codes"));
-
+        // The pane would change as well - drawing the code is its whole job - and it is put away, so
+        // this is a question about the document view and not about the pane beside it.
         (string Text, double X, double Y)[] before = Drawn(app);
-        Assert.True(app.Menu.CommandDispatcher.TryExecute("formatcodes.insert.page-break"));
+        Assert.DoesNotContain(before, item => item.Text == "Formatting Codes");
+        Assert.True(app.Menu.CommandDispatcher!.TryExecute("formatcodes.insert.page-break"));
         (string Text, double X, double Y)[] after = Drawn(app);
 
         Assert.True(app.Document.Paragraphs[1].Style.PageBreakBefore);

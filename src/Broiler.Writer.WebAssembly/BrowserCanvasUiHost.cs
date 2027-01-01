@@ -61,7 +61,7 @@ internal sealed class BrowserUiClock : IUiClock
 /// the browser. Structurally identical to the Broiler.UI WebAssembly demo host.
 /// </summary>
 internal sealed class BrowserCanvasUiHost :
-    IUiHost, IUiTextInputHost, IUiClipboardHost, IUiCursorHost, IUiSystemSettingsHost, IUiImageHost, IDisposable
+    IUiHost, IUiTextInputHost, IUiClipboardHost, IUiCursorHost, IUiSystemSettingsHost, IUiImageHost, IWriterCaretHost, IDisposable
 {
     private readonly BrowserCanvasRenderer _renderer;
     private UiTextCaretInfo? _caret;
@@ -87,6 +87,9 @@ internal sealed class BrowserCanvasUiHost :
     internal BColor ClearColor { get; set; } = BColor.White;
 
     internal UiTextCaretInfo? CurrentCaret => _caret;
+
+    /// <summary>Lets the continuous view tell a caret that is in view from one scrolled away from.</summary>
+    UiTextCaretInfo? IWriterCaretHost.LastCaret => _caret;
 
     internal long FrameIndex => _renderer.FrameIndex;
 
@@ -117,10 +120,14 @@ internal sealed class BrowserCanvasUiHost :
         BrowserInterop.ScheduleFrame();
     }
 
+    /// <summary>Draws over every frame once it is finished, on top of any dialog.</summary>
+    internal Action<BRenderList>? Overlay { get; set; }
+
     public void Present(BRenderList renderList)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentNullException.ThrowIfNull(renderList);
+        Overlay?.Invoke(renderList);
 
         int backingWidth = Math.Max(1, (int)Math.Ceiling(ViewportSize.Width * Scale));
         int backingHeight = Math.Max(1, (int)Math.Ceiling(ViewportSize.Height * Scale));

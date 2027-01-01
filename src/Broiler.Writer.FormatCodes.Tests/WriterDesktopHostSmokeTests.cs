@@ -23,10 +23,12 @@ public sealed class WriterDesktopHostSmokeTests
         BRenderList initial = app.RenderFrame();
         Assert.True(initial.Count > 0);
 
+        // The pane is put away until somebody asks for it.
+        KeyboardModifierState toggle = KeyboardModifierState.Control | KeyboardModifierState.Shift;
+        app.Dispatch(Key("F3", toggle));
         app.Dispatch(Key("F6", KeyboardModifierState.None));
         Assert.IsType<StandardFormatCodeView>(app.Session.FocusedElement);
 
-        KeyboardModifierState toggle = KeyboardModifierState.Control | KeyboardModifierState.Shift;
         app.Dispatch(Key("F3", toggle));
         Assert.IsNotType<StandardFormatCodeView>(app.Session.FocusedElement);
         app.Dispatch(Key("F3", toggle));
@@ -56,9 +58,9 @@ public sealed class WriterDesktopHostSmokeTests
             .Select(child => child.GetSemanticNode().Name)
             .ToArray();
 
-        Assert.Contains("Left", names);
-        Assert.Contains("Center", names);
-        Assert.Contains("Right", names);
+        Assert.Contains("Align left", names);
+        Assert.Contains("Align center", names);
+        Assert.Contains("Align right", names);
         Assert.Contains("Justify", names);
     }
 

@@ -22,8 +22,8 @@ namespace Broiler.Writer;
 ///
 /// Everything is authored on a <see cref="DesignExtent"/>-unit square and scaled into whatever box
 /// the control gives it, so the same source draws a 16 DIP bar icon and a 20 DIP one on a compact
-/// toolbar. Letters are deliberately absent - B, I, U, S and the zoom steps are glyphs in the
-/// toolbar itself, because a letterform is a thing a font does better than geometry.
+/// toolbar. The letters B, I, U and S are drawn by a font, because a letterform is a thing it does
+/// better than geometry, and only the lines under and through them are drawn here.
 /// </remarks>
 public static class WriterIcons
 {
@@ -53,6 +53,36 @@ public static class WriterIcons
 
     /// <summary>The weight of a drawn line, in design units.</summary>
     private const double Stroke = 1.4;
+
+    /// <summary>A letter in the formatting it stands for.</summary>
+    public static Action<BRenderList, BRect, BColor> Letter(string letter, BFontWeight weight = BFontWeight.Normal,
+        BFontSlant slant = BFontSlant.Normal, bool isUnderlined = false, bool isStruck = false) => (list, box, color) =>
+    {
+        double scale = box.Width / DesignExtent;
+        var font = new BFontStyle("Segoe UI", 13 * scale, weight, slant);
+        BTextMetrics metrics = BTextMeasurer.Measure(letter, font);
+        double left = box.Left + ((box.Width - metrics.Size.Width) / 2);
+
+        // A capital is some seven tenths of its size tall. That is put in the middle, and not the line it
+        // stands on, which has room below for letters that reach down.
+        double top = box.Top + ((8 + (13 * 0.35)) * scale) - metrics.Baseline;
+
+        // Said, because Windows otherwise goes by the font, whose line is lower.
+        list.DrawText(new BTextRun(letter, font, color) { Baseline = metrics.Baseline }, new BPoint(left, top));
+        if (isUnderlined)
+            list.FillRect(new BRect(left, top + metrics.Baseline + (1.5 * scale), metrics.Size.Width, scale), color);
+        if (isStruck)
+            list.FillRect(new BRect(left - scale, top + metrics.Baseline - (4.5 * scale), metrics.Size.Width + (2 * scale), scale), color);
+    };
+
+    public static void ZoomOut(BRenderList list, BRect box, BColor color) => new Pen(list, box, color).Bar(3.5, 8, 9, Stroke);
+
+    public static void ZoomIn(BRenderList list, BRect box, BColor color)
+    {
+        var pen = new Pen(list, box, color);
+        pen.Bar(3.5, 8, 9, Stroke);
+        pen.Column(8 - (Stroke / 2), 3.5, 9, Stroke);
+    }
 
     public static void NewDocument(BRenderList list, BRect box, BColor color)
     {
@@ -126,6 +156,61 @@ public static class WriterIcons
         pen.Column(tip - (Stroke / 2), 8.2, 2.2, Stroke);
         pen.Triangle(tip - 2.2, 9.8, tip + 2.2, 9.8, tip, 13.6);
     }
+
+    /// <summary>The cross that takes something away: a message, a pane.</summary>
+    public static void Close(BRenderList list, BRect box, BColor color)
+    {
+        var pen = new Pen(list, box, color);
+        pen.Line(3, 3, 13, 13, Stroke);
+        pen.Line(13, 3, 3, 13, Stroke);
+    }
+
+    /// <summary>Formatting Codes as the pane writes them: something in square brackets.</summary>
+    public static void FormattingCodes(BRenderList list, BRect box, BColor color)
+    {
+        var pen = new Pen(list, box, color);
+        pen.Column(1.6, 2.4, 11.2, Stroke);
+        pen.Bar(1.6, 3.1, 3.6, Stroke);
+        pen.Bar(1.6, 12.9, 3.6, Stroke);
+        pen.Column(13, 2.4, 11.2, Stroke);
+        pen.Bar(10.8, 3.1, 3.6, Stroke);
+        pen.Bar(10.8, 12.9, 3.6, Stroke);
+        pen.Dot(6.5, 6.5, 3);
+    }
+
+    public static void PreviousPage(BRenderList list, BRect box, BColor color) => Chevron(list, box, color, left: true);
+
+    public static void NextPage(BRenderList list, BRect box, BColor color) => Chevron(list, box, color, left: false);
+
+    /// <summary>Two strokes that meet on the side the page is turned to.</summary>
+    private static void Chevron(BRenderList list, BRect box, BColor color, bool left)
+    {
+        var pen = new Pen(list, box, color);
+        double tip = left ? 5.6 : 10.4;
+        double tail = left ? 10 : 6;
+        pen.Line(tail, 3.4, tip, 8, Stroke);
+        pen.Line(tip, 8, tail, 12.6, Stroke);
+    }
+
+    /// <summary>Something is wrong, in front of what says so.</summary>
+    public static void Problem(BRenderList list, BRect box, BColor color)
+    {
+        new Pen(list, box, color).Dot(1, 1, 14);
+        var mark = new Pen(list, box, BColor.White);
+        mark.Column(7.1, 4, 5, 1.8);
+        mark.Dot(7, 10.4, 2);
+    }
+
+    /// <summary>What is on, in front of its entry in a menu.</summary>
+    public static void Check(BRenderList list, BRect box, BColor color)
+    {
+        var pen = new Pen(list, box, color);
+        pen.Line(2.6, 8.6, 6.2, 12.2, 1.8);
+        pen.Line(6.2, 12.2, 13.4, 3.8, 1.8);
+    }
+
+    /// <summary>What is on for only some of what is selected.</summary>
+    public static void PartlyChecked(BRenderList list, BRect box, BColor color) => new Pen(list, box, color).Bar(3.5, 8, 9, 1.8);
 
     public static void ClearFormatting(BRenderList list, BRect box, BColor color)
     {
@@ -338,7 +423,7 @@ public static class WriterIcons
         }
 
         public void Text(string text, double x, double y, BFontStyle font) =>
-            list.DrawText(new BTextRun(text, font, color), new BPoint(X(x), Y(y)));
+            list.DrawText(new BTextRun(text, font, color) { Baseline = BTextMeasurer.Measure(text, font).Baseline }, new BPoint(X(x), Y(y)));
 
         public void Clip(double x, double y, double width, double height) =>
             list.PushClip(new BRect(X(x), Y(y), S(width), S(height)));

@@ -11,6 +11,9 @@ internal static partial class WriterPageLayout
 {
     internal sealed partial class PageLayoutContent
     {
+        /// <summary>Whether the window is worked with a finger, which needs larger entries.</summary>
+        internal bool UsesTouch { get; init; }
+
         private bool OpenPageContextMenu(BPoint point)
         {
             if (!_embedded || _body is not StandardRichEdit editor || !editor.IsEnabled ||
@@ -40,18 +43,35 @@ internal static partial class WriterPageLayout
 #endif
         }
 
+        /// <summary>Where the keyboard opens the menu: under the caret, or at the corner of the page while that is not shown.</summary>
+        private BPoint PageContextMenuAnchor(StandardRichEdit editor)
+        {
+            var caret = CaretGeometry(editor.Selection.Focus);
+            BRect paper = _preview.PageBounds;
+            if (paper.IsEmpty || caret is not { } geometry || geometry.Bounds.IsEmpty || geometry.Line.Fragment != _preview.PageIndex)
+                return Bounds.Location;
+
+            double scale = _preview.Zoom;
+            return new BPoint(
+                Math.Clamp(paper.Left + geometry.Bounds.Left * scale, Bounds.Left, Bounds.Right),
+                Math.Clamp(paper.Top + geometry.Bounds.Bottom * scale + 2, Bounds.Top, Bounds.Bottom));
+        }
+
         private void ClosePageContextMenu()
         {
 #if BROILER_UI_HOSTED_RICH_EDIT_MENU
             if (_embedded && _body is StandardRichEdit editor)
                 editor.CloseContextMenu();
 #else
-            if (_legacyContextMenu is { IsDisposed: false, IsOpen: true } menu)
+            if (_contextMenu is { IsDisposed: false, IsOpen: true } menu)
                 menu.ClosePopup();
 #endif
         }
 
 #if BROILER_UI_HOSTED_RICH_EDIT_MENU
+        /// <summary>Whether the menu of the right mouse button is open, which then has the keys.</summary>
+        internal bool IsContextMenuOpen => _embedded && _body is StandardRichEdit { IsContextMenuOpen: true };
+
         private bool HandleHostedPageContextMenu(UiInputEvent input)
         {
             if (_body is not StandardRichEdit editor)
@@ -65,20 +85,8 @@ internal static partial class WriterPageLayout
                 return false;
 
             CancelComposition();
-            var caret = CaretGeometry(editor.Selection.Focus);
-            BPoint anchor = Bounds.Location;
-            BRect paper = _preview.PageBounds;
-            if (!paper.IsEmpty && caret is { } geometry && !geometry.Bounds.IsEmpty && geometry.Line.Fragment == _preview.PageIndex)
-            {
-                double scale = _preview.Zoom;
-                anchor = new BPoint(
-                    Math.Clamp(paper.Left + geometry.Bounds.Left * scale, Bounds.Left, Bounds.Right),
-                    Math.Clamp(paper.Top + geometry.Bounds.Bottom * scale + 2, Bounds.Top, Bounds.Bottom));
-            }
-            return ShowPageContextMenu(editor, anchor);
+            return ShowPageContextMenu(editor, PageContextMenuAnchor(editor));
         }
 #endif
-
-        partial void InitializeLegacyPageContextMenu();
     }
 }

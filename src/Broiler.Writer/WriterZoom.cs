@@ -21,6 +21,22 @@ public enum WriterZoomStep
     Reset,
 }
 
+/// <summary>What the zoom follows when it is not a percentage the reader chose.</summary>
+internal enum WriterZoomFit
+{
+    /// <summary>Nothing. The zoom stays at the percentage it was given.</summary>
+    None = 0,
+
+    /// <summary>A whole page, whatever the window's size.</summary>
+    Page,
+
+    /// <summary>The width of the page, whatever the window's size.</summary>
+    Width,
+
+    /// <summary>What is selected, once. A window of another size leaves it at the percentage that came to.</summary>
+    Selection,
+}
+
 /// <summary>
 /// The zoom levels a Writer offers and the policy around them, shared by the
 /// desktop and browser heads the way <see cref="WriterFormatCodesShortcut"/> is,
@@ -65,6 +81,14 @@ public static class WriterZoom
     /// </summary>
     public static double Normalize(double zoom) =>
         double.IsFinite(zoom) ? Math.Clamp(zoom, Minimum, Maximum) : Default;
+
+    /// <summary>
+    /// The largest whole percentage that fits where <paramref name="zoom"/> does, brought into range.
+    /// Whole, so that the percentage shown is the one the document is read at, and so that a window
+    /// dragged by a pixel does not set every letter again at another size.
+    /// </summary>
+    public static double Within(double zoom) =>
+        double.IsFinite(zoom) ? Normalize(Math.Floor((zoom * 100) + 1e-6) / 100) : Default;
 
     /// <summary>Whether two zooms are the same level.</summary>
     public static bool Same(double left, double right) => Math.Abs(left - right) <= Tolerance;
@@ -194,8 +218,9 @@ public static class WriterZoom
 
     /// <summary>
     /// The step a wheel notch asks for while Ctrl is held, which is how a mouse
-    /// zooms. <paramref name="controlHeld"/> is passed rather than read off the
-    /// wheel event because not every head fills a pointer event's modifiers in.
+    /// zooms. <paramref name="controlHeld"/> has to come from the wheel event
+    /// itself: a Ctrl remembered from the keyboard outlives the key-up whenever
+    /// another window gets it.
     /// </summary>
     public static WriterZoomStep StepForWheel(bool controlHeld, double notches)
     {

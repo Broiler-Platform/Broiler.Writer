@@ -5,6 +5,7 @@ using Broiler.Documents.Pagination;
 using Broiler.Graphics.Geometry;
 using Broiler.UI;
 using Broiler.UI.Button.Standard;
+using Broiler.UI.Dialog;
 using Broiler.UI.Dialog.Standard;
 using Broiler.UI.PrintPreview.Standard;
 using Broiler.UI.PrintPreview;
@@ -29,6 +30,9 @@ namespace Broiler.Writer;
 
 internal static partial class WriterPageLayout
 {
+    /// <summary>What the text being written is called, in pages or without them.</summary>
+    internal const string DocumentName = "Document";
+
 #if BROILER_DOCUMENTS_SOURCE_GEOMETRY
     internal static LayoutVisualTextMeasurer? VisualTextMeasurer { get; set; }
 #endif
@@ -47,7 +51,7 @@ internal static partial class WriterPageLayout
     internal static PaginatedDocument Paginate(RichTextDocument document, string fontFamily) =>
         CreatePaginator(fontFamily, editorGeometry: true).Paginate(document, DocumentPaginator.PreferredSetup(document));
 
-    internal static void AddPaginationMenu(StandardCommandDispatcher dispatcher, UiMenuItem view, PageLayoutContent editor, Action refresh)
+    internal static void AddPaginationMenu(WriterCommands dispatcher, UiMenuItem view, PageLayoutContent editor, Action refresh)
     {
         var item = new UiMenuItem("pagination", "Pagination")
         {
@@ -64,14 +68,14 @@ internal static partial class WriterPageLayout
         }));
     }
 
-    internal static PageLayoutContent CreateEditor(StandardRichEdit editor) =>
+    internal static PageLayoutContent CreateEditor(StandardRichEdit editor, bool compactMode = false) =>
         new(Paginate(editor.Document, editor.Font.FamilyName), () => { }, _ => { },
-            editor, editor.Font.FamilyName, null, embedded: true);
+            editor, editor.Font.FamilyName, null, embedded: true) { UsesTouch = compactMode };
 
     internal static void Show(UiWindow owner, BSize viewport, UiRichEdit editor, string fontFamily,
         Action<string>? reportPageText = null, bool editGraphics = false)
     {
-        var dialog = StandardPageLayoutDialog.Create(canClose: !OperatingSystem.IsBrowser());
+        StandardDialog dialog = WriterDialogs.Create("Page Layout");
         var content = new PageLayoutContent(Paginate(editor.Document, fontFamily), () => dialog.Accept(),
             selection =>
             {
@@ -84,10 +88,15 @@ internal static partial class WriterPageLayout
                 }
             }, editor, fontFamily, reportPageText);
         dialog.AddChild(content);
+
+        // Escape and the close button are for the text editor first, while that is open.
+        dialog.Closing += (_, e) => e.Cancel = e.Reason is UiWindowCloseReason.Programmatic or UiWindowCloseReason.User && content.LeaveDraft();
         dialog.ResultCompleted += (_, _) => reportPageText?.Invoke("");
         try
         {
-            StandardPageLayoutDialog.Show(dialog, owner, viewport);
+            // The pages can use all the height there is.
+            dialog.PreferredSize = new BSize(1000, double.PositiveInfinity);
+            WriterDialogs.Show(dialog, owner, viewport);
             content.FocusPreview();
             content.InitializeGraphics(owner, viewport);
             if (editGraphics) content.BeginGraphics();
@@ -106,12 +115,14 @@ internal static partial class WriterPageLayout
         private readonly StandardButton _previous;
         private readonly StandardButton _next;
         private readonly StandardButton _close;
-        private readonly StandardButton? _go;
+        private readonly WriterDialogKeyboard? _keyboard;
+        private readonly StandardButton _go;
         private int? _bodyParagraph;
         private WriterPageOccurrence? _bodyLine;
         private RichTextRange? _pageSelection;
         private readonly StandardButton _edit;
         private readonly StandardButton _type;
+        private readonly WriterActionRows? _actions;
         private readonly UiRichEdit _body;
         private readonly string _fontFamily;
         private readonly Action<string>? _reportPageText;
@@ -130,11 +141,10 @@ internal static partial class WriterPageLayout
         private bool _syncing;
         private double _scrollY;
         private double _scrollX;
-        private readonly StandardLabel? _pageCaption;
         private readonly BRenderList _previewCommands = new();
         private BPageImageCache? _stripImages;
         private IUiImageHost? _stripImagesHost;
-        internal UiElement? StatusNavigation { get; }
+        internal WriterPageNavigation? StatusNavigation { get; }
         private RichTextPosition? _dragAnchor;
         private bool _revealEmbeddedCaret;
         internal event EventHandler? PictureSelectionChanged;
@@ -150,6 +160,11 @@ internal static partial class WriterPageLayout
             Session?.ReleaseInputCapture(this);
             IsPaginationEnabled = enabled;
             Focusable = enabled;
+
+            // Each view has a width of its own to fit, one has no page, and a selection was fitted in the other.
+            if (!CanFit(_fit) || _fit == WriterZoomFit.Selection)
+                _fit = WriterZoomFit.None;
+            _fittedDocument = null;
             _engineHost!.ShowEditor = !enabled;
             var visibility = enabled ? UiVisibility.Visible : UiVisibility.Collapsed;
             _preview.Visibility = visibility;
@@ -184,13 +199,6 @@ internal static partial class WriterPageLayout
             _typing = true;
             Focusable = true;
             Session?.SetFocus(this);
-        }
-
-        internal void SetZoom(double zoom)
-        {
-            _preview.ZoomMode = UiPrintPreviewZoom.Custom;
-            _preview.Zoom = zoom * 96 / 72;
-            Invalidate(UiInvalidationKind.Arrange | UiInvalidationKind.Render);
         }
 
         private double PageGap => _preview.PagePadding;
@@ -230,12 +238,9 @@ internal static partial class WriterPageLayout
         {
             double scale = _preview.Zoom;
             BSize size = _pages.GetPage(pageIndex).Size;
-            double pageWidth = size.Width * scale;
-            double pageHeight = size.Height * scale;
-            double contentWidth = GetTotalContentWidth(Bounds.Width);
-            double left = Bounds.Left + Math.Max(_preview.PagePadding, (contentWidth - pageWidth) / 2) - _scrollX;
+            double left = Bounds.Left + PageLeft(pageIndex, Bounds.Width) - _scrollX;
             double top = Bounds.Top + GetPageTop(pageIndex) - _scrollY;
-            return new BRect(left, top, pageWidth, pageHeight);
+            return new BRect(left, top, size.Width * scale, size.Height * scale);
         }
 
         private void SyncPageIndexToScroll()
@@ -322,7 +327,7 @@ internal static partial class WriterPageLayout
         {
             _pages = pages;
             _preview = new StandardPrintPreview { Pages = pages };
-            _previous = Button("Previous", () =>
+            _previous = PageButton("Previous", () =>
             {
                 if (_preview.PreviousPage() && _embedded)
                 {
@@ -330,7 +335,7 @@ internal static partial class WriterPageLayout
                     Invalidate(UiInvalidationKind.Arrange | UiInvalidationKind.Render);
                 }
             });
-            _next = Button("Next", () =>
+            _next = PageButton("Next", () =>
             {
                 if (_preview.NextPage() && _embedded)
                 {
@@ -338,9 +343,13 @@ internal static partial class WriterPageLayout
                     Invalidate(UiInvalidationKind.Arrange | UiInvalidationKind.Render);
                 }
             });
+
+            // In the dialog they are two of its buttons. In the window they are on the status line.
+            StandardButton PageButton(string text, Action click) =>
+                embedded ? WriterQuietButton.Create(text, text, text, 0, click) : Button(text, click);
             _body = body;
             _snapshot = body.Document;
-            _pageGeometry = new WriterPageLineIndex(pages, _snapshot);
+            _pageGeometry = new WriterPageLineIndex(pages, _snapshot, fontFamily);
             _fontFamily = fontFamily;
             _reportPageText = reportPageText;
             _embedded = embedded;
@@ -356,6 +365,7 @@ internal static partial class WriterPageLayout
             }
             _edit = Button("Edit text", EditOrApply);
             _type = Button("Type on page", ToggleTyping);
+            _type.ToolTipText = "Edit the text where it is printed. Ctrl+Tab moves from the page to the buttons.";
             _close = Button("Close", () =>
             {
                 if (_draft is null)
@@ -376,19 +386,36 @@ internal static partial class WriterPageLayout
                 AddChild(_previous);
                 AddChild(_next);
             }
-            if (_go is not null)
-                AddChild(_go);
+            AddChild(_go);
             AddChild(_edit);
             AddChild(_type);
+            AddChild(_objects);
+            AddChild(_objectProperties);
             AddChild(_close);
+            if (!embedded)
+            {
+                _close.IsDefault = true;
+                _keyboard = new WriterDialogKeyboard(this, () => _preview);
+
+                // In the order they are added above, which is the order Tab visits them in.
+                _actions = new WriterActionRows(
+                    [_previous, _next, _go, _edit, _type, _objects, _objectProperties], [_close]);
+                _actions.Reserve(_edit, "Edit text", "Apply");
+                _actions.Reserve(_type, "Type on page", "Finish typing");
+                _actions.Reserve(_objects, "Edit objects", "Finish objects");
+                _actions.Reserve(_close, "Close", "Discard");
+            }
             if (embedded)
             {
-                InitializeLegacyPageContextMenu();
                 _preview.ShowCaption = false;
-                _pageCaption = new StandardLabel { Font = new BFontStyle("Segoe UI", 12), Foreground = WriterPalette.Title };
-                StatusNavigation = new StandardPageNavigation(_previous, _next, _pageCaption);
+                _preview.Backdrop = WriterPalette.Canvas;
+
+                // It paints the page this element is the editor of. Offered as well, it is a picture
+                // of the same text for a screen reader to stop at.
+                SetHiddenFromAccessibility(_preview, true);
+                StatusNavigation = new WriterPageNavigation(_previous, _next);
                 foreach (var button in new[] { _close, _go, _edit, _type, _objects, _objectProperties })
-                    if (button is not null) button.Visibility = UiVisibility.Collapsed;
+                    button.Visibility = UiVisibility.Collapsed;
             }
             _preview.PageIndexChanged += (_, _) =>
             {
@@ -411,6 +438,7 @@ internal static partial class WriterPageLayout
         protected override void OnAttached()
         {
             base.OnAttached();
+            _keyboard?.Follow(Session);
             if (Session is { } session)
                 session.InputDispatched += OnSessionInputDispatched;
         }
@@ -420,6 +448,7 @@ internal static partial class WriterPageLayout
             ClosePageContextMenu();
             CancelComposition();
             ReleaseStripImages();
+            _keyboard?.Follow(null);
             if (Session is { } session)
             {
                 session.InputDispatched -= OnSessionInputDispatched;
@@ -441,7 +470,7 @@ internal static partial class WriterPageLayout
             if (input.Kind == UiInputEventKind.KeyboardKey && input.KeyTransition == KeyboardKeyTransition.Down &&
                 input.KeyName is "Space" or " ")
             {
-                _go?.Click();
+                _go.Click();
                 return;
             }
             if (IsSelectionPress(input) ||
@@ -527,7 +556,7 @@ internal static partial class WriterPageLayout
                         Session?.CaptureInput(this);
                     }
                 }
-                _go!.IsEnabled = true;
+                _go.IsEnabled = true;
                 Invalidate(UiInvalidationKind.Render | UiInvalidationKind.Semantic);
             }
             return true;
@@ -556,6 +585,7 @@ internal static partial class WriterPageLayout
                     host.ClearCaret(this);
                 FocusPreview();
             }
+            UpdateNavigation();
             Invalidate(UiInvalidationKind.Render | UiInvalidationKind.Semantic);
         }
 
@@ -575,7 +605,14 @@ internal static partial class WriterPageLayout
             if (_embedded && !IsPaginationEnabled) return base.OnInput(input);
 #if BROILER_UI_HOSTED_RICH_EDIT_MENU
             if (_embedded && HandleHostedPageContextMenu(input)) return true;
+#else
+            if (_embedded && HandleLegacyPageContextMenuKey(input)) return true;
 #endif
+            if (_embedded && input.Kind == UiInputEventKind.TouchContact)
+            {
+                FollowFinger(input);
+                return true;
+            }
             if (_embedded && Bounds.Contains(input.Position))
             {
                 if (input.Kind == UiInputEventKind.PointerWheel)
@@ -591,8 +628,11 @@ internal static partial class WriterPageLayout
                 input.MouseButton == MouseButton.Right && input.MouseButtonTransition == MouseButtonTransition.Down &&
                 OpenPageContextMenu(input.Position))
                 return true;
+            // Going back to the text lets go of an object. A key that comes up was pressed for something else,
+            // such as the Escape that closed a menu.
             if (_embedded && WriterGraphics.Selected(_body) is not null &&
-                input.Kind is UiInputEventKind.TextInput or UiInputEventKind.TextComposition or UiInputEventKind.KeyboardKey)
+                (input.Kind is UiInputEventKind.TextInput or UiInputEventKind.TextComposition ||
+                 input.Kind == UiInputEventKind.KeyboardKey && input.KeyTransition == KeyboardKeyTransition.Down))
             {
                 WriterGraphics.Select(_body, null);
                 PictureSelectionChanged?.Invoke(this, EventArgs.Empty);
@@ -761,7 +801,7 @@ internal static partial class WriterPageLayout
             _pageSelection = selection;
             _pages = updated;
             _stripImages?.Clear();
-            _pageGeometry = new WriterPageLineIndex(updated, _snapshot);
+            _pageGeometry = new WriterPageLineIndex(updated, _snapshot, _fontFamily);
             _caretLine = null;
             _preview.Pages = updated;
             RevealOnPage(selection.Focus);
@@ -793,10 +833,7 @@ internal static partial class WriterPageLayout
                     else if (bottom > _scrollY + height) _scrollY = Math.Clamp(bottom - height + 8, 0, maxScrollY);
                     if (!caret.IsEmpty)
                     {
-                        double contentWidth = GetTotalContentWidth(Bounds.Width);
-                        double pageWidth = _pages.GetPage(line.Id.Fragment).Size.Width * scale;
-                        double pageLeft = Math.Max(_preview.PagePadding, (contentWidth - pageWidth) / 2);
-                        double left = pageLeft + caret.Left * scale;
+                        double left = PageLeft(line.Id.Fragment, Bounds.Width) + caret.Left * scale;
                         if (left < _scrollX) _scrollX = Math.Max(0, left - 8);
                         else if (left + 1 > _scrollX + Bounds.Width) _scrollX = Math.Clamp(left + 9 - Bounds.Width, 0, MaxScrollX);
                     }
@@ -810,6 +847,9 @@ internal static partial class WriterPageLayout
             if (_embedded && !IsPaginationEnabled)
             {
                 base.RenderCore(context);
+                ContinueSurround(context.RenderList);
+                PaintMatchesInFlow(context);
+                NoteContinuousCaret(context.Host);
                 return;
             }
             if (_graphicsMode) SyncGraphics();
@@ -831,6 +871,7 @@ internal static partial class WriterPageLayout
                     child.Render(context);
             }
             if (_embedded) context.RenderList.PopClip();
+            if (_embedded) PaintMatchesOnPages(context);
             if (_graphicsMode) context.Defer(PaintGraphics);
             if (!_graphicsMode && _draft is null && _pageSelection is { } range && _preview.PageCount > 0)
                 PaintSelection(context, range);
@@ -838,6 +879,26 @@ internal static partial class WriterPageLayout
             if (_embedded && _body is StandardRichEdit editor)
                 editor.RenderContextMenuOverlay(context, this);
 #endif
+        }
+
+        /// <summary>
+        /// Takes the grey around the sheet of the continuous view to its edges. The editor leaves its own
+        /// margin in the colour of the paper, which put a white frame around the grey.
+        /// </summary>
+        private void ContinueSurround(BRenderList list)
+        {
+            if (_body is not StandardRichEdit { Document.PageGeometry: { IsUsable: true } } editor)
+                return;
+
+            // Up to the line that says whether the editor has the keyboard.
+            double line = Math.Ceiling(Math.Max(editor.BorderThickness, editor.FocusRingThickness));
+            BRect outer = editor.Bounds;
+            var width = Math.Max(0, outer.Width - (2 * line));
+            var middle = Math.Max(0, outer.Height - (2 * editor.PaddingY));
+            list.FillRect(new BRect(outer.Left + line, outer.Top + line, width, editor.PaddingY - line), editor.PageSurround);
+            list.FillRect(new BRect(outer.Left + line, outer.Bottom - editor.PaddingY, width, editor.PaddingY - line), editor.PageSurround);
+            list.FillRect(new BRect(outer.Left + line, outer.Top + editor.PaddingY, editor.PaddingX - line, middle), editor.PageSurround);
+            list.FillRect(new BRect(outer.Right - editor.PaddingX, outer.Top + editor.PaddingY, editor.PaddingX - line, middle), editor.PageSurround);
         }
 
         private void RenderEmbeddedStrip(UiRenderContext context)
@@ -957,14 +1018,16 @@ internal static partial class WriterPageLayout
                 return node;
             BRect paper = _preview.PageBounds.IsEmpty ? _preview.Bounds : _preview.PageBounds;
             var page = _pages.Layout.Pages[_preview.PageIndex];
-            var stories = WriterPageOccurrences.ReadableLines(page).ToLookup(line => line.Story);
+            // The editor's own text is the body, so beside it a page adds only what is around that.
+            var stories = WriterPageOccurrences.ReadableLines(page)
+                .Where(line => !_embedded || line.Story != WriterPageStory.Body).ToLookup(line => line.Story);
             var text = new UiSemanticNode(UiSemanticRole.Group, $"Rendered page {page.Number} of {_preview.PageCount}", paper,
-                UiSemanticState.Visible | UiSemanticState.ReadOnly,
+                UiSemanticState.Visible | UiSemanticState.Enabled | UiSemanticState.ReadOnly,
                 [.. new[] { WriterPageStory.Header, WriterPageStory.Body, WriterPageStory.Note, WriterPageStory.Footer }
                     .Where(story => stories.Contains(story))
                     .Select(story => new UiSemanticNode(UiSemanticRole.Label,
                         string.Join("\n", stories[story].Select(line => line.Text)), paper,
-                        UiSemanticState.Visible | UiSemanticState.ReadOnly, [])
+                        UiSemanticState.Visible | UiSemanticState.Enabled | UiSemanticState.ReadOnly, [])
                     {
                         Description = story switch
                         {
@@ -977,11 +1040,11 @@ internal static partial class WriterPageLayout
             return node with
             {
                 Role = _typing ? UiSemanticRole.RichEdit : UiSemanticRole.Group,
-                Name = _typing ? "Page Layout editor" : _graphicsMode ? "Page Layout objects" : "Page Layout content",
-                State = _typing ? node.State | UiSemanticState.Enabled |
-                    (Session?.FocusedElement == this ? UiSemanticState.Focused : UiSemanticState.None) : node.State,
+                Name = _embedded ? DocumentName : _typing ? "Page Layout editor" : _graphicsMode ? "Page Layout objects" : "Page Layout content",
+                State = node.State | UiSemanticState.Enabled | (Session?.FocusedElement == this ? UiSemanticState.Focused : UiSemanticState.None),
                 TextInfo = _typing ? _body.GetSemanticNode().TextInfo : null,
-                Children = [text, .. GraphicsSemantics(), .. node.Children],
+                Children = [.. text.Children.Count > 0 || !_embedded ? [text] : Array.Empty<UiSemanticNode>(),
+                    .. GraphicsSemantics(), .. node.Children],
             };
         }
 
@@ -1021,7 +1084,7 @@ internal static partial class WriterPageLayout
 
         private void PaintSelection(UiRenderContext context, RichTextRange range)
         {
-            var viewport = new BRect(Bounds.Left, Bounds.Top, Bounds.Width, Math.Max(0, Bounds.Height - (_embedded ? 0 : 36)));
+            BRect viewport = _embedded ? Bounds : _preview.Bounds;
             context.RenderList.PushClip(viewport);
             bool publishedCaret = false;
             int startPage = _embedded ? 0 : _preview.PageIndex;
@@ -1069,20 +1132,30 @@ internal static partial class WriterPageLayout
                             context.RenderList.StrokeRect(bounds, WriterPalette.Accent, 2);
                     }
                 }
-                if (_typing && Session?.FocusedElement == this && context.Host is IUiTextInputHost textHost && !caret.IsEmpty)
+                if (!publishedCaret && !caret.IsEmpty && PublishCaret(context.Host,
+                    new BRect(paper.Left + caret.Left * x, paper.Top + caret.Top * y, 1, caret.Height * y)) is { } screenCaret)
                 {
-                    var metrics = GetTextEditorMetrics();
-                    var screenCaret = new BRect(paper.Left + caret.Left * x, paper.Top + caret.Top * y, 1, caret.Height * y);
-                    textHost.PublishCaret(new UiTextCaretInfo(this, screenCaret, metrics.SelectionEnd, metrics.SelectionStart,
-                        metrics.SelectionEnd - metrics.SelectionStart, metrics.HasComposingRegion));
                     publishedCaret = true;
                     if (_body is StandardRichEdit { CompositionText.Length: > 0 } composing)
                         PaintComposition(context, paper, screenCaret, composing);
                 }
             }
-            if (_typing && Session?.FocusedElement == this && context.Host is IUiTextInputHost host && !publishedCaret)
-                host.ClearCaret(this);
+            // What is typed goes to the caret also when that has been scrolled out of sight. A phone that is not told of
+            // one takes its keyboard away.
+            if (!publishedCaret)
+                PublishCaret(context.Host, new BRect(viewport.Left, viewport.Top, 1, 0));
             context.RenderList.PopClip();
+        }
+
+        /// <summary>Tells the platform where the caret is while typing goes to this page, and gives the place back if so.</summary>
+        private BRect? PublishCaret(IUiHost host, BRect place)
+        {
+            if (!_typing || Session?.FocusedElement != this || host is not IUiTextInputHost input)
+                return null;
+            var metrics = GetTextEditorMetrics();
+            input.PublishCaret(new UiTextCaretInfo(this, place, metrics.SelectionEnd, metrics.SelectionStart,
+                metrics.SelectionEnd - metrics.SelectionStart, metrics.HasComposingRegion));
+            return place;
         }
 
         private static void PaintComposition(UiRenderContext context, BRect paper, BRect caret, StandardRichEdit editor)
@@ -1129,8 +1202,11 @@ internal static partial class WriterPageLayout
                 BorderColor = WriterPalette.Accent,
                 BorderThickness = 1,
                 AccessibleName = "Page Layout document editor",
-                ToolTipText = "Apply updates Page Layout. Discard closes the editor without applying changes.",
+                ToolTipText = "Apply updates Page Layout. Discard closes the editor without applying changes. Ctrl+Tab moves to both.",
+                // It covers the pages, so it comes before the buttons, and the pages are no stop.
+                TabIndex = -1,
             };
+            _preview.IsTabStop = false;
             if (_body is StandardRichEdit standard)
                 _draft.Font = standard.Font;
             _draft.Selection = PageSelection() ?? RichTextRange.Caret(RichTextDocument.Start);
@@ -1139,19 +1215,54 @@ internal static partial class WriterPageLayout
             ReportPageText();
             _edit.Text = "Apply";
             _close.Text = "Discard";
+            (_edit.IsDefault, _close.IsDefault) = (true, false);
             UpdateNavigation();
             Invalidate(UiInvalidationKind.Measure | UiInvalidationKind.Arrange);
             Session?.SetFocus(_draft);
+        }
+
+        /// <summary>
+        /// Leaves the text editor and not the dialog. What was typed there is nowhere else yet, so that is asked
+        /// about first: Escape used to close all of it and drop the text. False when no text is being edited.
+        /// </summary>
+        internal bool LeaveDraft()
+        {
+            if (_draft is not { } draft)
+                return false;
+            if (ReferenceEquals(draft.Document, _snapshot) || _graphicsOwner is null)
+            {
+                EndDraft();
+                return true;
+            }
+
+            StandardDialog question = WriterDialogs.Create("Changed text");
+            question.ResultCompleted += (_, e) =>
+            {
+                if (!ReferenceEquals(draft, _draft))
+                    return;
+                if (e.Result.Kind == UiDialogResultKind.Accepted)
+                    EditOrApply();
+                else if (e.Result.Kind == UiDialogResultKind.Rejected)
+                    EndDraft();
+                else
+                    Session?.SetFocus(draft);
+            };
+            WriterDialogs.Show(question, new WriterForm("", "What you have changed here is not in the document yet. Discard will lose it.", [],
+                [Button("Apply", () => question.Accept()), Button("Discard", () => question.Reject()), Button("Cancel", () => question.Cancel())]),
+                _graphicsOwner, _graphicsViewport, WriterDialogs.QuestionWidth);
+            return true;
         }
 
         private void EndDraft()
         {
             var draft = _draft!;
             _draft = null;
+            _preview.IsTabStop = true;
             RemoveChild(draft);
             draft.Dispose();
             _edit.Text = "Edit text";
             _close.Text = "Close";
+            (_edit.IsDefault, _close.IsDefault) = (false, true);
             UpdateNavigation();
             FocusPreview();
         }
@@ -1169,17 +1280,9 @@ internal static partial class WriterPageLayout
                 _preview.Measure(availableSize);
                 return availableSize;
             }
-            _preview.Measure(new BSize(availableSize.Width, Math.Max(0, availableSize.Height - 36)));
-            BSize button = new(Math.Min(110, availableSize.Width / (_go is null ? 3 : 8)), 30);
-            _previous.Measure(button);
-            _next.Measure(button);
-            _close.Measure(button);
-            _go?.Measure(button);
-            _edit.Measure(button);
-            _type.Measure(button);
+            _preview.Measure(new BSize(availableSize.Width, PreviewHeight(availableSize)));
+            _actions!.Measure(availableSize.Width);
             _draft?.Measure(availableSize);
-            _objects.Measure(button);
-            _objectProperties.Measure(button);
             return availableSize;
         }
 
@@ -1189,10 +1292,12 @@ internal static partial class WriterPageLayout
             {
                 _engineHost!.Arrange(bounds);
                 _body.Arrange(bounds);
+                KeepPlaceInNewViewport(bounds.Size);
                 return;
             }
             if (_embedded)
             {
+                KeepPlaceInNewViewport(bounds.Size);
                 if (_revealEmbeddedCaret) RevealOnPage(_body.Selection.Focus);
                 _engineHost!.Arrange(BRect.Empty);
                 // The engine still needs a stable width for nonvisual commands.
@@ -1213,21 +1318,15 @@ internal static partial class WriterPageLayout
                 _preview.Arrange(new BRect(bounds.Left - _scrollX, bounds.Top + currentTop - _scrollY, previewWidth, currentHeight));
                 return;
             }
-            _preview.Arrange(new BRect(bounds.Left, bounds.Top, bounds.Width, Math.Max(0, bounds.Height - 36)));
-            double width = Math.Min(110, bounds.Width / (_go is null ? 3 : 8));
-            double y = Math.Max(bounds.Top, bounds.Bottom - 30);
-            _previous.Arrange(new BRect(bounds.Left, y, width, 30));
-            _next.Arrange(new BRect(bounds.Left + width, y, width, 30));
-            _go?.Arrange(new BRect(bounds.Left + 2 * width, y, width, 30));
-            _edit.Arrange(new BRect(bounds.Left + 3 * width, y, width, 30));
-            _type.Arrange(new BRect(bounds.Left + 4 * width, y, width, 30));
-            _objects.Arrange(new BRect(bounds.Left + 5 * width, y, width, 30));
-            _objectProperties.Arrange(new BRect(bounds.Left + 6 * width, y, width, 30));
+            double previewHeight = PreviewHeight(bounds.Size);
+            _preview.Arrange(new BRect(bounds.Left, bounds.Top, bounds.Width, previewHeight));
+            double buttonsHeight = _actions!.HeightFor(bounds.Width);
+            _actions.Arrange(new BRect(bounds.Left, Math.Max(bounds.Top, bounds.Bottom - buttonsHeight), bounds.Width, buttonsHeight));
             if (_draft is not null)
             {
                 BRect paper = _preview.PageBounds;
                 double draftWidth = Math.Min(Math.Max(420, paper.Width), Math.Max(1, bounds.Width - 16));
-                double draftHeight = Math.Max(1, y - bounds.Top - 16);
+                double draftHeight = Math.Max(1, previewHeight - 10);
                 double left = bounds.Left + (bounds.Width - draftWidth) / 2;
                 double top = bounds.Top + 8;
                 _draft.Arrange(new BRect(left, top, draftWidth, draftHeight));
@@ -1237,9 +1336,11 @@ internal static partial class WriterPageLayout
                     _draft.RevealCaret();
                 }
             }
-            _close.Arrange(new BRect(bounds.Right - width, y, width, 30));
         }
 
+        // What the buttons leave of the dialog, however many rows they need.
+        private double PreviewHeight(BSize size) =>
+            Math.Max(0, size.Height - _actions!.HeightFor(size.Width) - _actions.Gap);
 
         protected override void Dispose(bool disposing)
         {
@@ -1247,6 +1348,8 @@ internal static partial class WriterPageLayout
             {
                 _body.DocumentChanged -= BodyChanged;
                 _body.SelectionChanged -= BodyChanged;
+                _flow?.Dispose();
+                _flowMatches?.Dispose();
             }
             base.Dispose(disposing);
             if (disposing)
@@ -1260,11 +1363,11 @@ internal static partial class WriterPageLayout
         {
             _previous.IsEnabled = _preview.PageIndex > 0;
             _next.IsEnabled = _preview.PageIndex + 1 < _preview.PageCount;
-            if (_pageCaption is not null) _pageCaption.Text = $"Page {_preview.PageIndex + 1} of {_preview.PageCount}";
+            StatusNavigation?.Show(_preview.PageIndex + 1, _preview.PageCount);
             if (_draft is not null)
             {
-                _previous.IsEnabled = _next.IsEnabled = _go!.IsEnabled = false;
-                _type.IsEnabled = false;
+                _previous.IsEnabled = _next.IsEnabled = _go.IsEnabled = false;
+                _type.IsEnabled = _objects.IsEnabled = _objectProperties.IsEnabled = false;
                 return;
             }
             WriterPageOccurrence? first = _preview.PageCount == 0 ? null : WriterPageOccurrences.Get(_pages.Layout.Pages[_preview.PageIndex])
@@ -1275,8 +1378,7 @@ internal static partial class WriterPageLayout
             _bodyParagraph = first?.Paragraph;
             _edit.IsEnabled = !_graphicsMode && !_body.IsReadOnly && _body.IsEnabled;
             _type.IsEnabled = _edit.IsEnabled && _body is IUiTextEditor;
-            if (_go is not null)
-                _go.IsEnabled = _bodyParagraph.HasValue || _pageSelection is not null;
+            _go.IsEnabled = _bodyParagraph.HasValue || _pageSelection is not null;
         }
 
         private static StandardButton Button(string text, Action click)

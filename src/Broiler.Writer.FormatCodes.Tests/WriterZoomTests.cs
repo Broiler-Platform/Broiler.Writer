@@ -47,6 +47,17 @@ public sealed class WriterZoomTests
     public void A_Zoom_That_Is_Not_A_Number_Reads_As_The_Stated_Size(double requested) =>
         Assert.Equal(WriterZoom.Default, WriterZoom.Normalize(requested));
 
+    [Theory]
+    [InlineData(0.8749, 0.87)]
+    [InlineData(0.87, 0.87)]
+    [InlineData(1.999999, 1.99)]
+    [InlineData(0.1, 0.25)]
+    [InlineData(-3, 0.25)]
+    [InlineData(9, 4)]
+    [InlineData(double.NaN, 1)]
+    public void A_Fitted_Zoom_Is_A_Whole_Percentage_That_Still_Fits(double largest, double expected) =>
+        Assert.Equal(expected, WriterZoom.Within(largest), 9);
+
     [Fact]
     public void Stepping_In_And_Out_Walks_The_Ladder()
     {
@@ -193,11 +204,9 @@ public sealed class WriterZoomTests
     {
         using WriterApp app = CreateApp();
 
-        string[] labels = DrawnText(app);
-
-        Assert.Contains("100%", labels);
-        Assert.Contains("+", labels);
-        Assert.Contains("-", labels);
+        Assert.Contains("100%", DrawnText(app));
+        Assert.False(Step(app, "Zoom in").Bounds.IsEmpty);
+        Assert.False(Step(app, "Zoom out").Bounds.IsEmpty);
     }
 
     [Fact]
@@ -293,11 +302,37 @@ public sealed class WriterZoomTests
         using WriterApp app = CreateApp();
         app.RenderFrame();
 
-        // The Windows head does not fill a wheel event's modifiers in, so Ctrl is
-        // remembered from the key event that pressed it.
+        app.Dispatch(Wheel(1, InputModifiers.Control));
+
+        Assert.Equal(WriterZoom.In(WriterZoom.Default), app.Zoom);
+    }
+
+    [Fact]
+    public void A_Ctrl_Released_Over_Another_Window_Does_Not_Turn_Scrolling_Into_Zooming()
+    {
+        // On Windows, Ctrl+S opens a picker with a window of its own, and Ctrl comes up over there.
+        // The wheel event says whether Ctrl is down, so the Writer asks that and remembers nothing.
+        using WriterApp app = CreateApp();
+        app.RenderFrame();
         app.Dispatch(Key("Control", 0x11, KeyboardModifierState.Control));
+
         app.Dispatch(Wheel(1));
 
+        Assert.Equal(WriterZoom.Default, app.Zoom);
+    }
+
+    [Fact]
+    public void The_Windows_Head_Says_Whether_Ctrl_Is_Down_With_Each_Notch()
+    {
+#pragma warning disable CS0618
+        var windows = new Broiler.UI.Standard.StandardLegacyGraphicsInputAdapter("writer-zoom-windows");
+#pragma warning restore CS0618
+        using WriterApp app = CreateApp();
+        app.RenderFrame();
+
+        app.Dispatch(windows.FromMouseWheel(new(new BPoint(400, 300), 1, default, control: true)));
+        Assert.Equal(WriterZoom.In(WriterZoom.Default), app.Zoom);
+        app.Dispatch(windows.FromMouseWheel(new(new BPoint(400, 300), -1, default)));
         Assert.Equal(WriterZoom.In(WriterZoom.Default), app.Zoom);
     }
 
@@ -318,12 +353,13 @@ public sealed class WriterZoomTests
     public void Zooming_Is_How_The_Document_Is_Read_And_Never_Changes_It()
     {
         using WriterApp app = CreateApp();
-        string before = app.Document.PlainText;
+        app.Editor.Document = WriterFixtures.Letter;
+        Broiler.Documents.Model.RichTextDocument before = app.Document;
 
         app.Menu.CommandDispatcher!.TryExecute("view.zoom.400");
         app.RenderFrame();
 
-        Assert.Equal(before, app.Document.PlainText);
+        Assert.Same(before, app.Document);
     }
 
     [Fact]
@@ -331,10 +367,10 @@ public sealed class WriterZoomTests
     {
         using WriterApp app = CreateApp();
 
-        Click(app, PointOn(app, "+"));
+        Click(app, PointOn(Step(app, "Zoom in")));
         Assert.Equal(WriterZoom.In(WriterZoom.Default), app.Zoom);
 
-        Click(app, PointOn(app, "-"));
+        Click(app, PointOn(Step(app, "Zoom out")));
         Assert.Equal(WriterZoom.Default, app.Zoom);
     }
 
@@ -435,6 +471,16 @@ public sealed class WriterZoomTests
         return new BPoint(drawn.Origin.X + 2, drawn.Origin.Y + 2);
     }
 
+    /// <summary>One of the two buttons beside the picker, once it has been laid out.</summary>
+    private static UiElement Step(WriterApp app, string name)
+    {
+        app.RenderFrame();
+        return Assert.Single(app.Toolbar.Children, child => child.GetSemanticNode().Name == name);
+    }
+
+    private static BPoint PointOn(UiElement control) =>
+        new(control.Bounds.Left + (control.Bounds.Width / 2), control.Bounds.Top + (control.Bounds.Height / 2));
+
     private static void Click(WriterApp app, BPoint point)
     {
         app.Dispatch(Mouse(point, MouseButtonTransition.Down));
@@ -449,11 +495,12 @@ public sealed class WriterZoomTests
             MouseButton.Left,
             transition));
 
-    private static UiInputEvent Wheel(double notches) =>
+    private static UiInputEvent Wheel(double notches, InputModifiers modifiers = InputModifiers.None) =>
         UiInputEvent.FromMouseWheel(new MouseWheelEvent(
             Header("writer-zoom-mouse"),
             InputPoint.ClientDeviceIndependentPixels(400, 300),
             MouseButtons.None,
             MouseWheelAxis.Vertical,
-            notches));
+            notches,
+            Modifiers: modifiers));
 }

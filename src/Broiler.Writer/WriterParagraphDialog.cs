@@ -10,7 +10,6 @@ using Broiler.UI.ComboBox;
 using Broiler.UI.ComboBox.Standard;
 using Broiler.UI.Dialog.Standard;
 using Broiler.UI.Edit.Standard;
-using Broiler.UI.Label.Standard;
 using Broiler.UI.Menu;
 using Broiler.UI.RichEdit;
 using Broiler.UI.Standard;
@@ -20,7 +19,7 @@ namespace Broiler.Writer;
 
 internal static partial class WriterFormattingDialog
 {
-    internal static void AddParagraphCommands(StandardCommandDispatcher dispatcher, UiMenuItem paragraph,
+    internal static void AddParagraphCommands(WriterCommands dispatcher, UiMenuItem paragraph,
         UiRichEdit editor, Func<UiWindow> owner, Func<BSize> viewport, Action<Action> dispatch)
     {
         Add("properties", "Properties...", () => ShowParagraphProperties(owner(), viewport(), editor));
@@ -63,15 +62,11 @@ internal static partial class WriterFormattingDialog
         RichTextRange selection = editor.Selection;
         RichTextParagraph sample = document.ParagraphAt(selection.Start);
         var names = document.StyleDefaults.NamedParagraphStyles;
-        var message = new StandardLabel
-        {
-            Text = names.Length == 0 ? "No named styles yet." : "Choose an existing style or enter a name below.",
-        };
-        var name = new StandardEdit { Text = sample.Style.StyleName ?? "", PlaceholderText = "Style name" };
-        var rows = new List<UiElement> { message };
+        var name = new StandardEdit { Text = sample.Style.StyleName ?? "", PlaceholderText = "A name of your own" };
+        var fields = new List<(string, UiElement)> { ("Style name", name) };
         if (names.Length > 0)
         {
-            var picker = new StandardComboBox { ToolTipText = "Existing styles", MaxDropDownItems = 8 };
+            var picker = new StandardComboBox { MaxDropDownItems = 8 };
             picker.SetItems(names.OrderBy(style => style.Name, StringComparer.CurrentCultureIgnoreCase)
                 .Select(style => new UiComboBoxItem(style.Name, style.Name)).ToArray());
             picker.SelectionChanged += (_, _) =>
@@ -79,71 +74,89 @@ internal static partial class WriterFormattingDialog
                 if (picker.SelectedItem is { } item)
                     name.Text = item.Text;
             };
-            rows.Add(picker);
+            fields.Insert(0, ("Existing styles", picker));
         }
-        rows.Add(new StandardLabel { Text = "Save style uses the first selected paragraph’s formatting." });
-        rows.Add(name);
-        StandardDialog dialog = Create("Named paragraph styles", names.Length == 0 ? 208 : 242);
+
+        StandardDialog dialog = WriterDialogs.Create("Named paragraph styles");
+        WriterForm form = null!;
+        form = new WriterForm("",
+            (names.Length == 0 ? "There are no named styles yet. " : "") + "Save style keeps the formatting of the first selected paragraph under the name below.",
+            fields, [Button("Apply style", () => Submit(capture: false)), Button("Cancel", () => dialog.Cancel())],
+            Button("Save style", () => Submit(capture: true)), Button("Detach style", () => Submit(capture: false, detach: true)))
+        {
+            Start = name,
+        };
+        WriterDialogs.Show(dialog, form, owner, viewport);
 
         void Submit(bool capture, bool detach = false)
         {
             if (!ReferenceEquals(document, editor.Document) || selection != editor.Selection)
             {
-                message.Text = "The document or selection changed. Reopen this dialog.";
+                form.Refuse(Changed);
                 return;
             }
+
             string value = name.Text.Trim();
             if (!detach && !NamedParagraphStyle.IsValidName(value))
             {
-                message.Text = "Enter a style name of 1–128 characters.";
+                form.Refuse("Enter a style name of 1 to 128 characters.", fields.Count - 1);
                 return;
             }
+
             NamedParagraphStyle? style = detach ? null : document.FindNamedStyle(value);
             if (!capture && !detach && style is null)
             {
-                message.Text = "That style does not exist. Use Save style to create it.";
+                form.Refuse($"There is no style called “{value}”. Save style makes one.", fields.Count - 1);
                 return;
             }
+
             var delta = new ParagraphStyleDelta { SetStyleName = true, StyleName = detach ? null : style?.Name ?? value };
             if (capture)
                 delta = delta with { DefineStyle = new NamedParagraphStyle(style?.Name ?? value, sample.Style, sample.MarkStyle) };
             editor.ApplyParagraphStyleRange(selection, delta, selection);
             dialog.Accept();
         }
-        name.Submitted += (_, _) => Submit(capture: false);
-        dialog.AddChild(new StandardDialogFields(rows.ToArray(),
-            [Button("Apply style", () => Submit(capture: false)), Button("Save style", () => Submit(capture: true)),
-             Button("Detach style", () => Submit(capture: false, detach: true)), Button("Cancel", () => dialog.Cancel())]));
-        Show(dialog, owner, viewport, name);
     }
 
     private static void ShowParagraphProperties(UiWindow owner, BSize viewport, UiRichEdit editor)
     {
         ParagraphStyle style = editor.Document.ParagraphStyleAt(editor.Selection.Start);
-        ShowParagraphForm(owner, viewport, editor, "Paragraph properties",
-            "Enter values in points. Blank fields keep their current values.",
+        ShowForm(owner, viewport, editor, "Paragraph properties", "Sizes are in points. What is left empty stays as it is.",
             [
-                ("Space before and after, separated by a comma", Pair(style.SpacingBefore, style.SpacingAfter)),
-                ("Line height (1x, exact 18, minimum 18, or leading 3)", LineHeightText(style)),
-                ("Left, right, and first-line indents, or default for each", IndentText(style)),
-                ("Background (#RRGGBB or none)", ColorText(style.Background)),
-                ("Border width and color, or none", BorderText(style.Border)),
-                ("Outline level (1–9 or body)", style.HeadingLevel?.ToString(CultureInfo.InvariantCulture) ?? "body"),
-            ], ParseParagraphProperties);
+                new("Space before and after, such as 6, 12", "") { Placeholder = Pair(style.SpacingBefore, style.SpacingAfter) },
+                new("Line height, such as 1.5x, exact 18, minimum 18 or leading 3", "") { Placeholder = LineHeightText(style) },
+                new("Left, right and first-line indent, such as 36, 0, default", "") { Placeholder = IndentText(style) },
+                new("Background, such as #FFF2CC, or none", "") { Placeholder = ColorText(style.Background) },
+                new("Border width and color, such as 1 #000000, or none", "") { Placeholder = BorderText(style.Border) },
+                WriterFormField.Choice("Outline level", "", [("", "Unchanged"), ("body", "Body text"), .. Levels]),
+            ],
+            (_, selection, fields) =>
+            {
+                if (ReadParagraphProperties(fields, out ParagraphStyleDelta delta) is { } refusal)
+                    return refusal;
+                if (delta != default)
+                    editor.ApplyParagraphStyleRange(selection, delta, selection);
+                return null;
+            });
     }
 
-    private static ParagraphStyleDelta? ParseParagraphProperties(string[] fields)
+    private static IEnumerable<(string Word, string Name)> Levels =>
+        Enumerable.Range(1, 9).Select(level => (level.ToString(CultureInfo.InvariantCulture), "Level " + level.ToString(CultureInfo.InvariantCulture)));
+
+    private static WriterRefusal? ReadParagraphProperties(string[] fields, out ParagraphStyleDelta delta)
     {
-        var delta = new ParagraphStyleDelta();
+        delta = new ParagraphStyleDelta();
         if (fields[0].Length > 0)
         {
             string[] values = fields[0].Split(',', StringSplitOptions.TrimEntries);
             if (values.Length != 2 || !TryPoints(values[0], 0, 1584, out float before) || !TryPoints(values[1], 0, 1584, out float after))
-                return null;
+                return new("The space is two numbers from 0 to 1584, such as 6, 12.", 0);
             delta = delta with { SpacingBefore = before, SpacingAfter = after };
         }
+
         if (fields[1].Length > 0)
         {
+            var wrong = new WriterRefusal("The line height is a multiple such as 1.5x, or exact, minimum or leading and a number.", 1);
             string[] words = Words(fields[1]);
             if (words.Length == 1 && words[0].EndsWith('x') && TryPoints(words[0][..^1], 0.1f, 20, out float multiplier))
                 delta = delta with { LineSpacing = multiplier };
@@ -157,29 +170,32 @@ internal static partial class WriterFormattingDialog
                     _ => null,
                 };
                 if (rule is null)
-                    return null;
+                    return wrong;
                 delta = delta with { LineHeightRule = rule, LineHeight = height };
             }
             else
-                return null;
+                return wrong;
         }
+
         if (fields[2].Length > 0)
         {
             string[] values = fields[2].Split(',', StringSplitOptions.TrimEntries);
             if (values.Length != 3 || !TryIndent(values[0], out float? left) || !TryIndent(values[1], out float? right) || !TryIndent(values[2], out float? first))
-                return null;
+                return new("The indents are three numbers, such as 36, 0, 18. Each can be default instead.", 2);
             delta = delta with
             {
                 SetLeftIndent = true, LeftIndent = left, SetRightIndent = true, RightIndent = right,
                 SetFirstLineIndent = true, FirstLineIndent = first,
             };
         }
+
         if (fields[3].Length > 0)
         {
             if (!TryParagraphColor(fields[3], out BColor background))
-                return null;
+                return new("The background is # and six digits, such as #FFF2CC, or none.", 3);
             delta = delta with { Background = background };
         }
+
         if (fields[4].Length > 0)
         {
             ParagraphBorder? border = null;
@@ -188,32 +204,30 @@ internal static partial class WriterFormattingDialog
                 string[] words = Words(fields[4]);
                 if (words.Length != 2 || !TryPoints(words[0], 0.25f, 24, out float width) ||
                     !WriterCharacterFormatting.TryParseColor(words[1], out BColor color))
-                    return null;
+                    return new("The border is a width from 0.25 to 24 and a color, such as 1 #000000, or none.", 4);
                 border = new ParagraphBorder(CellBorders.All(new TableBorder(color, width)), new TableCellPadding(3, 3, 3, 3));
             }
             delta = delta with { SetBorder = true, Border = border };
         }
+
         if (fields[5].Length > 0)
-        {
-            int? heading = null;
-            if (!EqualsText(fields[5], "body"))
-            {
-                if (!TryInteger(fields[5], 1, 9, out int level))
-                    return null;
-                heading = level;
-            }
-            delta = delta with { SetHeadingLevel = true, HeadingLevel = heading };
-        }
-        return delta;
+            delta = delta with { SetHeadingLevel = true, HeadingLevel = TryInteger(fields[5], 1, 9, out int level) ? level : null };
+        return null;
     }
 
     private static void ShowTabStops(UiWindow owner, BSize viewport, UiRichEdit editor)
     {
         ParagraphTabStops? stops = editor.Document.ParagraphStyleAt(editor.Selection.Start).TabStops;
-        ShowParagraphForm(owner, viewport, editor, "Tab stops",
-            "Enter stops in points, separated by commas. Use none to clear.",
-            [("Try 72 left, 144 decimal dot, 216 right dash", stops is null ? "" : FormatTabs(stops))],
-            fields => ParseTabStops(fields[0]), prefill: true);
+        ShowForm(owner, viewport, editor, "Tab stops", "Each stop is a position in points and an alignment, and may have a leader. Commas go between them, and none clears them all.",
+            [new("Stops, such as 72 left, 144 decimal dot, 216 right dash", stops is null ? "" : FormatTabs(stops))],
+            (_, selection, fields) =>
+            {
+                if (ParseTabStops(fields[0]) is not { } delta)
+                    return new("That is not a list of stops. Check it against the example above it.", 0);
+                if (delta != default)
+                    editor.ApplyParagraphStyleRange(selection, delta, selection);
+                return null;
+            });
     }
 
     internal static ParagraphStyleDelta? ParseTabStops(string input)
@@ -246,26 +260,44 @@ internal static partial class WriterFormattingDialog
 
     private static void ShowListProperties(UiWindow owner, BSize viewport, UiRichEdit editor)
     {
-        RichTextDocument document = editor.Document;
-        RichTextPosition start = document.ParagraphStart(editor.Selection.Start);
-        ParagraphStyle style = document.ParagraphStyleAt(start);
-        ShowParagraphForm(owner, viewport, editor, "List properties",
-            "Enter the list action and optional level or hanging indent.",
-            [("Action (new, continue, restart, or remove)", "new"),
-             ("New list marker (decimal, upperRoman, lowerLetter, or bullet)", style.List?.Definition.LevelAt(style.List.Value.Level).Format.ToString() ?? "decimal"),
-             ("Level from 1 to 9 or blank", (style.List?.Level + 1)?.ToString(CultureInfo.InvariantCulture) ?? "1"),
-             ("Restart number or blank for 1", "1"),
-             ("Hanging indent in points or blank", "")],
-            fields => ParseList(document, start, style, fields));
+        RichTextPosition start = editor.Document.ParagraphStart(editor.Selection.Start);
+        ParagraphStyle style = editor.Document.ParagraphStyleAt(start);
+        ShowForm(owner, viewport, editor, "List properties", "",
+            [
+                WriterFormField.Choice("List", "new", ("new", "A new list"), ("continue", "Continue the list above"),
+                    ("restart", "Count from another number"), ("remove", "No list")),
+                WriterFormField.Choice("Markers of a new list", style.List?.Definition.LevelAt(style.List.Value.Level).Format.ToString() ?? "Decimal",
+                    [.. NumberFormats, ("Bullet", "•")]),
+                WriterFormField.Choice("Level", (style.List?.Level + 1)?.ToString(CultureInfo.InvariantCulture) ?? "1", [.. Levels]),
+                new("Number to count from", "1"),
+                new("Hanging indent in points, or empty to keep it", ""),
+            ],
+            (document, selection, fields) =>
+            {
+                if (ReadList(document, start, style, fields, out ParagraphStyleDelta delta) is { } refusal)
+                    return refusal;
+                RichTextRange target = delta.ListReference is { RestartAt: not null } ? RichTextRange.Caret(selection.Start) : selection;
+                editor.ApplyParagraphStyleRange(target, delta, selection);
+                return null;
+            });
     }
 
-    private static ParagraphStyleDelta? ParseList(RichTextDocument document, RichTextPosition start, ParagraphStyle style, string[] fields)
+    /// <summary>The ways to number something, each by the beginning of its count.</summary>
+    private static IEnumerable<(string Word, string Name)> NumberFormats =>
+    [
+        ("Decimal", "1, 2, 3"), ("UpperRoman", "I, II, III"), ("LowerRoman", "i, ii, iii"),
+        ("UpperLetter", "A, B, C"), ("LowerLetter", "a, b, c"),
+    ];
+
+    private static WriterRefusal? ReadList(RichTextDocument document, RichTextPosition start, ParagraphStyle style, string[] fields, out ParagraphStyleDelta delta)
     {
-        string action = fields[0].ToLowerInvariant();
+        delta = default;
+        string action = fields[0];
         if (action == "remove")
-            return ParagraphStyleDelta.WithListKind(ListKind.None);
-        if (action is not ("new" or "continue" or "restart"))
+        {
+            delta = ParagraphStyleDelta.WithListKind(ListKind.None);
             return null;
+        }
 
         ListReference? existing = style.List;
         if (action == "continue" && existing is null)
@@ -276,83 +308,39 @@ internal static partial class WriterFormattingDialog
                 position = document.ParagraphStart(document.PositionLeftOf(position));
                 existing = document.ParagraphStyleAt(position).List;
             }
-            if (existing is null)
-                return null;
-        }
-        int level = (existing?.Level ?? 0) + 1;
-        if (fields[2].Length > 0 && !TryInteger(fields[2], 1, ListDefinition.MaxLevels, out level))
-            return null;
 
+            if (existing is null)
+                return new("There is no list above this paragraph.", 0);
+        }
+
+        _ = TryInteger(fields[2], 1, ListDefinition.MaxLevels, out int level);
         int restart = 1;
         if (fields[3].Length > 0 && !TryInteger(fields[3], 1, 1_000_000, out restart))
-            return null;
+            return new("The number to count from is a whole one from 1 to 1000000.", 3);
+
+        float hanging = 0;
+        if (fields[4].Length > 0 && !TryPoints(fields[4], 0, 1584, out hanging))
+            return new("The hanging indent is a number from 0 to 1584.", 4);
 
         ListDefinition definition;
         if (action == "new" || existing is null)
         {
-            string formatName = fields[1].Length == 0 ? "Decimal" : fields[1];
-            if (!Enum.TryParse(formatName, ignoreCase: true, out ListNumberFormat format) || !Enum.IsDefined(format) || format == ListNumberFormat.None)
-                return null;
+            var format = Enum.Parse<ListNumberFormat>(fields[1], ignoreCase: true);
             definition = new ListDefinition(Enumerable.Range(0, ListDefinition.MaxLevels).Select(index =>
                 ListLevel.DecimalAt(index) with { Format = format, Template = format == ListNumberFormat.Bullet ? "•" : ListLevel.DecimalAt(index).Template,
-                    Start = action == "restart" ? restart : 1 }).ToArray());
+                    Start = index == level - 1 ? restart : 1 }).ToArray());
         }
         else
             definition = existing.Value.Definition;
 
-        float hanging = 0;
-        if (fields[4].Length > 0 && !TryPoints(fields[4], 0, 1584, out hanging))
-            return null;
-        return new ParagraphStyleDelta
+        delta = new ParagraphStyleDelta
         {
             SetListReference = true, ListReference = new ListReference(definition, level - 1, action == "restart" ? restart : null),
             IndentLevel = level != style.IndentLevel ? level : null,
             SetLeftIndent = fields[4].Length > 0, LeftIndent = 18 * level + hanging,
             SetFirstLineIndent = fields[4].Length > 0, FirstLineIndent = -hanging,
         };
-    }
-
-    private static void ShowParagraphForm(UiWindow owner, BSize viewport, UiRichEdit editor,
-        string title, string instructions, (string Label, string Hint)[] fields, Func<string[], ParagraphStyleDelta?> parse,
-        bool prefill = false)
-    {
-        var message = new StandardLabel { Text = instructions };
-        StandardDialog dialog = Create(title, 105 + fields.Length * 66);
-        RichTextDocument document = editor.Document;
-        RichTextRange selection = editor.Selection;
-        var rows = new List<UiElement> { message };
-        var inputs = new List<StandardEdit>();
-        foreach ((string label, string hint) in fields)
-        {
-            var input = new StandardEdit { Text = prefill ? hint : "", PlaceholderText = prefill ? "" : hint };
-            input.Submitted += (_, _) => Submit();
-            rows.Add(new StandardLabel { Text = label });
-            rows.Add(input);
-            inputs.Add(input);
-        }
-        dialog.AddChild(new StandardDialogFields(rows.ToArray(), [Button("Apply", Submit), Button("Cancel", () => dialog.Cancel())]));
-        Show(dialog, owner, viewport, inputs[0]);
-
-        void Submit()
-        {
-            if (!ReferenceEquals(document, editor.Document) || selection != editor.Selection)
-            {
-                message.Text = "The document or selection changed. Reopen this dialog.";
-                return;
-            }
-            if (parse(inputs.Select(input => input.Text.Trim()).ToArray()) is not { } delta)
-            {
-                message.Text = "Check the values against the examples above each field.";
-                return;
-            }
-            if (delta != default)
-            {
-                RichTextRange target = delta.ListReference is { RestartAt: not null }
-                    ? RichTextRange.Caret(selection.Start) : selection;
-                editor.ApplyParagraphStyleRange(target, delta, selection);
-            }
-            dialog.Accept();
-        }
+        return null;
     }
 
     private static bool TryPoints(string text, float minimum, float maximum, out float value) =>

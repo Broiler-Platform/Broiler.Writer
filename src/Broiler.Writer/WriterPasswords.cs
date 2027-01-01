@@ -1,14 +1,11 @@
 using System;
 using Broiler.Documents;
 using Broiler.Graphics.Geometry;
-using Broiler.Graphics.Text;
-using Broiler.UI;
 using Broiler.UI.Button.Standard;
 using Broiler.UI.Dialog;
 using Broiler.UI.Dialog.Standard;
 using Broiler.UI.Edit.Standard;
-using Broiler.UI.Label;
-using Broiler.UI.Label.Standard;
+using Broiler.UI.Window;
 
 namespace Broiler.Writer;
 
@@ -133,6 +130,7 @@ internal sealed class WriterPasswordPrompt : IDisposable
     private readonly Action<string> _submit;
     private readonly Action _cancel;
     private readonly StandardEdit _password;
+    private readonly WriterForm _form;
     private bool _answered;
 
     public WriterPasswordPrompt(string fileName, WriterPasswordReason reason, Action<string> submit, Action cancel)
@@ -143,32 +141,14 @@ internal sealed class WriterPasswordPrompt : IDisposable
         _submit = submit ?? throw new ArgumentNullException(nameof(submit));
         _cancel = cancel ?? throw new ArgumentNullException(nameof(cancel));
 
-        Dialog = new StandardDialog
-        {
-            Title = "Password for " + fileName,
-            PreferredSize = PreferredSize,
-            TitleFont = new BFontStyle("Segoe UI", 14, BFontWeight.SemiBold),
-        };
-
-        var message = new StandardLabel
-        {
-            Text = Describe(reason, fileName),
-            Font = new BFontStyle("Segoe UI", 13),
-            Wrapping = UiTextWrapping.Wrap,
-        };
-
-        _password = new StandardEdit
-        {
-            IsPassword = true,
-            PlaceholderText = reason == WriterPasswordReason.OwnerRequired ? "Owner password" : "Password",
-            Font = new BFontStyle("Segoe UI", 13),
-        };
-
+        Dialog = WriterDialogs.Create("Password for " + fileName);
+        _password = new StandardEdit { IsPassword = true };
         var open = new StandardButton { Text = "Open" };
         var cancelButton = new StandardButton { Text = "Cancel" };
         open.Clicked += (_, _) => Dialog.Accept();
         cancelButton.Clicked += (_, _) => Dialog.Cancel();
-        _password.Submitted += (_, _) => Dialog.Accept();
+        _form = new WriterForm("", Describe(reason, fileName),
+            [(reason == WriterPasswordReason.OwnerRequired ? "Owner password" : "Password", _password)], [open, cancelButton]);
 
         Dialog.ResultCompleted += (_, e) =>
         {
@@ -177,12 +157,10 @@ internal sealed class WriterPasswordPrompt : IDisposable
             else
                 Cancel();
         };
-
-        Dialog.AddChild(new PromptContent(message, _password, open, cancelButton));
     }
 
-    /// <summary>The size the dialog asks for.</summary>
-    public static BSize PreferredSize { get; } = new(460, 190);
+    /// <summary>Asks, in front of <paramref name="owner"/>.</summary>
+    public void Show(UiWindow owner, BSize viewport) => WriterDialogs.Show(Dialog, _form, owner, viewport, WriterDialogs.QuestionWidth);
 
     public string FileName { get; }
 
@@ -192,9 +170,6 @@ internal sealed class WriterPasswordPrompt : IDisposable
 
     /// <summary>The masked field, for a test that types into it as a user would.</summary>
     internal StandardEdit PasswordField => _password;
-
-    /// <summary>Puts the caret in the password field.</summary>
-    public void Focus() => _password.Session?.SetFocus(_password);
 
     /// <summary>Answers with <paramref name="password"/>. Only the first answer counts.</summary>
     public void Submit(string password)
@@ -244,55 +219,5 @@ internal sealed class WriterPasswordPrompt : IDisposable
             Dialog.Cancel();
 
         return true;
-    }
-
-    /// <summary>The message above, the field below it, and the buttons at the bottom right.</summary>
-    private sealed class PromptContent : UiElement
-    {
-        private const double FieldHeight = 30;
-        private const double ButtonHeight = 30;
-        private const double ButtonWidth = 88;
-        private const double Gap = 10;
-
-        private readonly StandardLabel _message;
-        private readonly StandardEdit _field;
-        private readonly StandardButton _open;
-        private readonly StandardButton _cancel;
-
-        public PromptContent(StandardLabel message, StandardEdit field, StandardButton open, StandardButton cancel)
-        {
-            _message = message;
-            _field = field;
-            _open = open;
-            _cancel = cancel;
-            AddChild(_message);
-            AddChild(_field);
-            AddChild(_open);
-            AddChild(_cancel);
-        }
-
-        protected override BSize MeasureCore(BSize availableSize)
-        {
-            _message.Measure(new BSize(availableSize.Width, MessageHeight(availableSize.Height)));
-            _field.Measure(new BSize(availableSize.Width, FieldHeight));
-            _open.Measure(new BSize(ButtonWidth, ButtonHeight));
-            _cancel.Measure(new BSize(ButtonWidth, ButtonHeight));
-            return availableSize;
-        }
-
-        protected override void ArrangeCore(BRect finalRect)
-        {
-            double messageHeight = MessageHeight(finalRect.Height);
-            _message.Arrange(new BRect(finalRect.Left, finalRect.Top, finalRect.Width, messageHeight));
-            _field.Arrange(new BRect(finalRect.Left, finalRect.Top + messageHeight + Gap, finalRect.Width, FieldHeight));
-
-            double buttonTop = finalRect.Top + Math.Max(0, finalRect.Height - ButtonHeight);
-            double cancelLeft = finalRect.Left + Math.Max(0, finalRect.Width - ButtonWidth);
-            _cancel.Arrange(new BRect(cancelLeft, buttonTop, ButtonWidth, ButtonHeight));
-            _open.Arrange(new BRect(Math.Max(finalRect.Left, cancelLeft - Gap - ButtonWidth), buttonTop, ButtonWidth, ButtonHeight));
-        }
-
-        private static double MessageHeight(double available) =>
-            Math.Max(0, available - FieldHeight - ButtonHeight - (2 * Gap));
     }
 }

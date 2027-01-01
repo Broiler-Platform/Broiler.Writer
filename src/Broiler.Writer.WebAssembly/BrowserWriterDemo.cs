@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -35,7 +35,6 @@ using Broiler.UI.FormatCodeView.Standard;
 using Broiler.UI.Label;
 using Broiler.UI.Label.Standard;
 using Broiler.UI.Menu;
-using Broiler.UI.Menu.Standard;
 using Broiler.UI.RichEdit;
 using Broiler.UI.RichEdit.Standard;
 using Broiler.UI.Standard;
@@ -44,7 +43,6 @@ using Broiler.UI.Splitter.Standard;
 using Broiler.UI.ToggleButton.Standard;
 using Broiler.UI.Toolbar;
 using Broiler.UI.Toolbar.Standard;
-using Broiler.UI.Tooltip.Standard;
 using Broiler.UI.Window.Standard;
 using Broiler.Graphics.RenderList;
 using Broiler.Graphics.Geometry;
@@ -87,11 +85,15 @@ internal sealed partial class BrowserWriterDemo : IDisposable
     private readonly StandardSplitter _formatCodesSplitter;
     private readonly WriterFormatCodesController _formatCodesController;
     private readonly WriterContent _content;
-    private readonly StandardMenu _menu;
+    private readonly WriterMenu _menu;
     private readonly StandardToolbar _toolbar;
-    private readonly StandardLabel _paneHeader;
-    private readonly StandardLabel _status;
-    private readonly StandardLabel _statusState;
+    private readonly WriterFormatCodesHeader _paneHeader;
+    private readonly WriterWorkspaceKeeper _workspace;
+    private readonly WriterSearchControls _searching;
+    private readonly WriterFontControls _fonts;
+    private readonly WriterTextCounter _textCounter = new();
+    private readonly WriterStatusBar _statusBar;
+    private readonly WriterTextFocus _textFocus;
     private string _documentName = UntitledDocumentName;
     private readonly BrowserDocumentState _documentState = new();
     private bool _isModified => _documentState.IsModified;
@@ -106,8 +108,7 @@ internal sealed partial class BrowserWriterDemo : IDisposable
     internal const int MaximumTextCharacters = 250000;
     private int _replacingDocument;
     private string? _problem;
-    private readonly StandardTooltip _tooltip;
-    private readonly StandardTooltipController _tooltips;
+    private readonly WriterTooltip _tooltip;
     private readonly WriterPictureEncoding _pictureEncoding = new();
     private readonly DocumentCodecCatalog _documentCatalog = new(new DocumentCodec[]
     {
@@ -120,20 +121,19 @@ internal sealed partial class BrowserWriterDemo : IDisposable
         BrowserPdfDocuments.CreateCodec(),
     });
     private readonly List<(UiMenuItem Item, RichEditCommand Command)> _richEditMenuItems = [];
-    private readonly List<(StandardButton Button, RichEditCommand Command)> _toolbarActionButtons = [];
-    private readonly List<(StandardToggleButton Button, RichEditCommand Command)> _toolbarToggleButtons = [];
-    private readonly List<(UiMenuItem Item, double Zoom)> _zoomMenuItems = [];
-    private StandardComboBox? _zoomCombo;
-    private double _zoom = WriterZoom.Default;
+    private readonly WriterToolbarButtons _toolbarButtons;
+    private WriterZoomControls? _zoomControls;
     private UiMenuItem? _fontMenuItem;
     private UiMenuItem? _formatCodesMenuItem;
-    private StandardButton? _fontToolbarButton;
     private string _currentDocumentName = "Untitled document";
     private bool _hasSavedName;
     private string _lastAction = "Ready";
     private long _sequence;
     private MouseButtons _buttons;
     private bool _disposed;
+
+    /// <summary>The size of the window that the dialogs are placed for.</summary>
+    private BSize _placedIn;
 
     internal BrowserWriterDemo(
         BrowserCanvasRenderer renderer,
@@ -177,6 +177,7 @@ internal sealed partial class BrowserWriterDemo : IDisposable
 #if BROILER_SHARED_PARAGRAPH_COMPOSITION
             UseSharedParagraphComposition = true,
 #endif
+            AccessibleName = WriterPageLayout.DocumentName,
             PreferredSize = new BSize(760, 520),
             PlaceholderText = "Start writing in Broiler Writer...",
             Font = new BFontStyle("Segoe UI", 17),
@@ -184,11 +185,22 @@ internal sealed partial class BrowserWriterDemo : IDisposable
             BorderColor = WriterPalette.EditorBorder,
             FocusRing = WriterPalette.Accent,
             HorizontalScrollPolicy = RichEditScrollPolicy.Auto,
+            PageSurround = WriterPalette.Canvas,
             PaddingX = 18,
             PaddingY = 16,
         };
         _pageEditor = WriterPageLayout.CreateEditor(_editor);
         _pageEditor.PictureSelectionChanged += (_, _) => RefreshUi();
+        _pageEditor.ZoomFollowed += (_, _) =>
+        {
+            // In the middle of a layout, so only what shows the zoom.
+            _zoomControls!.Refresh();
+            _statusBar!.Status = _statusBar.Status with
+            {
+                Zoom = WriterZoom.Describe(_pageEditor.Zoom),
+                Fit = _zoomControls.FitName,
+            };
+        };
         _formatCodesView = new StandardFormatCodeView
         {
             PreferredSize = new BSize(760, 160),
@@ -204,87 +216,86 @@ internal sealed partial class BrowserWriterDemo : IDisposable
             StructureCodeForeground = WriterPalette.FormatCodesStructure,
             EscapeForeground = WriterPalette.FormatCodesEscape,
             PendingForeground = WriterPalette.FormatCodesPending,
-            BorderColor = WriterPalette.EditorBorder,
+            BorderColor = WriterPalette.FormatCodesBorder,
             FocusRing = WriterPalette.Accent,
         };
         _formatCodesSplitter = new StandardSplitter
         {
             Orientation = UiSplitterOrientation.Horizontal,
-            Minimum = 0.35,
-            Maximum = 0.82,
-            Value = 0.68,
             PreferredSize = new BSize(760, WriterFormatCodesLayout.SplitterThickness),
-            Background = WriterPalette.FormatCodesSplitter,
+            Background = WriterPalette.Canvas,
             GripColor = WriterPalette.Muted,
             FocusRing = WriterPalette.Accent,
+            ToolTipText = "Drag to resize the Formatting Codes",
         };
+
+        _workspace = new WriterWorkspaceKeeper(new BrowserWriterSettings(), _session, _formatCodesSplitter,
+            () => _content?.SplitHeight ?? 0);
+
+        _searching = new WriterSearchControls(_session, _editor, _pageEditor, _formatCodesView, compactMode: false, () =>
+        {
+            if (_content is { IsFormatCodesVisible: false })
+                ToggleFormattingCodes();
+        }, () => _textFocus!.Return());
+
+        _toolbarButtons = new WriterToolbarButtons(compactMode: false, action =>
+        {
+            action();
+            RefreshUi();
+        }, RunRichEditCommand);
+
+        // Ctrl+Shift+P opens a private window in one browser and prints in another.
+        _fonts = new WriterFontControls(_session, _editor, _toolbarButtons.Extent, takesKeys: false, () => _textFocus!.Return(), done =>
+        {
+            _lastAction = done;
+            RefreshUi();
+        });
 
         _menu = CreateMenu();
         _toolbar = CreateToolbar();
         // The document's name is the page title now, where a browser expects to find it, so the
         // heading that used to repeat it inside the window is gone and the workspace starts
         // directly under the toolbar.
-        _paneHeader = new StandardLabel
-        {
-            Text = "Formatting Codes",
-            Font = new BFontStyle("Segoe UI", 12, BFontWeight.SemiBold),
-            Foreground = WriterPalette.Muted,
-        };
-        _status = new StandardLabel
-        {
-            Text = string.Empty,
-            Font = new BFontStyle("Segoe UI", 13),
-            Foreground = WriterPalette.Muted,
-            Trimming = UiTextTrimming.CharacterEllipsis,
-        };
-        _statusState = new StandardLabel
-        {
-            Text = string.Empty,
-            Font = new BFontStyle("Segoe UI", 13),
-            Foreground = WriterPalette.Muted,
-            Trimming = UiTextTrimming.CharacterEllipsis,
-        };
+        _paneHeader = new WriterFormatCodesHeader(compactMode: false, ToggleFormattingCodes);
+        _statusBar = new WriterStatusBar(_pageEditor.StatusNavigation, ToggleFormattingCodes);
 
         _rootWindow = new StandardWindow
         {
             Title = "Broiler Writer",
             Background = WriterPalette.Canvas,
             BorderColor = WriterPalette.WindowBorder,
-            ActiveBorderColor = WriterPalette.Accent,
+            ActiveBorderColor = WriterPalette.WindowBorder,
             BorderThickness = 1,
         };
         // Icon buttons say nothing about themselves, so resting on one has to name the command.
-        _tooltip = new StandardTooltip
-        {
-            Font = new BFontStyle("Segoe UI", 12),
-            Background = WriterPalette.MenuPopup,
-            Foreground = WriterPalette.Title,
-            BorderColor = WriterPalette.EditorBorder,
-        };
-        _tooltips = new StandardTooltipController(_tooltip);
+        _tooltip = new WriterTooltip(_session, BrowserInterop.ScheduleFrame, footer: () => _statusBar.Bounds);
+        _host.Overlay = _tooltip.Draw;
+        _session.InputDispatched += (_, input) => _tooltip.Track(input);
         _content = new WriterContent(
             _menu,
             _toolbar,
+            _zoomControls!,
+            _searching.Bar,
             _pageEditor,
             _formatCodesSplitter,
             _paneHeader,
             _formatCodesView,
-            _status,
-            _statusState);
+            _statusBar);
+        ShowFormattingCodes(_workspace.Current.ShowsFormattingCodes);
         _rootWindow.AddChild(_content);
-        _rootWindow.OpenOwnedWindow(_tooltip, new BRect(0, 0, 1, 1));
-        _tooltip.Deactivate();
 
-        SeedDocument();
-        UpdateWindowTitle();
         _formatCodesController = new WriterFormatCodesController(
             _editor, _formatCodesView, _session.Dispatcher);
         _session.AddRoot(_rootWindow);
+        _textFocus = new WriterTextFocus(_session, _menu, _formatCodesView, () => EditorSurface, FocusEditor,
+            _toolbar, _formatCodesSplitter, _paneHeader, _statusBar);
         FocusEditor();
 
         _editor.SelectionChanged += (_, _) => RefreshUi();
+        WriterFonts.FollowDocument(_editor);
         _editor.DocumentChanged += (_, _) =>
         {
+            WriterFonts.FollowDocument(_editor);
             MarkModified();
             RefreshUi();
         };
@@ -294,6 +305,7 @@ internal sealed partial class BrowserWriterDemo : IDisposable
                 _lastAction = FriendlyCommandName(e.Command);
             RefreshUi();
         };
+        WriterFormattingVoice.Attach(_session, _editor, _statusBar);
         _menu.ItemInvoked += (_, e) =>
         {
             WriterAdvancedCharacterFormatting.SyncInvokedItem(e.Item, _editor);
@@ -302,11 +314,8 @@ internal sealed partial class BrowserWriterDemo : IDisposable
         };
         _formatCodesController.StatusChanged += (_, _) => RefreshUi();
         _formatCodesView.ExitRequested += (_, _) => FocusEditor();
-        _formatCodesView.SearchRequested += (_, _) =>
-        {
-            _lastAction = "Formatting Codes search (Ctrl+F)";
-            RefreshUi();
-        };
+        _formatCodesController.ProjectionChanged += (_, _) => _searching.Search.CodesChanged();
+        _searching.Search.Changed += (_, _) => _statusBar.Status = BuildStatus();
         _formatCodesSplitter.ValueChanged += (_, _) =>
         {
             _content.Invalidate(UiInvalidationKind.Arrange | UiInvalidationKind.Render);
@@ -314,7 +323,8 @@ internal sealed partial class BrowserWriterDemo : IDisposable
             RefreshUi();
         };
 
-        RefreshUi();
+        // The same empty page as File, New. Drafts are offered beside it and replace it when asked to.
+        StartUntitled(RichTextDocument.FromPlainText(string.Empty), "Ready");
     }
 
     internal double ViewportWidth => _host.ViewportSize.Width;
@@ -338,9 +348,11 @@ internal sealed partial class BrowserWriterDemo : IDisposable
         _host.BeginFrame();
         // A tooltip counting out its delay needs frames to notice the clock, and an animation
         // frame is what a browser has instead of a timer. Only while one is waiting.
-        if (_tooltips.Tick() || _tooltips.IsWaiting)
+        _tooltip.Tick();
+        if (_tooltip.IsWaiting)
             BrowserInterop.ScheduleFrame();
 
+        WriterDialogs.Follow(_rootWindow, _host.ViewportSize, ref _placedIn);
         _session.RenderFrame();
         PublishFrameState();
         double elapsed = System.Diagnostics.Stopwatch.GetElapsedTime(frameStarted).TotalMilliseconds;
@@ -355,8 +367,6 @@ internal sealed partial class BrowserWriterDemo : IDisposable
                 Header(PointerDevice, timestampMilliseconds),
                 InputPoint.ClientDeviceIndependentPixels(x, y),
                 _buttons)));
-            if (_tooltips.PointerMoved(new BPoint(x, y)))
-                BrowserInterop.ScheduleFrame();
             UpdateCursor(x, y);
         });
 
@@ -364,12 +374,14 @@ internal sealed partial class BrowserWriterDemo : IDisposable
         _dispatcher.Post(() =>
         {
             _buttons = (MouseButtons)buttons;
-            _session.DispatchInput(UiInputEvent.FromMouseButton(new MouseButtonEvent(
+            var input = UiInputEvent.FromMouseButton(new MouseButtonEvent(
                 Header(PointerDevice, timestampMilliseconds),
                 InputPoint.ClientDeviceIndependentPixels(x, y),
                 _buttons,
                 MapButton(domButton),
-                down ? MouseButtonTransition.Down : MouseButtonTransition.Up)));
+                down ? MouseButtonTransition.Down : MouseButtonTransition.Up));
+            _session.DispatchInput(input);
+            _textFocus.ReturnAfter(input);
             UpdateCursor(x, y);
         });
 
@@ -384,9 +396,10 @@ internal sealed partial class BrowserWriterDemo : IDisposable
             WriterZoomStep wheelStep = horizontal
                 ? WriterZoomStep.None
                 : WriterZoom.StepForWheel(controlHeld, deltaNotches);
-            if (wheelStep != WriterZoomStep.None)
+            if (wheelStep != WriterZoomStep.None && !IsBusy)
             {
-                StepZoom(wheelStep);
+                _tooltip.Dismiss();
+                _zoomControls!.Step(wheelStep);
                 return;
             }
 
@@ -404,30 +417,45 @@ internal sealed partial class BrowserWriterDemo : IDisposable
         {
             var modifierState = (KeyboardModifierState)modifiers;
 
+            // These belong to the window, and a dialog or a menu in front of it keeps them from it. F6 used
+            // to take the focus out of the dialog, and Ctrl+S to save behind it.
+            bool isBusy = IsBusy;
+            _tooltip.Dismiss();
             WriterZoomStep zoomStep = WriterZoom.StepFor(keyName, nativeKeyCode, modifierState, down);
-            if (zoomStep != WriterZoomStep.None)
+            if (!isBusy && zoomStep != WriterZoomStep.None)
             {
-                StepZoom(zoomStep);
+                _zoomControls!.Step(zoomStep);
                 return;
             }
 
-            if (WriterFormatCodesShortcut.IsToggle(keyName, modifierState, down, repeat))
+            if (!isBusy && WriterFormatCodesShortcut.IsToggle(keyName, modifierState, down, repeat))
             {
                 ToggleFormattingCodes();
                 return;
             }
-            if (WriterFormatCodesShortcut.IsFocusCycle(keyName, modifierState, down, repeat))
+            if (!isBusy && WriterFormatCodesShortcut.IsFocusCycle(keyName, modifierState, down, repeat))
             {
                 CycleFormattingCodesFocus(WriterFormatCodesShortcut.IsReverseFocusCycle(modifierState));
                 return;
             }
 
             // App-level accelerators the RichEdit itself does not own: Ctrl+S saves, Ctrl+O opens.
-            if (down && !repeat && (modifierState & KeyboardModifierState.Control) != 0)
+            // With Alt held as well it is AltGr, which types a letter on these keys in Polish.
+            if (!isBusy && down && !repeat &&
+                (modifierState & (KeyboardModifierState.Control | KeyboardModifierState.Alt)) == KeyboardModifierState.Control)
             {
                 if (StringComparer.OrdinalIgnoreCase.Equals(keyName, "S")) { if ((modifierState & KeyboardModifierState.Shift) != 0) SaveDocumentAs(); else SaveDocument(); return; }
                 if (StringComparer.OrdinalIgnoreCase.Equals(keyName, "O")) { RequestOpenDocument(); return; }
                 if (StringComparer.OrdinalIgnoreCase.Equals(keyName, "N")) { NewDocument(); return; }
+                if (StringComparer.OrdinalIgnoreCase.Equals(keyName, "F"))
+                {
+                    if ((modifierState & KeyboardModifierState.Shift) != 0)
+                        _fonts.Open(_fonts.Family);
+                    else
+                        _searching.Open(replace: false);
+                    return;
+                }
+                if (StringComparer.OrdinalIgnoreCase.Equals(keyName, "H")) { _searching.Open(replace: true); return; }
             }
 
             var input = new KeyboardKeyEvent(
@@ -442,9 +470,19 @@ internal sealed partial class BrowserWriterDemo : IDisposable
                 WasDown: repeat,
                 Location: Enum.IsDefined((KeyboardKeyLocation)location) ? (KeyboardKeyLocation)location : KeyboardKeyLocation.Standard);
             var key = UiInputEvent.FromKeyboardKey(input);
+            if (!isBusy && _searching.HandleKey(key))
+                return;
+            if (_session.FocusedElement == EditorSurface && WriterToggles.MisreadKey(_editor, key) is { } toggle)
+            {
+                RunRichEditCommand(toggle);
+                return;
+            }
             if (_session.FocusedElement == _editor && WriterTables.HandleTab(_editor, key))
                 return;
-            _session.DispatchInput(key);
+            _textFocus.Note(key);
+            // The dispatch moves between a dialog's fields on a Tab that nothing else wants.
+            if (!_textFocus.HandleClosedMenuKey(key))
+                WriterWindowInput.Dispatch(_session, key);
         });
 
     internal void TextInput(string text, double timestampMilliseconds) =>
@@ -453,8 +491,9 @@ internal sealed partial class BrowserWriterDemo : IDisposable
             if (string.IsNullOrEmpty(text))
                 return;
 
-            _session.DispatchInput(UiInputEvent.FromTextInput(new TextInputEvent(
-                Header(TextDevice, timestampMilliseconds), text)));
+            var input = UiInputEvent.FromTextInput(new TextInputEvent(Header(TextDevice, timestampMilliseconds), text));
+            _textFocus.Note(input);
+            _session.DispatchInput(input);
         });
 
     internal void TextComposition(string text, int state, int selectionStart, int selectionLength, double timestampMilliseconds) =>
@@ -540,6 +579,7 @@ internal sealed partial class BrowserWriterDemo : IDisposable
 
         _disposed = true;
         CleanupPointer(0);
+        _searching.Dispose();
         _formatCodesController.Dispose();
         _session.Dispose();
         _host.Dispose();
@@ -547,18 +587,14 @@ internal sealed partial class BrowserWriterDemo : IDisposable
 
     // ---- Menu -------------------------------------------------------------------------------
 
-    private StandardMenu CreateMenu()
+    private WriterMenu CreateMenu()
     {
-        var dispatcher = new StandardCommandDispatcher();
+        var dispatcher = new WriterCommands();
         dispatcher.Add(new StandardCommand("file.new", NewDocument));
         dispatcher.Add(new StandardCommand("file.open", RequestOpenDocument));
         dispatcher.Add(new StandardCommand("file.save", SaveDocument));
         dispatcher.Add(new StandardCommand("file.save-as", SaveDocumentAs));
         dispatcher.Add(new StandardCommand("view.formatting-codes", ToggleFormattingCodes));
-        dispatcher.Add(new StandardCommand("view.zoom.in", () => StepZoom(WriterZoomStep.In)));
-        dispatcher.Add(new StandardCommand("view.zoom.out", () => StepZoom(WriterZoomStep.Out)));
-        dispatcher.Add(new StandardCommand("view.zoom.reset", () => StepZoom(WriterZoomStep.Reset)));
-        AddZoomLevelCommands(dispatcher);
         AddFormatCodeCommands(dispatcher);
         dispatcher.Add(new StandardCommand("format.text-color", () => ShowCharacterColor(RichEditCommand.SetForeground),
             () => _editor.GetCommandState(RichEditCommand.SetForeground).IsEnabled));
@@ -583,39 +619,56 @@ internal sealed partial class BrowserWriterDemo : IDisposable
         AddRichEditCommand(dispatcher, "paragraph.left", RichEditCommand.AlignLeft);
         AddRichEditCommand(dispatcher, "paragraph.center", RichEditCommand.AlignCenter);
         AddRichEditCommand(dispatcher, "paragraph.right", RichEditCommand.AlignRight);
+        AddRichEditCommand(dispatcher, "paragraph.justify", RichEditCommand.AlignJustify);
         AddRichEditCommand(dispatcher, "paragraph.bullets", RichEditCommand.BulletList);
         AddRichEditCommand(dispatcher, "paragraph.numbered", RichEditCommand.NumberedList);
         AddRichEditCommand(dispatcher, "paragraph.indent", RichEditCommand.Indent);
         AddRichEditCommand(dispatcher, "paragraph.outdent", RichEditCommand.Outdent);
 
+        // The menus name the keys that work in a browser. Ctrl+N never gets here, and the page leaves it the
+        // ones for printing, for its address line and for loading again, which align a paragraph elsewhere.
         var file = new UiMenuItem("file", "File") { AccessKey = 'F' };
         file.Children.Add(new UiMenuItem("new", "New document") { CommandName = "file.new", AccessKey = 'N' });
-        file.Children.Add(new UiMenuItem("open", "Open...") { CommandName = "file.open", AccessKey = 'O' });
-        file.Children.Add(new UiMenuItem("save", "Export download") { CommandName = "file.save", AccessKey = 'S' });
-        file.Children.Add(new UiMenuItem("save-as", "Export as...") { CommandName = "file.save-as", AccessKey = 'A' });
+        file.Children.Add(new UiMenuItem("open", "Open...") { CommandName = "file.open", AccessKey = 'O', Accelerator = WriterShortcuts.Open.Gesture });
+        file.Children.Add(new UiMenuItem("save-separator", "") { IsSeparator = true });
+        file.Children.Add(new UiMenuItem("save", "Export download") { CommandName = "file.save", AccessKey = 'S', Accelerator = WriterShortcuts.Save.Gesture });
+        file.Children.Add(new UiMenuItem("save-as", "Export as...") { CommandName = "file.save-as", AccessKey = 'A', Accelerator = WriterShortcuts.SaveAs.Gesture });
+
+        file.Children.Add(new UiMenuItem("page-separator", "") { IsSeparator = true });
+        file.Children.Add(new UiMenuItem("page-layout", "Page Layout...") { CommandName = "view.page-layout" });
+        var pageSetup = new UiMenuItem("page-setup", "Page setup") { AccessKey = 'U' };
+        WriterFormattingDialog.AddPageStructureCommands(dispatcher, pageSetup, _editor, () => _rootWindow,
+            () => _host.ViewportSize, _dispatcher.Post);
+        file.Children.Add(pageSetup);
 
         var edit = new UiMenuItem("edit", "Edit") { AccessKey = 'E' };
-        edit.Children.Add(RichEditItem("undo", "Undo", "edit.undo", RichEditCommand.Undo, 'U'));
-        edit.Children.Add(RichEditItem("redo", "Redo", "edit.redo", RichEditCommand.Redo, 'R'));
-        edit.Children.Add(RichEditItem("cut", "Cut", "edit.cut", RichEditCommand.Cut, 'T'));
-        edit.Children.Add(RichEditItem("copy", "Copy", "edit.copy", RichEditCommand.Copy, 'C'));
-        edit.Children.Add(RichEditItem("paste", "Paste", "edit.paste", RichEditCommand.Paste, 'P'));
-        edit.Children.Add(RichEditItem("select-all", "Select all", "edit.select-all", RichEditCommand.SelectAll, 'A'));
+        edit.Children.Add(RichEditItem("undo", "Undo", "edit.undo", RichEditCommand.Undo, 'U', accelerator: "Ctrl+Z"));
+        edit.Children.Add(RichEditItem("redo", "Redo", "edit.redo", RichEditCommand.Redo, 'R', accelerator: "Ctrl+Y"));
+        edit.Children.Add(new UiMenuItem("clipboard-separator", "") { IsSeparator = true });
+        edit.Children.Add(RichEditItem("cut", "Cut", "edit.cut", RichEditCommand.Cut, 'T', accelerator: "Ctrl+X"));
+        edit.Children.Add(RichEditItem("copy", "Copy", "edit.copy", RichEditCommand.Copy, 'C', accelerator: "Ctrl+C"));
+        edit.Children.Add(RichEditItem("paste", "Paste", "edit.paste", RichEditCommand.Paste, 'P', accelerator: "Ctrl+V"));
+        edit.Children.Add(new UiMenuItem("selection-separator", "") { IsSeparator = true });
+        edit.Children.Add(RichEditItem("select-all", "Select all", "edit.select-all", RichEditCommand.SelectAll, 'A', accelerator: "Ctrl+A"));
+        _searching.AddTo(dispatcher, edit, _dispatcher.Post);
 
         var format = new UiMenuItem("format", "Format") { AccessKey = 'O' };
         _fontMenuItem = new UiMenuItem("font", "Font...") { CommandName = "format.font", AccessKey = 'F' };
         format.Children.Add(_fontMenuItem);
-        format.Children.Add(RichEditItem("bold", "Bold", "format.bold", RichEditCommand.Bold, 'B', checkable: true));
-        format.Children.Add(RichEditItem("italic", "Italic", "format.italic", RichEditCommand.Italic, 'I', checkable: true));
-        format.Children.Add(RichEditItem("underline", "Underline", "format.underline", RichEditCommand.Underline, 'U', checkable: true));
+        format.Children.Add(new UiMenuItem("styles-separator", "") { IsSeparator = true });
+        format.Children.Add(RichEditItem("bold", "Bold", "format.bold", RichEditCommand.Bold, 'B', checkable: true, accelerator: "Ctrl+B"));
+        format.Children.Add(RichEditItem("italic", "Italic", "format.italic", RichEditCommand.Italic, 'I', checkable: true, accelerator: "Ctrl+I"));
+        format.Children.Add(RichEditItem("underline", "Underline", "format.underline", RichEditCommand.Underline, 'U', checkable: true, accelerator: "Ctrl+U"));
         format.Children.Add(RichEditItem("strike", "Strikethrough", "format.strike", RichEditCommand.Strikethrough, 'S', checkable: true));
         format.Children.Add(RichEditItem("all-caps", "All caps", "format.all-caps", RichEditCommand.AllCaps, 'A', checkable: true));
         format.Children.Add(RichEditItem("small-caps", "Small caps", "format.small-caps", RichEditCommand.SmallCaps, 'M', checkable: true));
+        WriterAdvancedCharacterFormatting.AddFormattingItems(dispatcher, format, _editor, RefreshAdvancedCharacterFormatting,
+            () => _dispatcher.Post(() => WriterFormattingDialog.ShowLanguage(_rootWindow, _host.ViewportSize, _editor, RefreshAdvancedCharacterFormatting)));
+        format.Children.Add(new UiMenuItem("color-separator", "") { IsSeparator = true });
         format.Children.Add(new UiMenuItem("text-color", "Text color...") { CommandName = "format.text-color" });
         format.Children.Add(new UiMenuItem("highlight", "Highlight...") { CommandName = "format.highlight" });
         format.Children.Add(new UiMenuItem("link", "Link...") { CommandName = "format.link" });
-        WriterAdvancedCharacterFormatting.AddFormattingItems(dispatcher, format, _editor, RefreshAdvancedCharacterFormatting,
-            () => _dispatcher.Post(() => WriterFormattingDialog.ShowLanguage(_rootWindow, _host.ViewportSize, _editor, RefreshAdvancedCharacterFormatting)));
+        format.Children.Add(new UiMenuItem("clear-separator", "") { IsSeparator = true });
         format.Children.Add(RichEditItem("clear", "Clear formatting", "format.clear", RichEditCommand.ClearFormatting, 'C'));
 
         var insertCode = new UiMenuItem("insert-code", "Insert Code") { AccessKey = 'D' };
@@ -625,10 +678,12 @@ internal sealed partial class BrowserWriterDemo : IDisposable
         insertCode.Children.Add(new UiMenuItem("code-strike", "Strikethrough") { CommandName = "formatcodes.insert.strike" });
         insertCode.Children.Add(new UiMenuItem("code-all-caps", "All caps") { CommandName = "formatcodes.insert.all-caps" });
         insertCode.Children.Add(new UiMenuItem("code-small-caps", "Small caps") { CommandName = "formatcodes.insert.small-caps" });
+        insertCode.Children.Add(new UiMenuItem("breaks-separator", "") { IsSeparator = true });
         insertCode.Children.Add(new UiMenuItem("code-tab", "Tab") { CommandName = "formatcodes.insert.tab" });
         insertCode.Children.Add(new UiMenuItem("code-line-break", "Soft line break") { CommandName = "formatcodes.insert.line-break" });
         insertCode.Children.Add(new UiMenuItem("code-paragraph-break", "Paragraph break") { CommandName = "formatcodes.insert.paragraph-break" });
         insertCode.Children.Add(new UiMenuItem("code-page-break", "Page break") { CommandName = "formatcodes.insert.page-break" });
+        format.Children.Add(new UiMenuItem("codes-separator", "") { IsSeparator = true });
         format.Children.Add(insertCode);
         format.Children.Add(new UiMenuItem("remove-code", "Remove selected code")
         {
@@ -640,54 +695,47 @@ internal sealed partial class BrowserWriterDemo : IDisposable
         paragraph.Children.Add(RichEditItem("center", "Align center", "paragraph.center", RichEditCommand.AlignCenter, 'C', checkable: true));
         paragraph.Children.Add(RichEditItem("right", "Align right", "paragraph.right", RichEditCommand.AlignRight, 'R', checkable: true));
         paragraph.Children.Add(RichEditItem("justify", "Justify", "paragraph.justify", RichEditCommand.AlignJustify, 'J', checkable: true));
+        paragraph.Children.Add(new UiMenuItem("lists-separator", "") { IsSeparator = true });
         paragraph.Children.Add(RichEditItem("bullets", "Bullets", "paragraph.bullets", RichEditCommand.BulletList, 'B', checkable: true));
         paragraph.Children.Add(RichEditItem("numbered", "Numbered", "paragraph.numbered", RichEditCommand.NumberedList, 'N', checkable: true));
+        paragraph.Children.Add(new UiMenuItem("indent-separator", "") { IsSeparator = true });
         paragraph.Children.Add(RichEditItem("indent", "Indent", "paragraph.indent", RichEditCommand.Indent, 'I'));
         paragraph.Children.Add(RichEditItem("outdent", "Outdent", "paragraph.outdent", RichEditCommand.Outdent, 'O'));
+        paragraph.Children.Add(new UiMenuItem("properties-separator", "") { IsSeparator = true });
         WriterFormattingDialog.AddParagraphCommands(dispatcher, paragraph, _editor, () => _rootWindow,
             () => _host.ViewportSize, _dispatcher.Post);
+        format.Children.Add(new UiMenuItem("paragraph-separator", "") { IsSeparator = true });
         format.Children.Add(paragraph);
 
         var view = new UiMenuItem("view", "View") { AccessKey = 'V' };
         _formatCodesMenuItem = new UiMenuItem("formatting-codes", "Formatting Codes")
         {
             CommandName = "view.formatting-codes",
+            Accelerator = "Ctrl+Shift+F3",
             AccessKey = 'F',
             IsCheckable = true,
             IsChecked = true,
         };
         view.Children.Add(_formatCodesMenuItem);
         WriterPageLayout.AddPaginationMenu(dispatcher, view, _pageEditor, RefreshUi);
-        view.Children.Add(new UiMenuItem("page-layout", "Page Layout...") { CommandName = "view.page-layout" });
-        WriterFormattingDialog.AddPageStructureCommands(dispatcher, view, _editor, () => _rootWindow,
-            () => _host.ViewportSize, _dispatcher.Post);
         dispatcher.Add(new StandardCommand("view.page-layout", () => _dispatcher.Post(() => WriterPageLayout.Show(
             _rootWindow, _host.ViewportSize, _editor, _editor.Font.FamilyName, BrowserInterop.SetRenderedPageText))));
         WriterAdvancedCharacterFormatting.AddViewItem(dispatcher, view, _editor, RefreshUi);
-        view.Children.Add(new UiMenuItem("zoom-in", "Zoom in") { CommandName = "view.zoom.in", AccessKey = 'I' });
-        view.Children.Add(new UiMenuItem("zoom-out", "Zoom out") { CommandName = "view.zoom.out", AccessKey = 'O' });
-        view.Children.Add(new UiMenuItem("zoom-reset", "Actual size") { CommandName = "view.zoom.reset", AccessKey = 'A' });
-        view.Children.Add(CreateZoomMenu());
+        view.Children.Add(new UiMenuItem("zoom-separator", "") { IsSeparator = true });
+        _zoomControls = new WriterZoomControls(_pageEditor, dispatcher, said =>
+        {
+            _lastAction = said;
+            RefreshUi();
+        });
+        _zoomControls.AddTo(view);
 
         var help = new UiMenuItem("help", "Help") { AccessKey = 'H' };
+        help.Children.Add(new UiMenuItem("sample", "Open sample document") { CommandName = "help.sample", AccessKey = 'S' });
+        dispatcher.Add(new StandardCommand("help.sample", OpenSampleDocument));
+        help.Children.Add(new UiMenuItem("about-separator", "") { IsSeparator = true });
         help.Children.Add(new UiMenuItem("about", "About Broiler Writer") { CommandName = "help.about", AccessKey = 'A' });
         dispatcher.Add(new StandardCommand("help.about", ShowAbout));
 
-        var menu = new StandardMenu
-        {
-            PresentationMode = UiMenuPresentationMode.MenuBar,
-            PreferredSize = new BSize(360, 30),
-            MenuBarHeight = 30,
-            ItemHeight = 28,
-            PopupWidth = 210,
-            Font = new BFontStyle("Segoe UI", 14),
-            Background = WriterPalette.MenuSurface,
-            PopupBackground = WriterPalette.MenuPopup,
-            Foreground = WriterPalette.Title,
-            BorderColor = WriterPalette.EditorBorder,
-            SelectedBackground = WriterPalette.MenuSelected,
-            CommandDispatcher = dispatcher,
-        };
         var office = new UiMenuItem("office", "Office") { AccessKey = 'I' };
         foreach (var (id, label) in new[] { ("home", "Back to Office"), ("recovery", "Recovery…"), ("information", "Document information…"), ("save-file", "Save to file…") }) {
             string action = id;
@@ -699,107 +747,10 @@ internal sealed partial class BrowserWriterDemo : IDisposable
             () => _host.ViewportSize, action => _dispatcher.Post(action));
         var graphics = WriterFormattingDialog.CreateGraphicsMenu(dispatcher, _editor, () => _rootWindow,
             () => _host.ViewportSize, action => _dispatcher.Post(action));
-        menu.SetItems([file, edit, format, view, table, graphics, office, help]);
-        return menu;
+        return new WriterMenu(dispatcher, [file, edit, format, view, table, graphics, office, help], compactMode: false);
     }
 
-    /// <summary>
-    /// One command per level on the ladder, named after the percentage it
-    /// selects, so the menu and the toolbar reach the zoom the same way the
-    /// desktop head does.
-    /// </summary>
-    private void AddZoomLevelCommands(StandardCommandDispatcher dispatcher)
-    {
-        foreach (double level in WriterZoom.Levels)
-        {
-            double zoom = level;
-            dispatcher.Add(new StandardCommand(ZoomCommandName(zoom), () => ApplyZoom(zoom)));
-        }
-    }
-
-    private static string ZoomCommandName(double zoom) =>
-        "view.zoom." + Math.Round(zoom * 100).ToString("0", CultureInfo.InvariantCulture);
-
-    /// <summary>The ladder as a checkable submenu, which is also where the current level is stated.</summary>
-    private UiMenuItem CreateZoomMenu()
-    {
-        var zoom = new UiMenuItem("zoom", "Zoom") { AccessKey = 'Z' };
-        foreach (double level in WriterZoom.Levels)
-        {
-            var item = new UiMenuItem(
-                "zoom-" + Math.Round(level * 100).ToString("0", CultureInfo.InvariantCulture),
-                WriterZoom.Describe(level))
-            {
-                CommandName = ZoomCommandName(level),
-                IsCheckable = true,
-                IsChecked = WriterZoom.Same(level, _zoom),
-            };
-            _zoomMenuItems.Add((item, level));
-            zoom.Children.Add(item);
-        }
-
-        return zoom;
-    }
-
-    /// <summary>The toolbar's zoom picker: it shows the level and drops down the whole ladder.</summary>
-    private StandardComboBox CreateZoomCombo()
-    {
-        var combo = new StandardComboBox
-        {
-            PreferredSize = new BSize(74, 30),
-            MaxDropDownItems = WriterZoom.Levels.Count,
-            ItemHeight = 26,
-            Font = new BFontStyle("Segoe UI", 13),
-            Background = WriterPalette.ToolbarButton,
-            Foreground = WriterPalette.Title,
-            BorderColor = WriterPalette.ToolbarButtonBorder,
-            PopupBackground = WriterPalette.MenuPopup,
-            SelectedBackground = WriterPalette.MenuSelected,
-            FocusRing = WriterPalette.Accent,
-            CornerRadius = 5,
-        };
-
-        var items = new List<UiComboBoxItem>(WriterZoom.Levels.Count);
-        foreach (double level in WriterZoom.Levels)
-            items.Add(new UiComboBoxItem(ZoomCommandName(level), WriterZoom.Describe(level)));
-        combo.SetItems(items);
-        combo.SelectIndex(Math.Max(0, WriterZoom.IndexOf(_zoom)));
-
-        // Only a choice that differs is acted on: RefreshUi drives the selection
-        // back from the zoom, and answering that would report a zoom the user
-        // never asked for.
-        combo.SelectionChanged += (_, e) =>
-        {
-            if ((uint)e.NewIndex >= (uint)WriterZoom.Levels.Count)
-                return;
-
-            double level = WriterZoom.Levels[e.NewIndex];
-            if (!WriterZoom.Same(level, _zoom))
-                ApplyZoom(level);
-        };
-        return combo;
-    }
-
-    /// <summary>
-    /// Reads the document at <paramref name="zoom"/>. The editor is where the
-    /// number lives; the menu, the picker and the status line are told from here.
-    /// </summary>
-    private void ApplyZoom(double zoom)
-    {
-        double resolved = WriterZoom.Normalize(zoom);
-        bool changed = !WriterZoom.Same(resolved, _zoom);
-        _zoom = resolved;
-        _editor.Zoom = resolved;
-        _pageEditor.SetZoom(resolved);
-        _lastAction = changed
-            ? "Zoom " + WriterZoom.Describe(resolved)
-            : "Zoom already " + WriterZoom.Describe(resolved);
-        RefreshUi();
-    }
-
-    private void StepZoom(WriterZoomStep step) => ApplyZoom(WriterZoom.Apply(_zoom, step));
-
-    private void AddFormatCodeCommands(StandardCommandDispatcher dispatcher)
+    private void AddFormatCodeCommands(WriterCommands dispatcher)
     {
         dispatcher.Add(new StandardCommand("formatcodes.insert.bold", () => RunFormatCodePalette(FormatCodePaletteEntry.Bold)));
         dispatcher.Add(new StandardCommand("formatcodes.insert.italic", () => RunFormatCodePalette(FormatCodePaletteEntry.Italic)));
@@ -811,7 +762,8 @@ internal sealed partial class BrowserWriterDemo : IDisposable
         dispatcher.Add(new StandardCommand("formatcodes.insert.line-break", () => RunFormatCodePalette(FormatCodePaletteEntry.LineBreak)));
         dispatcher.Add(new StandardCommand("formatcodes.insert.paragraph-break", () => RunFormatCodePalette(FormatCodePaletteEntry.ParagraphBreak)));
         dispatcher.Add(new StandardCommand("formatcodes.insert.page-break", () => RunFormatCodePalette(FormatCodePaletteEntry.PageBreakBefore)));
-        dispatcher.Add(new StandardCommand("formatcodes.remove-code", RemoveCurrentFormatCode));
+        dispatcher.Add(new StandardCommand("formatcodes.remove-code", RemoveCurrentFormatCode,
+            () => _content.IsFormatCodesVisible && _formatCodesController.FindRemovable(_formatCodesView) is not null));
     }
 
     private void RunFormatCodePalette(FormatCodePaletteEntry entry)
@@ -823,18 +775,13 @@ internal sealed partial class BrowserWriterDemo : IDisposable
 
     private void RemoveCurrentFormatCode()
     {
-        if (_formatCodesView.CurrentToken is FormatCodeToken token)
+        if (_formatCodesController.FindRemovable(_formatCodesView) is { } token)
             _formatCodesController.RemoveTokenFormatting(token);
         _lastAction = _formatCodesController.Status;
         RefreshUi();
     }
 
     // ---- Toolbar ----------------------------------------------------------------------------
-
-    /// <summary>The side of an icon button, and of the icon inside it.</summary>
-    private const double IconButtonExtent = 30;
-
-    private const double IconExtent = 16;
 
     private StandardToolbar CreateToolbar()
     {
@@ -861,38 +808,34 @@ internal sealed partial class BrowserWriterDemo : IDisposable
             Font = new BFontStyle("Segoe UI", 15),
         };
 
-        StandardButton newButton = ToolbarAction("New", "New document (Ctrl+N)", NewDocument, WriterIcons.NewDocument);
-        StandardButton openButton = ToolbarAction("Open", "Open... (Ctrl+O)", RequestOpenDocument, WriterIcons.OpenDocument);
-        StandardButton saveButton = ToolbarAction("Export", "Export download (Ctrl+S)", SaveDocument, WriterIcons.Save);
-        StandardButton saveAsButton = ToolbarAction("Export as", "Export as (Ctrl+Shift+S)", SaveDocumentAs, WriterIcons.SaveAs);
-        StandardButton undoButton = ToolbarCommand("Undo", "Undo (Ctrl+Z)", RichEditCommand.Undo, WriterIcons.Undo);
-        StandardButton redoButton = ToolbarCommand("Redo", "Redo (Ctrl+Y)", RichEditCommand.Redo, WriterIcons.Redo);
+        // No key for New here, nor for the alignments below: Ctrl+N opens a window of the browser's,
+        // Ctrl+L goes to its address bar, and Ctrl+R loads the page again.
+        StandardButton newButton = _toolbarButtons.Action("New", "New document", NewDocument, WriterIcons.NewDocument);
+        StandardButton openButton = _toolbarButtons.Action("Open", "Open... (Ctrl+O)", RequestOpenDocument, WriterIcons.OpenDocument);
+        StandardButton saveButton = _toolbarButtons.Action("Export", "Export download (Ctrl+S)", SaveDocument, WriterIcons.Save);
+        StandardButton saveAsButton = _toolbarButtons.Action("Export as", "Export as (Ctrl+Shift+S)", SaveDocumentAs, WriterIcons.SaveAs);
+        StandardButton undoButton = _toolbarButtons.Command("Undo", "Undo (Ctrl+Z)", RichEditCommand.Undo, WriterIcons.Undo);
+        StandardButton redoButton = _toolbarButtons.Command("Redo", "Redo (Ctrl+Y)", RichEditCommand.Redo, WriterIcons.Redo);
 
-        // Font and the zoom level keep their words: a typeface name and a percentage are values,
-        // not commands, and no picture states either of them. B, I, U and S stay letters for the
-        // same reason in reverse - a letterform is the one icon a font draws better than geometry.
-        StandardButton fontButton = ToolbarText("Font...", "Font...", 62, ShowFontDialog);
-        _fontToolbarButton = fontButton;
-        StandardToggleButton boldButton = ToolbarToggle("B", "Bold (Ctrl+B)", RichEditCommand.Bold, BFontWeight.Bold);
-        StandardToggleButton italicButton = ToolbarToggle("I", "Italic (Ctrl+I)", RichEditCommand.Italic, BFontWeight.Normal, BFontSlant.Italic);
-        StandardToggleButton underlineButton = ToolbarToggle("U", "Underline (Ctrl+U)", RichEditCommand.Underline, BFontWeight.Normal);
-        StandardToggleButton strikeButton = ToolbarToggle("S", "Strikethrough", RichEditCommand.Strikethrough, BFontWeight.Normal);
-        StandardButton clearButton = ToolbarCommand("Clear", "Clear formatting", RichEditCommand.ClearFormatting, WriterIcons.ClearFormatting);
-        StandardToggleButton leftButton = ToolbarToggle("Left", "Align left (Ctrl+L)", RichEditCommand.AlignLeft, BFontWeight.Normal, icon: WriterIcons.AlignLeft);
-        StandardToggleButton centerButton = ToolbarToggle("Center", "Align center (Ctrl+E)", RichEditCommand.AlignCenter, BFontWeight.Normal, icon: WriterIcons.AlignCenter);
-        StandardToggleButton rightButton = ToolbarToggle("Right", "Align right (Ctrl+R)", RichEditCommand.AlignRight, BFontWeight.Normal, icon: WriterIcons.AlignRight);
-        StandardToggleButton bulletsButton = ToolbarToggle("Bullets", "Bullet list", RichEditCommand.BulletList, BFontWeight.Normal, icon: WriterIcons.BulletList);
-        StandardToggleButton numberedButton = ToolbarToggle("Numbered", "Numbered list", RichEditCommand.NumberedList, BFontWeight.Normal, icon: WriterIcons.NumberedList);
-        StandardButton indentButton = ToolbarCommand("Indent", "Indent", RichEditCommand.Indent, WriterIcons.Indent);
-        StandardButton outdentButton = ToolbarCommand("Outdent", "Outdent", RichEditCommand.Outdent, WriterIcons.Outdent);
+        // B, I, U and S stay letters. A letterform is the one icon a font draws better than geometry.
+        StandardToggleButton boldButton = _toolbarButtons.Toggle("B", "Bold (Ctrl+B)", RichEditCommand.Bold, WriterIcons.Letter("B", BFontWeight.Bold));
+        StandardToggleButton italicButton = _toolbarButtons.Toggle("I", "Italic (Ctrl+I)", RichEditCommand.Italic, WriterIcons.Letter("I", slant: BFontSlant.Italic));
+        StandardToggleButton underlineButton = _toolbarButtons.Toggle("U", "Underline (Ctrl+U)", RichEditCommand.Underline, WriterIcons.Letter("U", isUnderlined: true));
+        StandardToggleButton strikeButton = _toolbarButtons.Toggle("S", "Strikethrough", RichEditCommand.Strikethrough, WriterIcons.Letter("S", isStruck: true));
+        StandardButton clearButton = _toolbarButtons.Command("Clear", "Clear formatting", RichEditCommand.ClearFormatting, WriterIcons.ClearFormatting);
+        StandardToggleButton leftButton = _toolbarButtons.Toggle("Left", "Align left", RichEditCommand.AlignLeft, WriterIcons.AlignLeft);
+        StandardToggleButton centerButton = _toolbarButtons.Toggle("Center", "Align center", RichEditCommand.AlignCenter, WriterIcons.AlignCenter);
+        StandardToggleButton rightButton = _toolbarButtons.Toggle("Right", "Align right", RichEditCommand.AlignRight, WriterIcons.AlignRight);
+        StandardToggleButton bulletsButton = _toolbarButtons.Toggle("Bullets", "Bullet list", RichEditCommand.BulletList, WriterIcons.BulletList);
+        StandardToggleButton numberedButton = _toolbarButtons.Toggle("Numbered", "Numbered list", RichEditCommand.NumberedList, WriterIcons.NumberedList);
+        StandardButton indentButton = _toolbarButtons.Command("Indent", "Indent", RichEditCommand.Indent, WriterIcons.Indent);
+        StandardButton outdentButton = _toolbarButtons.Command("Outdent", "Outdent", RichEditCommand.Outdent, WriterIcons.Outdent);
 
         // Ahead of the formatting groups rather than after them: this toolbar is
         // already wider than the window it opens in, and a control at the end is
         // one the user never sees.
-        StandardButton zoomOutButton = ToolbarText("-", "Zoom out (Ctrl+minus)", IconButtonExtent, () => StepZoom(WriterZoomStep.Out));
-        StandardButton zoomInButton = ToolbarText("+", "Zoom in (Ctrl+plus)", IconButtonExtent, () => StepZoom(WriterZoomStep.In));
-        StandardComboBox zoomCombo = CreateZoomCombo();
-        _zoomCombo = zoomCombo;
+        StandardButton zoomOutButton = _toolbarButtons.Action("-", "Zoom out (Ctrl+minus)", () => _zoomControls!.Step(WriterZoomStep.Out), WriterIcons.ZoomOut);
+        StandardButton zoomInButton = _toolbarButtons.Action("+", "Zoom in (Ctrl+plus)", () => _zoomControls!.Step(WriterZoomStep.In), WriterIcons.ZoomIn);
 
         toolbar.AddChild(newButton);
         toolbar.AddChild(openButton);
@@ -900,10 +843,8 @@ internal sealed partial class BrowserWriterDemo : IDisposable
         toolbar.AddChild(saveAsButton);
         toolbar.AddChild(undoButton);
         toolbar.AddChild(redoButton);
-        toolbar.AddChild(zoomOutButton);
-        toolbar.AddChild(zoomCombo);
-        toolbar.AddChild(zoomInButton);
-        toolbar.AddChild(fontButton);
+        _zoomControls!.AddTo(toolbar, zoomOutButton, zoomInButton, compactMode: false);
+        _fonts.AddTo(toolbar);
         toolbar.AddChild(boldButton);
         toolbar.AddChild(italicButton);
         toolbar.AddChild(underlineButton);
@@ -919,8 +860,6 @@ internal sealed partial class BrowserWriterDemo : IDisposable
 
         // File | history | zoom | character | paragraph | lists | indent, all gaps and no rules.
         toolbar.SetBreakBefore(undoButton, UiToolbarBreak.Gap);
-        toolbar.SetBreakBefore(zoomOutButton, UiToolbarBreak.Gap);
-        toolbar.SetBreakBefore(fontButton, UiToolbarBreak.Gap);
         toolbar.SetBreakBefore(leftButton, UiToolbarBreak.Gap);
         toolbar.SetBreakBefore(bulletsButton, UiToolbarBreak.Gap);
         toolbar.SetBreakBefore(indentButton, UiToolbarBreak.Gap);
@@ -928,116 +867,20 @@ internal sealed partial class BrowserWriterDemo : IDisposable
         return toolbar;
     }
 
-    /// <summary>An icon button that runs an application action.</summary>
-    private StandardButton ToolbarAction(
-        string text,
-        string tip,
-        Action action,
-        Action<BRenderList, BRect, BColor> icon)
-    {
-        StandardButton button = CreateToolbarButton(text, tip, IconButtonExtent, icon);
-        button.Clicked += (_, _) =>
-        {
-            action();
-            RefreshUi();
-        };
-        return button;
-    }
+    /// <summary>Whether a dialog or a menu is in front of the document, which then has the keys and the mouse for itself.</summary>
+    private bool IsBusy => _session.ModalElement is not null || _menu.IsOpen || _pageEditor.IsContextMenuOpen;
 
-    /// <summary>A button that keeps its caption, for the values no picture states.</summary>
-    private StandardButton ToolbarText(string text, string tip, double width, Action action)
-    {
-        StandardButton button = CreateToolbarButton(text, tip, width, icon: null);
-        button.Clicked += (_, _) =>
-        {
-            action();
-            RefreshUi();
-        };
-        return button;
-    }
+    private void AddRichEditCommand(WriterCommands dispatcher, string name, RichEditCommand command) =>
+        dispatcher.Add(new StandardCommand(name, () => RunRichEditCommand(command), () => WriterClipboard.CanRun(_editor, command, _host)));
 
-    private StandardButton ToolbarCommand(
-        string text,
-        string tip,
-        RichEditCommand command,
-        Action<BRenderList, BRect, BColor> icon)
-    {
-        StandardButton button = CreateToolbarButton(text, tip, IconButtonExtent, icon);
-        button.Clicked += (_, _) => RunRichEditCommand(command);
-        _toolbarActionButtons.Add((button, command));
-        return button;
-    }
-
-    private StandardToggleButton ToolbarToggle(
-        string text,
-        string tip,
-        RichEditCommand command,
-        BFontWeight weight,
-        BFontSlant slant = BFontSlant.Normal,
-        Action<BRenderList, BRect, BColor>? icon = null)
-    {
-        var button = new StandardToggleButton
-        {
-            Text = text,
-            ToolTipText = tip,
-            PreferredSize = new BSize(IconButtonExtent, IconButtonExtent),
-            Font = new BFontStyle("Segoe UI", 13, weight, slant),
-            PaddingX = 7,
-            PaddingY = 5,
-            IconPainter = icon,
-            IconExtent = IconExtent,
-            Background = WriterPalette.ToolbarButton,
-            CheckedBackground = WriterPalette.ToolbarButtonActive,
-            IndeterminateBackground = WriterPalette.ToolbarButtonActive,
-            Foreground = WriterPalette.Title,
-            BorderColor = WriterPalette.ToolbarButtonBorder,
-            DisabledForeground = WriterPalette.Muted,
-            HoverBackground = WriterPalette.ToolbarButtonHover,
-            PressedBackground = WriterPalette.ToolbarButtonPressed,
-            FocusRing = WriterPalette.Accent,
-            CornerRadius = 5,
-        };
-        button.Clicked += (_, _) => RunRichEditCommand(command);
-        _toolbarToggleButtons.Add((button, command));
-        return button;
-    }
-
-    private static StandardButton CreateToolbarButton(
-        string text,
-        string tip,
-        double width,
-        Action<BRenderList, BRect, BColor>? icon) =>
-        new()
-        {
-            // The caption stays set even when an icon is what gets drawn: it is the name the
-            // button reports to a screen reader, and the name the overflow drop-down finds it by.
-            Text = text,
-            ToolTipText = tip,
-            PreferredSize = new BSize(width, IconButtonExtent),
-            Font = new BFontStyle("Segoe UI", 13),
-            PaddingX = 7,
-            PaddingY = 5,
-            IconPainter = icon,
-            IconExtent = IconExtent,
-            Background = WriterPalette.ToolbarButton,
-            Foreground = WriterPalette.Title,
-            BorderColor = WriterPalette.ToolbarButtonBorder,
-            DisabledForeground = WriterPalette.Muted,
-            SecondaryHoverBackground = WriterPalette.ToolbarButtonHover,
-            SecondaryPressedBackground = WriterPalette.ToolbarButtonPressed,
-            FocusRing = WriterPalette.Accent,
-            CornerRadius = 5,
-        };
-
-    private void AddRichEditCommand(StandardCommandDispatcher dispatcher, string name, RichEditCommand command) =>
-        dispatcher.Add(new StandardCommand(name, () => RunRichEditCommand(command), () => _editor.GetCommandState(command).IsEnabled));
-
-    private UiMenuItem RichEditItem(string id, string text, string commandName, RichEditCommand command, char accessKey, bool checkable = false)
+    private UiMenuItem RichEditItem(string id, string text, string commandName, RichEditCommand command, char accessKey,
+        bool checkable = false, string? accelerator = null)
     {
         var item = new UiMenuItem(id, text)
         {
             CommandName = commandName,
             AccessKey = accessKey,
+            Accelerator = accelerator,
             IsCheckable = checkable,
         };
         _richEditMenuItems.Add((item, command));
@@ -1046,7 +889,9 @@ internal sealed partial class BrowserWriterDemo : IDisposable
 
     private void RunRichEditCommand(RichEditCommand command)
     {
-        bool ran = WriterCapitalization.Execute(_editor, command);
+        bool ran = WriterToggles.Execute(_editor, command);
+        if (ran && command is (RichEditCommand.AllCaps or RichEditCommand.SmallCaps))
+            WriterFormattingVoice.Say(command, _session, _editor, _statusBar);
         _lastAction = ran ? FriendlyCommandName(command) : FriendlyCommandName(command) + " unavailable";
         FocusEditor();
         RefreshUi();
@@ -1067,12 +912,32 @@ internal sealed partial class BrowserWriterDemo : IDisposable
 
     private void NewDocumentCore()
     {
-        _currentDocumentName = "Untitled document";
+        StartUntitled(RichTextDocument.FromPlainText(string.Empty), "New document");
+        ReportOperation("New", "New document");
+    }
+
+    private void OpenSampleDocument() => ConfirmDocumentChange(() =>
+    {
+        StartUntitled(WriterSampleDocument.Create(inBrowser: true), "Sample document");
+        ReportOperation("New", "Sample document");
+    });
+
+    /// <summary>
+    /// Puts a document without a file in the editor, with the caret at its start. Nothing in it is the
+    /// user's yet, so nothing in it is unsaved.
+    /// </summary>
+    private void StartUntitled(RichTextDocument document, string action)
+    {
+        _currentDocumentName = UntitledDocumentName;
         _hasSavedName = false;
         _resources = DocumentConversionContext.Empty;
-        ReplaceDocument(() => _editor.SetPlainText(string.Empty));
+        ReplaceDocument(() =>
+        {
+            _editor.Document = document;
+            _editor.Selection = RichTextRange.Caret(RichTextDocument.Start);
+        });
         SetDocumentName(UntitledDocumentName, modified: false);
-        ReportOperation("New", "New document");
+        _lastAction = action;
         FocusEditor();
         RefreshUi();
     }
@@ -1337,20 +1202,19 @@ internal sealed partial class BrowserWriterDemo : IDisposable
         {
             CanClose = false,
             PreferredSize = FontDialogPreferredSize,
-            SelectedFont = CurrentEditorFont(),
-            Underline = _editor.GetCommandState(RichEditCommand.Underline).IsToggled,
-            Strikethrough = _editor.GetCommandState(RichEditCommand.Strikethrough).IsToggled,
             SampleText = "Broiler Writer font preview",
-            TitleFont = new BFontStyle("Segoe UI", 14, BFontWeight.SemiBold),
-            LabelFont = new BFontStyle("Segoe UI", 13),
         };
+        WriterFonts.Show(dialog, _editor);
         dialog.ResultCompleted += (_, e) =>
         {
             if (e.Result.Kind == UiDialogResultKind.Accepted)
                 ApplySelectedFont(dialog.SelectedFont, dialog.Underline, dialog.Strikethrough);
         };
 
-        dialog.ShowFontModal(_rootWindow, GetFontDialogPlacement());
+        WriterAccessibleNames.Apply(dialog);
+        WriterDialogs.Style(dialog);
+        dialog.ShowFontModal(_rootWindow, WriterDialogs.Place(dialog, _host.ViewportSize));
+        WriterDialogs.Begin(dialog);
         _lastAction = "Font dialog";
         RefreshUi();
     }
@@ -1383,32 +1247,6 @@ internal sealed partial class BrowserWriterDemo : IDisposable
             return false;
 
         return _editor.ExecuteCommand(command);
-    }
-
-    private BFontStyle CurrentEditorFont()
-    {
-        InlineStyle style = _editor.CaretInlineStyle;
-        return _editor.Font with
-        {
-            FamilyName = string.IsNullOrWhiteSpace(style.FontFamily) ? _editor.Font.FamilyName : style.FontFamily,
-            // Points, because that is what a font dialog shows and what the
-            // document stores; the editor's own fallback is in its units.
-            Size = style.FontSize is > 0
-                ? style.FontSize.Value
-                : BFontStyle.PixelsToPoints(_editor.Font.Size),
-            Weight = style.Bold ? BFontWeight.Bold : _editor.Font.Weight,
-            Slant = style.Italic ? BFontSlant.Italic : _editor.Font.Slant,
-        };
-    }
-
-    private BRect GetFontDialogPlacement()
-    {
-        BSize viewport = _host.ViewportSize;
-        double width = FontDialogPreferredSize.Width;
-        double height = FontDialogPreferredSize.Height;
-        double x = Math.Max(12, (viewport.Width - width) / 2);
-        double y = Math.Max(72, (viewport.Height - height) / 2);
-        return new BRect(x, y, Math.Min(width, Math.Max(320, viewport.Width - 24)), Math.Min(height, Math.Max(220, viewport.Height - 84)));
     }
 
     private void ShowAbout()
@@ -1489,7 +1327,7 @@ internal sealed partial class BrowserWriterDemo : IDisposable
         {
             IUiTextEditor or StandardFormatCodeView => UiCursorShape.Text,
             Broiler.UI.PrintPreview.Standard.StandardPrintPreview => UiCursorShape.Text,
-            StandardButton or StandardMenu or StandardToggleButton or StandardSplitter => UiCursorShape.Hand,
+            StandardButton or WriterMenu or StandardToggleButton or StandardSplitter => UiCursorShape.Hand,
             _ => UiCursorShape.Arrow,
         };
         _host.SetCursor(cursor);
@@ -1510,47 +1348,37 @@ internal sealed partial class BrowserWriterDemo : IDisposable
             caret?.SelectionStart ?? 0,
             caret?.SelectionLength ?? 0,
             focusedIsText,
-            _status.Text + " · " + _statusState.Text,
+            _statusBar.Status.Everything,
             darkTheme: false);
     }
 
-    // ---- Status + seeding -------------------------------------------------------------------
-
-    private void SeedDocument()
+    /// <summary>Shows the pane or puts it away, and offers the other of the two.</summary>
+    private void ShowFormattingCodes(bool shown)
     {
-        ReplaceDocument(() => _editor.SetPlainText(
-            "Broiler Writer\n" +
-            "This browser build uses a Broiler.UI window, a paginated document editor, and the direct-Canvas 2D backend.\n" +
-            "Use the Edit and Format menus, or keyboard shortcuts such as Ctrl+B, Ctrl+I, Ctrl+U, Ctrl+Z, and Ctrl+Y. Open and Save round-trip through the Broiler.Documents RTF, DOCX, ODT, HTML, and Markdown codecs."));
-
-        RichTextPosition start = RichTextDocument.Start;
-        RichTextPosition end = _editor.Document.ParagraphEnd(start);
-        _editor.Selection = new RichTextRange(start, end);
-        _editor.ExecuteCommand(RichEditCommand.Bold);
-        _editor.Selection = RichTextRange.Caret(_editor.Document.End);
-        _lastAction = "Ready";
+        _content.IsFormatCodesVisible = shown;
+        _statusBar.OffersCodes = !shown;
+        if (!shown)
+            _searching.Search.LeaveCodes();
     }
 
     private void ToggleFormattingCodes()
     {
-        _content.IsFormatCodesVisible = !_content.IsFormatCodesVisible;
-        if (_formatCodesMenuItem is not null)
-            _formatCodesMenuItem.IsChecked = _content.IsFormatCodesVisible;
+        // None of what is in the pane can keep the keyboard once it is gone.
+        bool leavesPane = _session.FocusedElement is { } focused && (focused == _formatCodesView ||
+            focused == _formatCodesSplitter || focused.IsDescendantOf(_paneHeader));
+        ShowFormattingCodes(!_content.IsFormatCodesVisible);
+        _workspace.PaneShown(_content.IsFormatCodesVisible);
 
-        if (!_content.IsFormatCodesVisible &&
-            (_session.FocusedElement == _formatCodesView || _session.FocusedElement == _formatCodesSplitter))
-        {
-            FocusEditor();
-        }
-        else if (_content.IsFormatCodesVisible)
-        {
+        if (_content.IsFormatCodesVisible)
             _formatCodesController.Refresh();
-        }
+        else if (leavesPane)
+            FocusEditor();
 
         _lastAction = _content.IsFormatCodesVisible
             ? "Formatting Codes shown"
             : "Formatting Codes hidden";
         RefreshUi();
+        _session.AnnounceStatus(_statusBar, _lastAction);
     }
 
     internal bool IsPaginationEnabled =>
@@ -1566,83 +1394,60 @@ internal sealed partial class BrowserWriterDemo : IDisposable
 
     private void CycleFormattingCodesFocus(bool reverse)
     {
-        UiElement? focused = _session.FocusedElement;
-        if (!_content.IsFormatCodesVisible)
-        {
-            _session.SetFocus(focused == _menu ? EditorSurface : _menu);
-            return;
-        }
+        // The document, the codes under it, the menu at the top and the strip over the document, as far
+        // as they are there. From anywhere else the first press comes back to the document.
+        var stops = new List<UiElement> { EditorSurface };
+        if (_content.IsFormatCodesVisible)
+            stops.Add(_formatCodesView);
+        stops.Add(_menu);
+        if (_searching.Bar.IsOpen)
+            stops.Add(_searching.Bar);
 
-        UiElement next = reverse
-            ? focused == EditorSurface ? _menu : focused == _menu ? _formatCodesView : EditorSurface
-            : focused == EditorSurface ? _formatCodesView : focused == _formatCodesView ? _menu : EditorSurface;
-        _session.SetFocus(next);
+        UiElement? focused = _session.FocusedElement;
+        int current = stops.FindIndex(stop => stop == focused || focused?.IsDescendantOf(stop) == true);
+        UiElement next = current < 0 ? EditorSurface : stops[(current + (reverse ? stops.Count - 1 : 1)) % stops.Count];
+        if (next == _searching.Bar)
+            _searching.Bar.FocusLastField();
+        else
+            _session.SetFocus(next);
         _lastAction = "Focus moved with F6";
         RefreshUi();
     }
 
     private void RefreshUi()
     {
-        _paneHeader.Text = WriterPictureInformation.Describe(_editor);
-        _paneHeader.ToolTipText = _paneHeader.Text;
+        _paneHeader.Title = WriterPictureInformation.Describe(_editor);
+        WriterFormatting formatting = WriterFormatting.Of(_editor);
         foreach ((UiMenuItem item, RichEditCommand command) in _richEditMenuItems)
         {
-            RichEditCommandState state = WriterCapitalization.GetState(_editor, command);
-            item.IsEnabled = state.IsEnabled;
+            item.IsEnabled = _editor.GetCommandState(command).IsEnabled;
             if (item.IsCheckable)
-                item.IsChecked = state.IsToggled;
+                _menu.Mark(item, formatting.IsOn(command));
         }
 
-        bool fontEnabled = _editor.GetCommandState(RichEditCommand.SetFont).IsEnabled;
         if (_fontMenuItem is not null)
-            _fontMenuItem.IsEnabled = fontEnabled;
-        if (_fontToolbarButton is not null)
-            _fontToolbarButton.IsEnabled = fontEnabled;
-
-        foreach ((StandardButton button, RichEditCommand command) in _toolbarActionButtons)
-            button.IsEnabled = _editor.GetCommandState(command).IsEnabled;
-
-        foreach ((StandardToggleButton button, RichEditCommand command) in _toolbarToggleButtons)
-        {
-            RichEditCommandState state = _editor.GetCommandState(command);
-            button.IsEnabled = state.IsEnabled;
-            button.IsChecked = state.IsToggled;
-        }
+            _fontMenuItem.IsEnabled = _editor.GetCommandState(RichEditCommand.SetFont).IsEnabled;
+        _fonts.Refresh(formatting);
+        _toolbarButtons.Refresh(_editor, formatting);
 
         if (_formatCodesMenuItem is not null)
             _formatCodesMenuItem.IsChecked = _content.IsFormatCodesVisible;
 
-        foreach ((UiMenuItem item, double level) in _zoomMenuItems)
-            item.IsChecked = WriterZoom.Same(level, _zoom);
-
-        int zoomIndex = WriterZoom.IndexOf(_zoom);
-        if (_zoomCombo is not null && zoomIndex >= 0)
-            _zoomCombo.SelectIndex(zoomIndex);
-
-        _status.Text = BuildStatusFacts();
-        _statusState.Text = BuildStatusState();
+        _zoomControls!.Refresh();
+        _searching.Search.ViewChanged();
+        _menu.Refresh();
+        _statusBar.Status = BuildStatus();
         BrowserInterop.ScheduleFrame();
     }
 
-    /// <summary>What the status line says on the left: what is in the document.</summary>
-    private string BuildStatusFacts()
-    {
-        int paragraphs = _editor.Document.ParagraphCount;
-        int chars = _editor.GetPlainText().Length;
-        string paragraphText = paragraphs.ToString(CultureInfo.InvariantCulture) + (paragraphs == 1 ? " paragraph" : " paragraphs");
-        string charText = chars.ToString(CultureInfo.InvariantCulture) + (chars == 1 ? " character" : " characters");
-        string facts = paragraphText + " · " + charText;
-        return _editor.Selection.IsEmpty ? facts : facts + " · selection";
-    }
-
     /// <summary>
-    /// What it says on the right: the state you are working in, and anything that went wrong.
+    /// What the status line says: what is in the document, anything that went wrong, and the state
+    /// you are working in.
     /// </summary>
-    private string BuildStatusState()
-    {
-        string state = CurrentStyleText() + " · " + WriterZoom.Describe(_zoom);
-        return _problem is null ? state : _problem + " · " + state;
-    }
+    private WriterStatus BuildStatus() => new(
+        _editor.Document.ParagraphCount, _textCounter.Count(_editor.Document),
+        _editor.Selection.IsEmpty ? null : _textCounter.Count(_editor.Document, _editor.Selection),
+        WriterFormatting.Of(_editor).Describe(_editor.Document), WriterZoom.Describe(_pageEditor.Zoom), _searching.Outcome ?? _problem, _zoomControls!.FitName);
 
     /// <summary>What a document with no file behind it is called.</summary>
     private const string UntitledDocumentName = "Untitled document";
@@ -1695,21 +1500,6 @@ internal sealed partial class BrowserWriterDemo : IDisposable
         BrowserInterop.SetDocumentState(_documentName, _isModified, _documentState.Generation, _documentState.Revision);
         _rootWindow.Title = WindowTitle;
         BrowserInterop.SetTitle(WindowTitle);
-    }
-
-    private string CurrentStyleText()
-    {
-        InlineStyle style = _editor.CaretInlineStyle;
-        var names = new List<string>();
-        if (style.Bold) names.Add("bold");
-        if (style.Italic) names.Add("italic");
-        if (style.Underline) names.Add("underline");
-        if (style.Strikethrough) names.Add("strike");
-        if (style.Capitalization == TextCapitalization.AllCaps) names.Add("all caps");
-        if (style.Capitalization == TextCapitalization.SmallCaps) names.Add("small caps");
-        if (!string.IsNullOrWhiteSpace(style.FontFamily)) names.Add(style.FontFamily);
-        if (style.FontSize is > 0) names.Add(style.FontSize.Value.ToString("0.###", CultureInfo.InvariantCulture));
-        return names.Count == 0 ? "plain" : string.Join(" + ", names);
     }
 
     private static string FriendlyCommandName(RichEditCommand command) =>
@@ -1768,52 +1558,48 @@ internal sealed partial class BrowserWriterDemo : IDisposable
         private const double Margin = 24;
         private const double ToolbarHeight = 40;
         private const double WorkspaceTop = 14;
-        private const double StatusLabelHeight = 22;
-        private double StatusHeight => _pageNavigation?.Visibility == UiVisibility.Visible ? 30 : StatusLabelHeight;
         private const double StatusGap = 12;
-        private const double PaneHeaderHeight = 20;
         private const double MinWidth = 900;
         private const double MinHeight = 620;
 
-        private readonly StandardMenu _menu;
+        private readonly WriterMenu _menu;
         private readonly StandardToolbar _toolbar;
+        private readonly WriterZoomControls _zoomControls;
+        private readonly WriterSearchBar _searchBar;
         private readonly UiElement _editor;
         private readonly StandardSplitter _formatCodesSplitter;
-        private readonly StandardLabel _paneHeader;
+        private readonly WriterFormatCodesHeader _paneHeader;
         private readonly StandardFormatCodeView _formatCodesView;
-        private readonly StandardLabel _status;
-        private readonly StandardLabel _statusState;
-        private readonly UiElement? _pageNavigation;
+        private readonly WriterStatusBar _statusBar;
         private bool _isFormatCodesVisible = true;
 
         public WriterContent(
-            StandardMenu menu,
+            WriterMenu menu,
             StandardToolbar toolbar,
+            WriterZoomControls zoomControls,
+            WriterSearchBar searchBar,
             UiElement editor,
             StandardSplitter formatCodesSplitter,
-            StandardLabel paneHeader,
+            WriterFormatCodesHeader paneHeader,
             StandardFormatCodeView formatCodesView,
-            StandardLabel status,
-            StandardLabel statusState)
+            WriterStatusBar statusBar)
         {
             _menu = menu;
             _toolbar = toolbar;
+            _zoomControls = zoomControls;
+            _searchBar = searchBar;
             _editor = editor;
-            _pageNavigation = (editor as WriterPageLayout.PageLayoutContent)?.StatusNavigation;
-            if (_pageNavigation is not null)
-                AddChild(_pageNavigation);
             _formatCodesSplitter = formatCodesSplitter;
             _paneHeader = paneHeader;
             _formatCodesView = formatCodesView;
-            _status = status;
-            _statusState = statusState;
+            _statusBar = statusBar;
 
             AddChild(_editor);
             AddChild(_formatCodesSplitter);
             AddChild(_paneHeader);
             AddChild(_formatCodesView);
-            AddChild(_status);
-            AddChild(_statusState);
+            AddChild(_statusBar);
+            AddChild(_searchBar);
 
             // Children paint in order. Keep command popups above the document.
             AddChild(_toolbar);
@@ -1836,9 +1622,12 @@ internal sealed partial class BrowserWriterDemo : IDisposable
             }
         }
 
+        /// <summary>The height the document and the codes had to share when the window was last laid out.</summary>
+        public double SplitHeight { get; private set; }
+
         /// <summary>The height the pane's own chrome takes above the code view, or zero when hidden.</summary>
         private double PaneChromeHeight =>
-            _isFormatCodesVisible ? WriterFormatCodesLayout.SplitterThickness + PaneHeaderHeight : 0;
+            _isFormatCodesVisible ? WriterFormatCodesLayout.SplitterThickness + _paneHeader.LineHeight : 0;
 
         protected override BSize MeasureCore(BSize availableSize)
         {
@@ -1847,17 +1636,17 @@ internal sealed partial class BrowserWriterDemo : IDisposable
             double contentWidth = Math.Max(0, width - (Margin * 2));
 
             _menu.Measure(new BSize(width, _menu.MenuBarHeight));
+            _zoomControls.MakeRoomOn(_toolbar, width);
             _toolbar.Measure(new BSize(width, ToolbarHeight));
+            _searchBar.Measure(new BSize(width, height));
             _editor.Measure(new BSize(contentWidth, Math.Max(240, height - ChromeHeight())));
             if (_isFormatCodesVisible)
             {
                 _formatCodesSplitter.Measure(new BSize(contentWidth, WriterFormatCodesLayout.SplitterThickness));
-                _paneHeader.Measure(new BSize(contentWidth, PaneHeaderHeight));
+                _paneHeader.Measure(new BSize(contentWidth, _paneHeader.LineHeight));
                 _formatCodesView.Measure(new BSize(contentWidth, Math.Max(WriterFormatCodesLayout.MinimumPaneHeight, height * 0.25)));
             }
-            _pageNavigation?.Measure(new BSize(contentWidth, StatusHeight));
-            _status.Measure(new BSize(contentWidth, StatusLabelHeight));
-            _statusState.Measure(new BSize(contentWidth, StatusLabelHeight));
+            _statusBar.Measure(new BSize(contentWidth, _statusBar.LineHeight));
 
             return new BSize(width, height);
         }
@@ -1868,7 +1657,7 @@ internal sealed partial class BrowserWriterDemo : IDisposable
         /// the number 182.
         /// </summary>
         private double ChromeHeight() =>
-            _menu.MenuBarHeight + ToolbarHeight + WorkspaceTop + StatusGap + StatusHeight + (Margin * 2);
+            _menu.MenuBarHeight + ToolbarHeight + _searchBar.DesiredSize.Height + WorkspaceTop + StatusGap + _statusBar.LineHeight + (Margin * 2);
 
         protected override void ArrangeCore(BRect finalRect)
         {
@@ -1876,17 +1665,22 @@ internal sealed partial class BrowserWriterDemo : IDisposable
             _menu.Arrange(new BRect(finalRect.Left, finalRect.Top, finalRect.Width, _menu.MenuBarHeight));
             _toolbar.Arrange(new BRect(finalRect.Left, finalRect.Top + _menu.MenuBarHeight, finalRect.Width, toolbarHeight));
 
+            double searchTop = finalRect.Top + _menu.MenuBarHeight + toolbarHeight;
+            double searchHeight = _searchBar.DesiredSize.Height;
+            _searchBar.Arrange(new BRect(finalRect.Left, searchTop, finalRect.Width, searchHeight));
+
             double margin = Margin;
             double x = finalRect.Left + margin;
-            double y = finalRect.Top + _menu.MenuBarHeight + toolbarHeight + WorkspaceTop;
+            double y = searchTop + searchHeight + WorkspaceTop;
             double width = Math.Max(0, finalRect.Width - (margin * 2));
 
-            double statusTop = finalRect.Bottom - margin - StatusHeight;
+            double statusTop = finalRect.Bottom - margin - _statusBar.LineHeight;
             double workspaceHeight = Math.Max(0, statusTop - y - StatusGap);
 
             // The pane's header and splitter come out of the workspace before it is split, so the
             // ratio the splitter reports still means what it says about the two text surfaces.
             double splitHeight = Math.Max(0, workspaceHeight - PaneChromeHeight);
+            SplitHeight = splitHeight;
             WriterFormatCodesLayoutResult layout = WriterFormatCodesLayout.Calculate(
                 splitHeight, _formatCodesSplitter.Value, _isFormatCodesVisible);
 
@@ -1898,23 +1692,11 @@ internal sealed partial class BrowserWriterDemo : IDisposable
                 _formatCodesSplitter.Arrange(new BRect(x, splitterTop, width, layout.SplitterHeight));
 
                 double headerTop = splitterTop + layout.SplitterHeight;
-                _paneHeader.Arrange(new BRect(x, headerTop, width, PaneHeaderHeight));
-                _formatCodesView.Arrange(new BRect(x, headerTop + PaneHeaderHeight, width, layout.PaneHeight));
+                _paneHeader.Arrange(new BRect(x, headerTop, width, _paneHeader.LineHeight));
+                _formatCodesView.Arrange(new BRect(x, headerTop + _paneHeader.LineHeight, width, layout.PaneHeight));
             }
 
-            double navigationWidth = _pageNavigation?.Visibility == UiVisibility.Visible
-                ? Math.Min(width, _pageNavigation.DesiredSize.Width)
-                : 0;
-            double stateWidth = Math.Min(width - navigationWidth, _statusState.DesiredSize.Width);
-            double navigationLeft = Math.Min(x + (width - navigationWidth) / 2,
-                x + width - stateWidth - navigationWidth);
-            double factsRight = navigationWidth > 0 ? navigationLeft : x + width - stateWidth;
-            double factsWidth = Math.Max(0, factsRight - x - 16);
-            double labelTop = statusTop + (StatusHeight - StatusLabelHeight) / 2;
-            _status.Arrange(new BRect(x, labelTop, factsWidth, StatusLabelHeight));
-            _statusState.Arrange(new BRect(x + width - stateWidth, labelTop, stateWidth, StatusLabelHeight));
-            if (navigationWidth > 0)
-                _pageNavigation!.Arrange(new BRect(navigationLeft, statusTop, navigationWidth, StatusHeight));
+            _statusBar.Arrange(new BRect(x, statusTop, width, _statusBar.LineHeight));
         }
 
         protected override void RenderCore(UiRenderContext context)

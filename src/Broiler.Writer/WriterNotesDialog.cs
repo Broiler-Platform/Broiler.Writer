@@ -4,10 +4,6 @@ using System.Globalization;
 using System.Text;
 using Broiler.Documents;
 using Broiler.Documents.Model;
-using Broiler.Graphics;
-using Broiler.Graphics.Geometry;
-using Broiler.Graphics.Text;
-using Broiler.UI;
 using Broiler.UI.Button.Standard;
 using Broiler.UI.Dialog.Standard;
 using Broiler.UI.RichEdit.Standard;
@@ -47,14 +43,48 @@ internal static class WriterNotes
         CreateDialog("Review import of " + fileName,
             "The import omits some document content.\n\n" + Describe(diagnostics), reviewSave: false, reviewImport: true);
 
-    private static StandardDialog CreateDialog(string title, string description, bool reviewSave, bool reviewImport = false)
+    /// <summary>
+    /// All of a problem's text, which the bar under the toolbar has one line for, with the same
+    /// things to do about it. What was chosen runs once the dialog is out of the way, because it
+    /// may open one of its own.
+    /// </summary>
+    internal static StandardDialog CreateProblemDialog(WriterProblem problem)
     {
-        var dialog = new StandardDialog
+        Action? chosen = null;
+        StandardDialog dialog = CreateDialog("What went wrong", problem.Describe(), opened =>
         {
-            Title = title,
-            PreferredSize = new BSize(560, 320),
-            TitleFont = new BFontStyle("Segoe UI", 14, BFontWeight.SemiBold),
-        };
+            var buttons = new List<StandardButton>();
+            if (problem.Retry is { } retry)
+                buttons.Add(CreateButton("Try again", () => Choose(retry)));
+            if (problem.ChooseAnother is { } another)
+                buttons.Add(CreateButton(problem.ChooseAnotherLabel, () => Choose(another)));
+            buttons.Add(CreateButton("Close", () => opened.Cancel()));
+            return [.. buttons];
+
+            void Choose(Action action)
+            {
+                chosen = action;
+                opened.Accept();
+            }
+        });
+        dialog.ResultCompleted += (_, _) => chosen?.Invoke();
+        return dialog;
+    }
+
+    // What loses something is never what Enter does. It has to be pressed for itself.
+    private static StandardDialog CreateDialog(string title, string description, bool reviewSave, bool reviewImport = false) =>
+        CreateDialog(title, description, dialog => reviewSave
+            ? [CreateButton("Save as...", () => dialog.Reject()),
+               CreateButton("Save anyway", () => dialog.Accept()),
+               CreateButton("Cancel", () => dialog.Cancel())]
+            : reviewImport
+                ? [CreateButton("Open anyway", () => dialog.Accept()),
+                   CreateButton("Cancel", () => dialog.Cancel())]
+                : [CreateButton("Close", () => dialog.Accept())]);
+
+    private static StandardDialog CreateDialog(string title, string description, Func<StandardDialog, StandardButton[]> createButtons)
+    {
+        StandardDialog dialog = WriterDialogs.Create(title);
 
         // Read-only rather than a label so the list scrolls when a document
         // reports more notes than fit, and so a code can be selected and copied
@@ -62,26 +92,15 @@ internal static class WriterNotes
         var text = new StandardRichEdit
         {
             IsReadOnly = true,
-            Font = new BFontStyle("Segoe UI", 13),
+            AccessibleName = title,
+            Font = WriterDialogs.LabelFont,
+
+            // The scrollbar lies over the margin.
+            PaddingX = 14,
+            PaddingY = 10,
         };
         text.SetPlainText(description);
-        if (reviewSave)
-        {
-            dialog.AddChild(new NotesContent(text,
-                [CreateButton("Save anyway", () => dialog.Accept()),
-                 CreateButton("Save as...", () => dialog.Reject()),
-                 CreateButton("Cancel", () => dialog.Cancel())]));
-        }
-        else if (reviewImport)
-        {
-            dialog.AddChild(new NotesContent(text,
-                [CreateButton("Open anyway", () => dialog.Accept()),
-                 CreateButton("Cancel", () => dialog.Cancel())]));
-        }
-        else
-        {
-            dialog.AddChild(new NotesContent(text, [CreateButton("Close", () => dialog.Accept())]));
-        }
+        dialog.AddChild(new WriterForm("", "", [("", text)], createButtons(dialog)) { LeastHeight = 320 });
         return dialog;
     }
 
@@ -121,46 +140,4 @@ internal static class WriterNotes
     }
 
     private const string NL = "\n";
-
-    /// <summary>The dialog's body: the note list above, a Close button below it.</summary>
-    private sealed class NotesContent : UiElement
-    {
-        private const double ButtonHeight = 30;
-        private const double ButtonWidth = 112;
-        private const double Gap = 10;
-
-        private readonly StandardRichEdit _text;
-        private readonly StandardButton[] _buttons;
-
-        public NotesContent(StandardRichEdit text, StandardButton[] buttons)
-        {
-            _text = text;
-            _buttons = buttons;
-            AddChild(_text);
-            foreach (StandardButton button in buttons)
-                AddChild(button);
-        }
-
-        protected override BSize MeasureCore(BSize availableSize)
-        {
-            _text.Measure(new BSize(availableSize.Width, Math.Max(0, availableSize.Height - ButtonHeight - Gap)));
-            foreach (StandardButton button in _buttons)
-                button.Measure(new BSize(ButtonWidth, ButtonHeight));
-            return availableSize;
-        }
-
-        protected override void ArrangeCore(BRect finalRect)
-        {
-            double textHeight = Math.Max(0, finalRect.Height - ButtonHeight - Gap);
-            _text.Arrange(new BRect(finalRect.Left, finalRect.Top, finalRect.Width, textHeight));
-            double gap = Math.Min(Gap, finalRect.Width / _buttons.Length);
-            double width = Math.Min(ButtonWidth, (finalRect.Width - gap * (_buttons.Length - 1)) / _buttons.Length);
-            double left = finalRect.Right - width * _buttons.Length - gap * (_buttons.Length - 1);
-            foreach (StandardButton button in _buttons)
-            {
-                button.Arrange(new BRect(left, finalRect.Top + textHeight + Gap, width, ButtonHeight));
-                left += width + gap;
-            }
-        }
-    }
 }

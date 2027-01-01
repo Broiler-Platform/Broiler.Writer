@@ -12,7 +12,7 @@ namespace Broiler.Writer;
 
 internal static partial class WriterFormattingDialog
 {
-    internal static UiMenuItem CreateTableMenu(StandardCommandDispatcher dispatcher, UiRichEdit editor,
+    internal static UiMenuItem CreateTableMenu(WriterCommands dispatcher, UiRichEdit editor,
         Func<UiWindow> owner, Func<BSize> viewport, Action<Action> dispatch)
     {
         var menu = new UiMenuItem("table", "Table") { AccessKey = 'T' };
@@ -58,14 +58,15 @@ internal static partial class WriterFormattingDialog
             dispatcher.Add(new StandardCommand(command, () => dispatch(action), enabled));
         }
 
-        void ShowInsert() => PageForm(owner(), viewport(), editor, "Insert table", "The table starts after the current paragraph.",
-            [("Rows", "2"), ("Columns", "2")], (document, selection, values) =>
+        void ShowInsert() => ShowForm(owner(), viewport(), editor, "Insert table", "The table goes after the paragraph at the caret.",
+            [new("Rows", "2"), new("Columns", "2")], (document, selection, values) =>
             {
-                if (!int.TryParse(values[0], out int rows) || !int.TryParse(values[1], out int columns) ||
-                    rows is < 1 or > 100 || columns is < 1 or > 32)
-                    return "Enter 1–100 rows and 1–32 columns.";
+                if (!int.TryParse(values[0], out int rows) || rows is < 1 or > 100)
+                    return new("A table has 1 to 100 rows.", 0);
+                if (!int.TryParse(values[1], out int columns) || columns is < 1 or > 32)
+                    return new("A table has 1 to 32 columns.", 1);
                 if (WriterTables.At(document, selection.Focus) is not null)
-                    return "Place the caret outside a table.";
+                    return new("Put the caret outside of this table first.");
                 Apply(document, WriterTables.Insert(document, document.ParagraphIndexAt(selection.Focus), rows, columns));
                 return null;
             });
@@ -98,16 +99,19 @@ internal static partial class WriterFormattingDialog
             int col = ReferenceEquals(anchor?.Table, at.Table) ? Math.Min(anchor!.Column, at.Column) : at.Column;
             int rows = ReferenceEquals(anchor?.Table, at.Table) ? Math.Abs(anchor!.Row - at.Row) + 1 : 1;
             int cols = ReferenceEquals(anchor?.Table, at.Table) ? Math.Abs(anchor!.Column - at.Column) + 1 : Math.Min(2, at.Grid.ColumnCount - col);
-            PageForm(owner(), viewport(), editor, "Merge cells", "The merge grows down and right from the selection's first row and column.",
-                [("Rows to merge", rows.ToString(CultureInfo.InvariantCulture)), ("Columns to merge", cols.ToString(CultureInfo.InvariantCulture))],
+            int rowsLeft = at.Grid.RowCount - row, columnsLeft = at.Grid.ColumnCount - col;
+            ShowForm(owner(), viewport(), editor, "Merge cells", "The cells are counted down and to the right from the first one selected.",
+                [new("Rows to merge", rows.ToString(CultureInfo.InvariantCulture)), new("Columns to merge", cols.ToString(CultureInfo.InvariantCulture))],
                 (document, selection, values) =>
                 {
-                    if (!int.TryParse(values[0], out int height) || !int.TryParse(values[1], out int width) ||
-                        height < 1 || height > at.Grid.RowCount - row || width < 1 || width > at.Grid.ColumnCount - col ||
-                        height == 1 && width == 1)
-                        return "Choose a rectangle of two or more cells within the table.";
+                    if (!int.TryParse(values[0], out int height) || height < 1 || height > rowsLeft)
+                        return new(rowsLeft == 1 ? "There is only this row." : $"There are 1 to {rowsLeft} rows from here.", 0);
+                    if (!int.TryParse(values[1], out int width) || width < 1 || width > columnsLeft)
+                        return new(columnsLeft == 1 ? "There is only this column." : $"There are 1 to {columnsLeft} columns from here.", 1);
+                    if (height == 1 && width == 1)
+                        return new("That is one cell. It takes two to merge.", 1);
                     if (at.Table.Rows.Skip(row).Take(height).Select(item => item.IsHeader).Distinct().Count() > 1)
-                        return "A vertical merge cannot cross the repeated-header boundary.";
+                        return new("Rows that repeat on every page cannot be merged with others.", 0);
                     var first = at with { Cell = at.Grid.GetCellAt(row, col)!, Row = row, Column = col };
                     var last = at with { Row = row + height - 1, Column = col + width - 1 };
                     Apply(document, WriterTables.Modify(document, first, "merge", endpoint: last));
@@ -122,18 +126,17 @@ internal static partial class WriterFormattingDialog
             bool isRow = command == "row-height";
             double current = isRow ? at.Table.Rows[at.Row].MinHeight
                 : at.Column < at.Table.ColumnWidths.Count ? at.Table.ColumnWidths[at.Column] : fallback;
-            (string, string)[] fields = [(title + " in points", current.ToString(CultureInfo.InvariantCulture))];
+            WriterFormField[] fields = [new(title + " in points", current.ToString(CultureInfo.InvariantCulture))];
             if (isRow)
-                fields = [.. fields, ("Rule (minimum or exact)", at.Table.Rows[at.Row].ExactHeight ? "exact" : "minimum")];
-            PageForm(owner(), viewport(), editor, title, "Enter a size in points for the current row or column.",
-                fields, (document, selection, values) =>
+                fields = [.. fields, WriterFormField.Choice("The row is", at.Table.Rows[at.Row].ExactHeight ? "exact" : "minimum",
+                    ("minimum", "At least that high"), ("exact", "Exactly that high"))];
+            ShowForm(owner(), viewport(), editor, title, "", fields, (document, selection, values) =>
                 {
+                    string rule = isRow ? values[1] : "minimum";
+                    double least = isRow && rule == "minimum" ? 0 : 1;
                     if (!double.TryParse(values[0], NumberStyles.Float, CultureInfo.InvariantCulture, out double size) ||
-                        !double.IsFinite(size) || size < (isRow ? 0 : 1) || size > 2000)
-                        return "Enter a valid size up to 2000 points.";
-                    string rule = isRow ? values[1].ToLowerInvariant() : "minimum";
-                    if (rule is not ("minimum" or "exact") || rule == "exact" && size == 0)
-                        return "Choose minimum or exact. An exact height must be positive.";
+                        !double.IsFinite(size) || size < least || size > 2000)
+                        return new($"That is a number from {least.ToString(CultureInfo.InvariantCulture)} to 2000.", 0);
                     var updated = WriterTableFormatting.Update(document, at.Table, table =>
                         isRow ? WriterTableFormatting.CopyTable(table, table.Rows.Select((row, index) => index == at.Row
                             ? WriterTableFormatting.CopyRow(row, height: size, exactHeight: rule == "exact") : row).ToArray())

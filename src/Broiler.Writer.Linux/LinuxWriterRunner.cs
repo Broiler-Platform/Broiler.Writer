@@ -83,11 +83,18 @@ internal static class LinuxWriterRunner
             setWindowTitle: x11Window is null ? null : x11Window.SetTitle,
             // CUPS takes PDF, written here by the raster spool writer so Hosting needs no codec.
             // Without libcups there is nothing to print to, and File, Print is not offered.
-            printHost: LinuxCupsPrintHost.IsAvailable ? new LinuxCupsPrintHost(new PdfRasterPageWriter()) : null);
+            printHost: LinuxCupsPrintHost.IsAvailable ? new LinuxCupsPrintHost(new PdfRasterPageWriter()) : null,
+            // A picture taken without a window should not depend on how somebody left theirs.
+            settings: options.OpenWindow ? WriterSettingsFile.ForUser() : null);
+
+        // Without a window the run is a picture to look at, and there is nothing to see on an empty page.
+        if (!options.OpenWindow)
+            app.OpenSampleDocument();
 
         await using LinuxInputCoordinator input = new(canUseEvdev, Console.WriteLine, externalPointer: x11Window is not null, applicationName: "Broiler Writer");
         await input.InitializeAsync(cancellationToken).ConfigureAwait(false);
 
+        bool wasInside = false;
         DateTimeOffset start = DateTimeOffset.UtcNow;
         using PeriodicTimer timer = new(options.OpenWindow ? InteractivePollInterval : OffscreenPollInterval);
         do
@@ -106,13 +113,28 @@ internal static class LinuxWriterRunner
             }
 
             input.SetViewport(host.ViewportSize);
-            if (x11Window is not null && x11Window.TryGetPointerPosition(out int pointerX, out int pointerY, out _))
+            bool hasLeft = false;
+            if (x11Window is not null && x11Window.TryGetPointerPosition(out int pointerX, out int pointerY, out bool isInside))
             {
-                double scale = host.Scale <= 0 ? 1.0 : host.Scale;
-                input.SetExternalPointer(pointerX / scale, pointerY / scale);
+                // Beside the window the pointer would be taken to be at its edge, which is right only for
+                // something that is being dragged there.
+                if (isInside || app.HoldsPointer)
+                {
+                    double scale = host.Scale <= 0 ? 1.0 : host.Scale;
+                    input.SetExternalPointer(pointerX / scale, pointerY / scale);
+                }
+
+                hasLeft = wasInside && !isInside;
+                wasInside = isInside;
             }
 
             input.Drain(app.Dispatch);
+            if (hasLeft)
+                app.PointerLeft();
+
+            // This loop has a clock of its own, and a tooltip has to wait for nothing else.
+            if (app.WantsTick)
+                app.AnimationTick();
 
             if (host.IsInvalidated || processedWindowEvents)
             {

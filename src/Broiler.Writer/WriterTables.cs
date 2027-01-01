@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Broiler.Documents.Model;
 using Broiler.Documents.Model.Tables;
+using Broiler.Graphics.Color;
 using Broiler.Input.Keyboard;
 using Broiler.UI;
 using Broiler.UI.RichEdit;
@@ -14,6 +15,9 @@ internal static class WriterTables
 {
     internal sealed record Location(DocumentTable Table, TableTopologyMap<TableCell> Grid, TableCell Cell, int Row, int Column);
     private sealed record Cell(int Column, int Columns, int Rows, TableCell? Style, IReadOnlyList<int?> Paragraphs);
+
+    /// <summary>How the cells of a new table look: with the line around them that the Cell borders dialog starts with.</summary>
+    private static readonly TableCell NewCell = new(0, 1, 0, borders: CellBorders.All(new TableBorder(BColor.Black, 0.5)));
 
     internal static Location? At(RichTextDocument document, RichTextPosition position)
     {
@@ -278,7 +282,7 @@ internal static class WriterTables
     {
         int start = after + 1;
         var grid = Enumerable.Range(0, rows)
-            .Select(_ => Enumerable.Range(0, columns).Select(EmptyCell).ToList()).ToList();
+            .Select(_ => Enumerable.Range(0, columns).Select(column => EmptyCell(column, NewCell)).ToList()).ToList();
         var origins = new List<int?>();
         DocumentTable table = BuildTable(start, grid, null, Enumerable.Repeat(60d, columns).ToArray(), origins);
         if (start == document.ParagraphCount)
@@ -301,7 +305,10 @@ internal static class WriterTables
             case "delete-table":
                 return (Rewrite(document, table.ParagraphIndex, table.ParagraphCount, [], table, null), table.ParagraphIndex);
             case "insert-row":
-                rows.Insert(++row, Enumerable.Range(0, widths.Length).Select(EmptyCell).ToList());
+                // Under the last heading row the new one begins the body, and looks like the body and not like the heading.
+                int beside = row + 1 < table.Rows.Count && table.Rows[row].IsHeader && !table.Rows[row + 1].IsHeader ? row + 1 : row;
+                rows.Insert(++row, Enumerable.Range(0, widths.Length)
+                    .Select(index => EmptyCell(index, at.Grid.GetCellAt(beside, index))).ToList());
                 rowStyles.Insert(row, row < table.Rows.Count && table.Rows[row - 1].IsHeader && table.Rows[row].IsHeader
                     ? new TableRow([], isHeader: true) : null);
                 break;
@@ -319,7 +326,7 @@ internal static class WriterTables
                 {
                     for (int index = column; index < cells.Count; index++)
                         cells[index] = cells[index] with { Column = index + 1 };
-                    cells.Insert(column, EmptyCell(column));
+                    cells.Insert(column, EmptyCell(column, cells[column - 1].Style));
                 }
                 break;
             case "delete-column":
@@ -354,7 +361,7 @@ internal static class WriterTables
                 rows[row].Remove(merged);
                 for (int r = row; r < row + merged.Rows; r++)
                     for (int c = column; c < column + merged.Columns; c++)
-                        rows[r].Add(r == row && c == column ? merged with { Rows = 1, Columns = 1 } : EmptyCell(c));
+                        rows[r].Add(r == row && c == column ? merged with { Rows = 1, Columns = 1 } : EmptyCell(c, merged.Style));
                 break;
             case "column-width":
                 widths[column] = size;
@@ -373,7 +380,13 @@ internal static class WriterTables
             active?.ParagraphIndex ?? updated.ParagraphIndex);
     }
 
-    private static Cell EmptyCell(int column) => new(column, 1, 1, null, [null]);
+    /// <summary>
+    /// A cell without text that has the borders, shading, padding and alignment of <paramref name="like"/>. Its
+    /// diagonal lines stay behind, because nothing in the Table menu could take them out of the new cell.
+    /// </summary>
+    private static Cell EmptyCell(int column, TableCell? like) => new(column, 1, 1, like is null ? null
+        : WriterTableFormatting.CopyCell(like, borders: like.Borders with { DiagonalDown = TableBorder.None, DiagonalUp = TableBorder.None }),
+        [null]);
 
     private static List<List<Cell>> ReadRows(Location at) =>
         at.Table.Rows.Select(row => row.Cells.Where(cell => !cell.IsRowSpanContinuation)

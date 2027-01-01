@@ -43,7 +43,7 @@ public sealed class WriterPaginatedEditorTests
         };
         using var pages = new DocumentPaginator(settings).Paginate(document, DocumentPaginator.PreferredSetup(document),
             TestContext.Current.CancellationToken);
-        var index = new WriterPageLineIndex(pages, document);
+        var index = new WriterPageLineIndex(pages, document, "");
         var piece = Assert.Single(Assert.Single(pages.Layout.Pages[0].Lines).Pieces);
         var line = index.GetLine(document.PositionAt(0, 1))!.Value;
         var left = new BPoint(piece.X + piece.Width * .32, line.Top + line.Height / 2);
@@ -68,7 +68,6 @@ public sealed class WriterPaginatedEditorTests
         using var renderer = new BImageRenderer();
         using var host = Host(renderer);
         using var app = new WriterApp(host, () => { });
-        Assert.True(app.Menu.CommandDispatcher!.TryExecute("view.formatting-codes"));
         const string label = "through";
         app.Editor.Document = RichTextDocument.FromParagraphs([
             RichTextParagraph.Create(label, InlineStyle.Default with { LinkHref = "https://example.com" })
@@ -161,11 +160,12 @@ public sealed class WriterPaginatedEditorTests
             MouseButtons.Right, MouseButton.Right, MouseButtonTransition.Down)));
 
         var menu = Assert.Single(app.EditorSurface.GetSemanticNode().Children, node => node.Role == UiSemanticRole.Menu);
-        Assert.False(menu.Children.Single(row => row.Name == "Copy").State.HasFlag(UiSemanticState.Enabled));
-        Assert.False(menu.Children.Single(row => row.Name == "Paste").State.HasFlag(UiSemanticState.Enabled));
+        Assert.False(Row(menu, "Copy").State.HasFlag(UiSemanticState.Enabled));
+        Assert.False(Row(menu, "Paste").State.HasFlag(UiSemanticState.Enabled));
         app.RenderFrame();
-        var selectAll = menu.Children.Single(row => row.Name == "Select All");
+        var selectAll = Row(menu, "Select all");
         Click(app, selectAll.Bounds.Left + 10, selectAll.Bounds.Top + 10);
+        Release(app, selectAll.Bounds.Left + 10, selectAll.Bounds.Top + 10);
         Assert.DoesNotContain(app.EditorSurface.GetSemanticNode().Children, node =>
             node.Role == UiSemanticRole.Menu && node.State.HasFlag(UiSemanticState.Expanded));
         Assert.Equal(new RichTextRange(RichTextDocument.Start, app.Document.End), app.Editor.Selection);
@@ -193,7 +193,7 @@ public sealed class WriterPaginatedEditorTests
         Assert.Equal(selection, app.Editor.Selection);
         var commands = app.RenderFrame().Commands.ToArray();
         var menu = Assert.Single(app.EditorSurface.GetSemanticNode().Children, node => node.Role == UiSemanticRole.Menu);
-        var copy = menu.Children.Single(row => row.Name == "Copy");
+        var copy = Row(menu, "Copy");
         Assert.True(copy.State.HasFlag(UiSemanticState.Enabled));
         Assert.False(menu.Bounds.Intersect(selected).IsEmpty);
         int selectionDraw = Array.FindLastIndex(commands, command => command is BRenderCommand.FillRect fill && fill.Color == selectionColor);
@@ -201,6 +201,7 @@ public sealed class WriterPaginatedEditorTests
         Assert.True(selectionDraw >= 0 && copyDraw > selectionDraw);
 
         Click(app, copy.Bounds.Left + 10, copy.Bounds.Top + 10);
+        Release(app, copy.Bounds.Left + 10, copy.Bounds.Top + 10);
         Assert.Equal("Example", copied);
         Assert.Equal(selection, app.Editor.Selection);
         Assert.Same(app.EditorSurface, app.Session.FocusedElement);
@@ -217,6 +218,55 @@ public sealed class WriterPaginatedEditorTests
         Assert.Same(app.EditorSurface, app.Session.FocusedElement);
         Assert.Null(app.Session.CapturedElement);
     }
+
+    /// <summary>An entry by its words, which its keys follow where the Writer draws the menu. That has the entries one level down.</summary>
+    private static UiSemanticNode Row(UiSemanticNode menu, string words) => menu.Children
+        .SelectMany(child => child.Role == UiSemanticRole.Generic ? child.Children : [child])
+        .Single(row => row.Name.Split(',')[0].Equals(words, StringComparison.OrdinalIgnoreCase));
+
+#if !BROILER_UI_HOSTED_RICH_EDIT_MENU
+    [Theory]
+    [InlineData("F10", KeyboardModifierState.Shift)]
+    [InlineData("ContextMenu", KeyboardModifierState.None)]
+    public void The_Page_Context_Menu_Opens_From_The_Keyboard_Under_The_Caret(string key, KeyboardModifierState modifiers)
+    {
+        string? copied = null;
+        using var host = new WriterUiHost(() => new BSize(1200, 800), () => 1, () => { }, _ => { }, setClipboardText: text => copied = text);
+        using var app = new WriterApp(host, () => { });
+        app.Editor.SetPlainText("Example");
+        var selection = new RichTextRange(RichTextDocument.Start, app.Document.End);
+        app.Editor.Selection = selection;
+        app.RenderFrame();
+
+        Key(app, key, modifiers);
+        app.RenderFrame();
+        var page = Assert.IsType<WriterPageLayout.PageLayoutContent>(app.EditorSurface);
+        WriterMenuPopup popup = Assert.Single(page.ContextMenu!.Popups);
+        Assert.Equal(["Cut", "Copy", "Paste", "Select all"], popup.Entries.Select(entry => entry.Text));
+        Assert.Equal(["Ctrl+X", "Ctrl+C", "Ctrl+V", "Ctrl+A"], popup.Entries.Select(entry => entry.Keys));
+        Assert.True(popup.Bounds.Top > app.EditorSurface.Bounds.Top + 50 && popup.Bounds.Bottom < 800);
+
+        // It is one menu, and has the keyboard from the start.
+        Assert.Same(page.ContextMenu, app.Session.FocusedElement);
+        Assert.Equal((UiSemanticRole.Menu, "Context menu"), (page.ContextMenu!.GetSemanticNode().Role, page.ContextMenu.GetSemanticNode().Name));
+        Assert.Equal(UiSemanticRole.Generic, popup.GetSemanticNode().Role);
+        Key(app, "Down");
+        Assert.Equal("Cut, Ctrl+X", app.Session.FocusedElement!.GetSemanticNode().Name);
+
+        // Escape gives the page the keyboard back, and choosing does as well.
+        Key(app, "Escape");
+        Assert.Null(page.ContextMenu);
+        Assert.Same(app.EditorSurface, app.Session.FocusedElement);
+        Assert.Null(app.Session.CapturedElement);
+        Key(app, key, modifiers);
+        Key(app, "Down");
+        Key(app, "Down");
+        Key(app, "Enter");
+        Assert.Equal("Example", copied);
+        Assert.Equal(selection, app.Editor.Selection);
+        Assert.Same(app.EditorSurface, app.Session.FocusedElement);
+    }
+#endif
 
 #if BROILER_UI_HOSTED_RICH_EDIT_MENU
     [Fact]
@@ -453,7 +503,7 @@ public sealed class WriterPaginatedEditorTests
             : [pictureParagraph]);
         int paragraph = secondPage ? 1 : 0;
         app.Editor.Selection = RichTextRange.Caret(app.Document.PositionAt(paragraph, 0));
-        if (compact) Assert.True(app.Menu.CommandDispatcher!.TryExecute("view.formatting-codes"));
+        Assert.True(app.Menu.CommandDispatcher!.TryExecute("view.formatting-codes"));
         if (zoom != 1) Assert.True(app.Menu.CommandDispatcher!.TryExecute("view.zoom.150"));
         var frame = app.RenderFrame();
         var bounds = WriterRenderCoordinates.ImageBounds(frame, Assert.Single(frame.Commands.OfType<BRenderCommand.DrawImage>()));
@@ -692,6 +742,10 @@ public sealed class WriterPaginatedEditorTests
         Assert.Same(shape, WriterGraphics.Selected(app.Editor));
         Assert.Contains("240 × 120 pt", view.Text);
 
+        // Not while the codes are out of sight, where nobody could say which one goes.
+        Assert.False(app.Menu.CommandDispatcher.TryExecute("formatcodes.remove-code"));
+        Assert.True(app.Menu.CommandDispatcher.TryExecute("view.formatting-codes"));
+        view.SetSelection(view.Text.IndexOf("[Text Box", StringComparison.Ordinal) + 2, view.Text.IndexOf("[Text Box", StringComparison.Ordinal) + 2);
         Assert.True(app.Menu.CommandDispatcher.TryExecute("formatcodes.remove-code"));
         Assert.Empty(app.Document.Shapes);
         Assert.DoesNotContain("[Text Box", view.Text);

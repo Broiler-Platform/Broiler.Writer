@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Broiler.Graphics;
@@ -52,7 +53,7 @@ internal sealed class WriterWindowsUiHost : WriterUiHost, IUiWindowHost
     public IUiHostWindow CreateHostWindow(UiHostWindowRequest request)
     {
         BWindow? owner = _getOwnerWindow();
-        var window = new WriterHostWindow(ToScreenPlacement(owner, request), owner, _getClipboardText, _setClipboardText);
+        var window = new WriterHostWindow(ToScreenPlacement(owner, request), owner, WindowUnder, _getClipboardText, _setClipboardText);
         _hostWindows.Add(window);
         window.Closed += (_, _) => _hostWindows.Remove(window);
         window.Show();
@@ -60,9 +61,15 @@ internal sealed class WriterWindowsUiHost : WriterUiHost, IUiWindowHost
     }
 
     /// <summary>
+    /// What is in front once a dialog has gone: the main window, or the dialog it lay on. All of them belong to the
+    /// main window, also the question that Page Layout asks.
+    /// </summary>
+    private BWindow? WindowUnder(WriterHostWindow window) => _hostWindows.LastOrDefault(other => other != window) ?? _getOwnerWindow();
+
+    /// <summary>
     /// Maps the requested placement from the owner's client coordinates onto the screen.
     ///
-    /// Broiler.UI positions a dialog against the window it belongs to — <c>GetDialogPlacement</c>
+    /// Broiler.UI positions a dialog against the window it belongs to — <c>WriterDialogs.Place</c>
     /// centers it in the main viewport — but a native window is placed on the desktop. Without the
     /// translation a dialog centered in a window that is itself halfway down a large monitor opens
     /// that far into the top-left corner of the screen instead. The client origin is in physical

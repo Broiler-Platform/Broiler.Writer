@@ -285,6 +285,7 @@ public sealed class WriterPictureEncodingTests
             File.WriteAllText(path, "previous contents");
             Assert.True(app.Menu.CommandDispatcher!.TryExecute("file.save-as"));
             Assert.IsType<StandardFileDialog>(app.Session.ModalElement).Accept(path);
+            WriterForms.ConfirmReplacing(app.Session.ModalElement);
             if (hasRelationships)
             {
                 Assert.Null(app.Session.ModalElement);

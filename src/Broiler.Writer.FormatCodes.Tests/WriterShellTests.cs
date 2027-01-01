@@ -89,6 +89,7 @@ public sealed class WriterShellTests
     public void The_Status_Line_Is_Two_Halves_And_Not_Seven_Segments()
     {
         using WriterApp app = CreateApp();
+        app.Editor.Document = WriterFixtures.Letter;
 
         string[] drawn = DrawnText(app);
 
@@ -131,13 +132,16 @@ public sealed class WriterShellTests
     public void The_Formatting_Codes_Pane_Is_Headed_And_Goes_Away_Whole()
     {
         using WriterApp app = CreateApp();
+        app.Menu.CommandDispatcher!.TryExecute("view.formatting-codes");
 
         Assert.Contains("Formatting Codes", DrawnText(app));
+        Assert.Contains("Hide", DrawnText(app));
 
-        app.Menu.CommandDispatcher!.TryExecute("view.formatting-codes");
+        app.Menu.CommandDispatcher.TryExecute("view.formatting-codes");
 
         // Header, splitter and pane leave together, so the document takes the whole space.
         Assert.DoesNotContain("Formatting Codes", DrawnText(app));
+        Assert.DoesNotContain("Hide", DrawnText(app));
     }
 
     [Fact]
@@ -194,8 +198,11 @@ public sealed class WriterShellTests
     public void Controls_Have_Descriptive_Tooltips()
     {
         using WriterApp app = CreateApp();
-        Assert.Equal("Document editor", app.Editor.ToolTipText);
-        Assert.Equal("Document actions toolbar", app.Toolbar.ToolTipText);
+
+        // Each control says what it does. The area around them had a tooltip too, and no more to say than its name.
+        Assert.Equal("", app.Editor.ToolTipText);
+        Assert.Equal("", app.Toolbar.ToolTipText);
+        Assert.All(app.Toolbar.Children, control => Assert.NotEmpty(control.ToolTipText));
     }
 
     [Fact]
@@ -212,8 +219,8 @@ public sealed class WriterShellTests
             .Select(child => child.GetSemanticNode().Name)
             .ToArray();
 
-        Assert.Equal(["New", "Open", "Save", "Undo", "B", "I", "U"], names);
-        Assert.DoesNotContain("Font...", names);
+        Assert.Equal(["New document", "Open", "Save", "Undo", "Bold", "Italic", "Underline"], names);
+        Assert.DoesNotContain("Font", names);
 
         // Every break the compact bar sets has to be for a control it actually has.
         foreach (UiElement child in app.Toolbar.Children)
@@ -228,9 +235,7 @@ public sealed class WriterShellTests
         Assert.True(app.Menu.CommandDispatcher!.TryExecute("edit.select-all"));
         app.RenderFrame();
 
-        int edit = Array.FindIndex(app.Menu.Items.ToArray(), item => item.Id == "edit");
-        Assert.True(app.Menu.Open());
-        app.Menu.SetSelectedPath([edit]);
+        Assert.Single(app.Menu.Titles, title => title.Text == "Edit").Click();
         string[] text = DrawnText(app);
 
         Assert.True(app.Menu.OverlayBounds.Bottom > app.Editor.Bounds.Top);

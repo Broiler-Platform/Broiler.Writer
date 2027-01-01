@@ -152,7 +152,7 @@ public sealed class WriterCharacterFormattingTests
         Assert.True(app.WriteDocument(output, "link.md"));
         Execute(app, "help.save-notes");
         var notes = Assert.IsType<StandardDialog>(app.Session.ModalElement);
-        Assert.Contains("markdown.inline-style", notes.Children.Single().Children.OfType<StandardRichEdit>().Single().Document.PlainText);
+        Assert.Contains("markdown.inline-style", WriterSession.Visible([notes]).OfType<StandardRichEdit>().Single().Document.PlainText);
         notes.Accept();
         output.Position = 0;
         Assert.True(app.LoadDocument(output, "link.md"));
@@ -261,9 +261,8 @@ public sealed class WriterCharacterFormattingTests
     }
 
     private static StandardEdit Field(WriterApp app, int index) =>
-        Assert.IsType<StandardDialog>(app.Session.ModalElement).Children.Single().Children.OfType<StandardEdit>().ElementAt(index);
+        Assert.IsType<StandardEdit>(WriterForms.Fields(app.Session.ModalElement)[index]);
     private static void Click(WriterApp app, string text) =>
-        Assert.Single(Assert.IsType<StandardDialog>(app.Session.ModalElement).Children.Single().Children.OfType<StandardButton>(),
-            button => button.Text == text).Click();
+        WriterForms.Button(app.Session.ModalElement, text).Click();
     private static WriterUiHost CreateHost() => new(() => new BSize(1200, 800), () => 1, () => { }, _ => { });
 }

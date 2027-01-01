@@ -9,6 +9,7 @@ using Broiler.Graphics.RenderList;
 using Broiler.Graphics.Resources;
 using Broiler.Graphics.Windowing;
 using Broiler.Graphics.Windows;
+using Broiler.Hosting.Windows.Accessibility;
 using Broiler.Input.Keyboard;
 using Broiler.UI;
 using Broiler.UI.Standard;
@@ -34,10 +35,15 @@ namespace Broiler.Writer;
 /// </remarks>
 [SupportedOSPlatform("windows7.0")]
 internal sealed class WriterHostWindow : Direct2DWindow, IUiHostWindow, IUiWindowChromeHost,
-    IUiClipboardHost, IUiTextInputHost, IUiImageHost
+    IUiClipboardHost, IUiTextInputHost, IUiImageHost, IWriterCaretHost
 {
+    private const double TooltipTickMilliseconds = 33;
+
     private readonly WriterUiHost _host;
+    private readonly Func<WriterHostWindow, BWindow?> _windowUnder;
     private UiSession? _session;
+    private WriterTooltip? _tooltip;
+    private WindowsAutomationBridge? _automation;
 
 #pragma warning disable CS0618
     private readonly StandardLegacyGraphicsInputAdapter _legacyInput = new("broiler-writer-dialog");
@@ -46,6 +52,7 @@ internal sealed class WriterHostWindow : Direct2DWindow, IUiHostWindow, IUiWindo
     public WriterHostWindow(
         UiHostWindowRequest request,
         BWindow? owner,
+        Func<WriterHostWindow, BWindow?> windowUnder,
         Func<string?>? getClipboardText,
         Action<string>? setClipboardText)
         : base(new BWindowOptions
@@ -68,6 +75,7 @@ internal sealed class WriterHostWindow : Direct2DWindow, IUiHostWindow, IUiWindo
             Owner = request.IsModal ? owner : null,
         })
     {
+        _windowUnder = windowUnder;
         _host = new WriterUiHost(
             () => ClientSize,
             () => DpiScale,
@@ -96,6 +104,14 @@ internal sealed class WriterHostWindow : Direct2DWindow, IUiHostWindow, IUiWindo
     public void Bind(UiSession session)
     {
         _session = session ?? throw new ArgumentNullException(nameof(session));
+
+        // The dialog is the session's one root and its window is on screen by now, so a screen
+        // reader finds the dialog itself and not an empty window. The session hands the questions
+        // to the main window's dispatcher, which it shares.
+        _automation?.Dispose();
+        _automation = new WindowsAutomationBridge(RenderNativeHandle, session, session.Roots[0], () => DpiScale);
+        _tooltip = new WriterTooltip(session, InvalidateIfAlive, SetTicking);
+        _host.Overlay = _tooltip.Draw;
         InvalidateIfAlive();
     }
 
@@ -142,6 +158,8 @@ internal sealed class WriterHostWindow : Direct2DWindow, IUiHostWindow, IUiWindo
 
     public void ClearCaret(UiElement owner) => _host.ClearCaret(owner);
 
+    UiTextCaretInfo? IWriterCaretHost.LastCaret => _host.LastCaret;
+
     public BImageHandle CreateImage(ReadOnlySpan<byte> encodedImage) => _host.CreateImage(encodedImage);
 
     public void ReleaseImage(BImageHandle image) => _host.ReleaseImage(image);
@@ -157,6 +175,24 @@ internal sealed class WriterHostWindow : Direct2DWindow, IUiHostWindow, IUiWindo
 
     protected override void OnPointerUp(BPointerEventArgs e) => Dispatch(_legacyInput.FromPointerButton(e));
 
+    protected override void OnPointerLeave()
+    {
+        if (_session is { IsDisposed: false, CapturedElement: null })
+            Dispatch(WriterWindowInput.PointerLeft());
+    }
+
+    protected override void OnAnimationTick() => _tooltip?.Tick();
+
+    private void SetTicking(bool ticking)
+    {
+        if (IsDisposed || NativeHandle == IntPtr.Zero)
+            return;
+        if (ticking)
+            StartAnimationTimer(TooltipTickMilliseconds);
+        else
+            StopAnimationTimer();
+    }
+
     protected override void OnMouseWheel(BMouseWheelEventArgs e) => Dispatch(_legacyInput.FromMouseWheel(e));
 
     protected override void OnKeyDown(BKeyEventArgs e) => Dispatch(_legacyInput.FromKey(e, KeyboardKeyTransition.Down));
@@ -165,11 +201,23 @@ internal sealed class WriterHostWindow : Direct2DWindow, IUiHostWindow, IUiWindo
 
     protected override void OnTextInput(BTextInputEventArgs e) => Dispatch(_legacyInput.FromText(e));
 
+    protected override void OnNativeWindowMessage(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam)
+    {
+        base.OnNativeWindowMessage(hwnd, message, wParam, lParam);
+        WriterNativeFocus.OnMessage(NativeHandle, RenderNativeHandle, hwnd, message, wParam);
+    }
+
     protected override void Dispose(bool disposing)
     {
+        if (disposing)
+            _automation?.Dispose();
+
         // Destroy the native window when the framework disposes this host window.
         if (disposing && !IsDisposed)
+        {
+            WriterNativeFocus.GiveBack(NativeHandle, _windowUnder(this)?.NativeHandle ?? IntPtr.Zero);
             Close();
+        }
 
         base.Dispose(disposing);
     }
@@ -198,14 +246,15 @@ internal sealed class WriterHostWindow : Direct2DWindow, IUiHostWindow, IUiWindo
     /// Routes native input into the hosted session. Dispatching can close the dialog — its Cancel
     /// button, or the owner-drawn close button — which disposes the session *and* this window while
     /// the call is still on the stack, so nothing here may assume it is still alive once
-    /// <see cref="UiSession.DispatchInput"/> returns.
+    /// <see cref="WriterWindowInput.Dispatch"/> returns.
     /// </summary>
     private void Dispatch(UiInputEvent input)
     {
         if (_session is null || _session.IsDisposed)
             return;
 
-        if (_session.DispatchInput(input))
+        _tooltip?.Track(input);
+        if (WriterWindowInput.Dispatch(_session, input))
             InvalidateIfAlive();
     }
 
