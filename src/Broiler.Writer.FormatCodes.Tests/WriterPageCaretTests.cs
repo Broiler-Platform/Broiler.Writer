@@ -95,6 +95,19 @@ public sealed class WriterPageCaretTests
         Assert.True(margin.Left > word.Left);
     }
 
+    [Fact]
+    public void Spaces_Nobody_Is_To_See_Take_No_Room()
+    {
+        // A letter behind them is not to be seen either, and measured nothing.
+        RichTextParagraph word = RichTextParagraph.Plain("word");
+        using var session = Open(word.InsertText(4, "  ", InlineStyle.Default with { Hidden = true }));
+        BRect behind = Caret(session);
+
+        session.App.Editor.Selection = RichTextRange.Caret(session.App.Document.PositionAt(0, 4));
+
+        Assert.Equal(Caret(session), behind);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

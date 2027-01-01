@@ -167,11 +167,13 @@ internal sealed class WriterPageLineIndex : IRichEditGeometry
             .WithPageGeometry((_document.PageGeometry ?? PageGeometry.A4) with { Width = 10_000, ColumnCount = 1 });
         using PaginatedDocument pages = WriterPageLayout.Paginate(alone, _fontFamily);
         var set = new WriterPageLineIndex(pages, alone, _fontFamily);
-        double width = set.GetCaret(alone.PositionAt(0, offset - line.Start)) is { Bounds.IsEmpty: false } letter &&
-            set.GetCaret(alone.PositionAt(0, line.VisibleEnd - line.Start)) is { Bounds.IsEmpty: false } last
-            ? Math.Abs(letter.Bounds.Left - last.Bounds.Left) : 0;
+        double width = Seen(offset - line.Start) is { IsEmpty: false } letter && Seen(line.VisibleEnd - line.Start) is { IsEmpty: false } last
+            ? Math.Abs(letter.Left - last.Left) : 0;
         _blank = (line, offset, width);
         return width;
+
+        // Nothing is measured for this one, where the letter is not to be seen either, as in hidden text.
+        BRect Seen(int place) => set.Find(0, place, null) is { } found && place <= found.VisibleEnd ? found.CaretBounds(place, null) : BRect.Empty;
     }
 
 #if !BROILER_DOCUMENTS_SOURCE_GEOMETRY
