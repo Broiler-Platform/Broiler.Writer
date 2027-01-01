@@ -88,7 +88,6 @@ jobs:
         if: matrix.test
         env:
           BROILER_WRITER_PICTURES: ${{ runner.temp }}/pictures
-          BROILER_NARRATOR: '1'
         run: dotnet test ${{ matrix.solution }} -c Release --no-build
 
       # What the Writer looked like on Windows while it was checked, for somebody to look at.

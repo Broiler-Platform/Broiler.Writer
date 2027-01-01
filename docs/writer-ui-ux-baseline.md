@@ -28,7 +28,7 @@ Three ways of looking at it were used, because each shows something the others c
 - **The Windows build under Wine 9.** Published for `win-x64` on the ordinary runtime, driven by real key presses, and read by a UI Automation client in a process of its own. It has the message loop, the Direct2D windows and the native focus that the first way leaves out.
 - **The browser build in Chromium.** Driven through its page.
 
-None of these is Windows. Narrator, high contrast, display scales other than 100%, touch, and any Android device are still to be checked, and the roadmap keeps those items open. The Linux head was opened in a window of 651 × 511 and drew what the suite expects, but it reads its keys from devices that machine did not have. The Android head was compiled against Android's reference assemblies and not built into an app.
+None of these is Windows. That came at the end, with milestone M7, and so did the screen readers, other display scales, the Linux head with real keys and the Android app. The [verification](writer-ui-ux-verification.md) has the results.
 
 ## The review's findings
 
@@ -40,8 +40,8 @@ Every finding could be reproduced.
 | Save As opened in the launcher's folder | The picker started in the process's working directory | [WriterFoldersTests](../src/Broiler.Writer.FormatCodes.Tests/WriterFoldersTests.cs) | Fixed (1.2) |
 | Undoing every edit still triggered the close prompt | The title kept its mark and the prompt appeared | [WriterDocumentChangesTests](../src/Broiler.Writer.FormatCodes.Tests/WriterDocumentChangesTests.cs) | Fixed (1.3) |
 | A failed picture was recorded and never shown | The message was set and drawn nowhere | [WriterOutcomeTests](../src/Broiler.Writer.FormatCodes.Tests/WriterOutcomeTests.cs) | Fixed (1.4) |
-| Windows exposed one unnamed client pane | The client found `Pane ''` and nothing in it | [Steps below](#checks-that-need-a-native-window) | Connected (2.1), open on Windows |
-| File, Font and Save As did not expose their controls | The same cause, in the dialogs' own windows | [WriterAccessibilityTests](../src/Broiler.Writer.FormatCodes.Tests/WriterAccessibilityTests.cs) for the names | Connected (2.1), open on Windows |
+| Windows exposed one unnamed client pane | The client found `Pane ''` and nothing in it | [The checks from outside](../src/Broiler.Writer.Windows.Tests/WriterFromOutsideTests.cs) | Fixed (2.1) |
+| File, Font and Save As did not expose their controls | The same cause, in the dialogs' own windows | [WriterAccessibilityTests](../src/Broiler.Writer.FormatCodes.Tests/WriterAccessibilityTests.cs) for the names, and the checks from outside | Fixed (2.1, 2.2) |
 | At 651 × 511 Page Layout's labels ran together | Eight slots of 75 pixels for labels of up to 109 | [WriterDialogActionTests](../src/Broiler.Writer.FormatCodes.Tests/WriterDialogActionTests.cs) | Fixed (3.4) |
 | Status text was cut off | The counts ended in an ellipsis beside two disabled page buttons | [WriterStatusBarTests](../src/Broiler.Writer.FormatCodes.Tests/WriterStatusBarTests.cs) | Fixed (3.5) |
 | 200% zoom left the editing area blank | The caret was at 313 in an editor that ends at 305, and at 400% at 545 | [WriterReadingPlaceTests](../src/Broiler.Writer.FormatCodes.Tests/WriterReadingPlaceTests.cs) | Fixed (3.1) |
@@ -109,7 +109,7 @@ Roadmap item 0.4 asks for the coverage that keeps it that way. All of it existed
 
 ## Checks that need a native window
 
-To be done on Windows, on the published build. Those with a result were done under Wine.
+Written down while there was only Wine, where those with a result were done. Milestone M7 has done them on Windows, [from outside](../src/Broiler.Writer.Windows.Tests/WriterFromOutsideTests.cs) and for the published build as well. Of item 8, 200% is left. What they found is in the [verification](writer-ui-ux-verification.md#what-turned-up).
 
 1. Start the Writer and open it in a UI Automation inspector. The window holds one child with the toolbar, the document, the Formatting Codes, the status line and the menu bar. *Under Wine the client read them all: "Save" is an enabled button described as "Save (Ctrl+S)", and the document has the focus. A press arriving on another thread opened the picker in 0.2 seconds, and its window could be read the same way. An open menu was read entry by entry, as "Bold, checked, Ctrl+B", with the focus on the one the arrows had reached.*
 2. Type into a new document and press Ctrl+S. Type a name without touching the mouse and press Enter. Type a character, undo it and press Alt+F4: the Writer closes without a question. Repeat with a redo in between: it asks. *Passed under Wine, as did zooming to 200% and resizing at 635 × 472 with the caret in view.*

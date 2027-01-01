@@ -118,9 +118,11 @@ change is needed. Linux's File → Exit is guarded and Escape dismisses dialogs.
 window-manager close still bypasses confirmation because the current graphics package exposes
 only a latched close flag, without a cancellation/reset API.
 
-Open and Save As start in the folder of the open document, then in the one a document was last
-opened from or saved to, and otherwise in Documents. Pictures have a folder of their own. A folder is
+Open and Save As start in the folder of the open document, then in the one a document was last opened
+from or saved to, and otherwise in Documents. Pictures have a folder of their own. A folder is
 remembered once something has been read from it or written to it, and one that is gone is passed over.
+A whole path can be typed or pasted into the name box as well, with quotes or without. A folder is gone
+to, and one that is not there is said to be missing and not made.
 
 Saving under the name of another file asks before it is replaced, and a save that would lose
 something shows what. **Enter** never does either: it goes back to the picker, for another name or
@@ -134,9 +136,9 @@ or dismissed. It offers to try again or choose another file, and shows the whole
 Dialogs work without a mouse. **Tab** and **Shift+Tab** move between the controls, and **Ctrl+Tab**
 leaves a field that types its tabs, such as the text editor of Page Layout. What Tab arrives at is
 selected, so typing replaces it. **Enter** presses the main button, the one in blue, from every field
-and from every drop-down list, which opens with **Space** or an arrow. **Escape** leaves without
-changing anything. In Page Layout, Escape and the close button leave the text editor first, and ask
-if something was typed there.
+and from every drop-down list, which opens with **Space** or an arrow. In the color dialog it takes the
+color the keyboard is at. **Escape** leaves without changing anything. In Page Layout, Escape and the
+close button leave the text editor first, and ask if something was typed there.
 
 A form that cannot be applied says why under its fields, marks the one that is to blame and puts the
 keyboard there. It scrolls where the window is too low for it, and a dialog finds its place again
@@ -198,6 +200,10 @@ renderer can honour. It groups faces into weight-stretch-style families, so "Ari
 family — it is Arial at weight 900, reached through the dialog's weight box. A name the file scan
 produces but `CreateTextFormat` cannot resolve is silently replaced with Segoe UI, which is what
 about sixty of the file scan's 270 names would be here.
+
+The Formatting Codes are counted in letters that are all equally wide. `WriterFonts.OneWidth` takes the
+first font for them that is so when it is measured, because one that is missing is answered with
+another, and then the caret would be beside the text.
 
 The Linux and Android heads draw through the software rasterizer, which resolves a family to a
 file rather than to a host font service. Both call `BSystemFonts.InstallFontFileResolver()` in
@@ -335,6 +341,10 @@ footers and notes are not.
 is named is a key that is answered. In the browser **Ctrl+N**, **Ctrl+P**, **Ctrl+Shift+P** and the
 alignment keys are the browser's own, and the menus there do not name them.
 
+On Android a finger drawn over the page moves the page, and a touch places the caret. Holding a word
+selects it and offers to cut, copy and paste, and moving on from there selects more. On Windows and in
+the browser a finger is the mouse.
+
 In the menu bar **Down** opens a menu. **Right** goes into the entries behind another one and **Left**
 comes back, a letter goes to the entry that begins with it, and **Escape** goes back a step. An entry
 that would do nothing is grey, and the arrows pass over it. A menu that is longer than its window
@@ -350,17 +360,35 @@ other threads, and `WriterUiDispatcher` keeps them until the window's own loop t
 
 The entries of a menu are elements like any other. Each has its name, whether it is on, and its keys,
 as in *Bold, checked, Ctrl+B*, and the keyboard really goes from one to the next, which is what a
-screen reader follows. The connection has been read by an outside client under Wine and not yet with
-Narrator on Windows. [The record](docs/writer-ui-ux-baseline.md#checks-that-need-a-native-window)
-lists what is left to check.
+screen reader follows. What a command does to the formatting is announced, as is what became of a save,
+an open or a search.
+
+[What NVDA](docs/writer-ui-ux-verification.md#what-nvda-says) and [Narrator
+say](docs/writer-ui-ux-verification.md#what-narrator-says) on the way through a document is written
+down, and for NVDA it is checked again with every pull request. Where a word is on the screen cannot be
+asked for yet, and in the browser and on Android the text of the document cannot be read at all.
+
+## Where the platforms differ
+
+| | Windows | Linux | Android | Browser |
+|---|---|---|---|---|
+| Dialogs | Windows of their own | Inside the window | Inside the window | Inside the page |
+| Files | The Writer's picker | The Writer's picker | The system's picker | The browser's picker, or a download |
+| After a save | The document is saved | The document is saved | The document is saved | A download leaves it marked as changed, because nobody knows whether it arrived |
+| A document that was not saved | Asked about on leaving | Asked about on File → Exit, and not when the window manager closes the window | Comes back with the app | Offered when the page is opened again |
+| Printing | Yes | With CUPS | The system's print dialog | No |
+| Keys | All of the above | All of the above | With a keyboard | Without those the browser keeps |
+| The scale of the display | Followed, also while it runs | Not followed | Followed | Followed |
+| Screen readers | Narrator, NVDA and others | No | No | The status line only |
 
 ## UI and UX roadmap
 
 The [Writer UI and UX roadmap](docs/writer-ui-ux-roadmap.md) tracks improvements
 to file commands, accessibility, zoom, the writing workspace, search and formatting.
 Each milestone includes implementation tasks and acceptance checks. The
-[baseline](docs/writer-ui-ux-baseline.md) records what was found, how to see it again, and what is
-still open.
+[baseline](docs/writer-ui-ux-baseline.md) records what was found and how to see it again, and the
+[verification](docs/writer-ui-ux-verification.md) what was checked at the end, where, and what is still
+open.
 
 ## Solutions
 
@@ -374,6 +402,7 @@ does not drag in another platform's backends.
 | `Broiler.Android.Writer.slnx` | `src/Broiler.Writer.Android` | 59 |
 | `Broiler.WebAssembly.Writer.slnx` | `src/Broiler.Writer.WebAssembly` | 51 |
 | `Broiler.Writer.Tests.slnx` | `src/Broiler.Writer.FormatCodes.Tests` | 55 |
+| `Broiler.Windows.Writer.Tests.slnx` | `src/Broiler.Writer.Windows.Tests` | 4 |
 
 The solutions are **generated, not hand-edited**. `eng/solutions.json` declares each entry
 point and the platform boundaries it must not cross; `scripts/update-solutions.ps1` walks the
@@ -402,12 +431,21 @@ projects by changing the reference graph, then regenerate.
 - **Build** — the Windows head on `windows-latest`, the Linux head on `ubuntu-latest`.
 - **Tests** — the suite on both hosts, because the shared Writer core does clipboard and
   file-dialog work that is easy to make accidentally platform-specific.
+- **Windows head from outside** — the Writer, started on the desktop of a Windows machine and used
+  with real keys, the mouse and UI Automation, with NVDA beside it. It keeps pictures of what there was
+  to see as `windows-pictures`. What only happens there, such as a window that vanishes behind another,
+  no other job can see.
+- **Android head from outside** — the same on an emulator of a phone: fingers on the keyboard of the
+  screen, turning it, leaving the Writer and coming back, and Android's own file picker. It keeps
+  `android-pictures`.
 - **Android head** and **WebAssembly head** — separate jobs, since each pays for a
   workload the others should not. The WebAssembly job publishes as well as builds: this app
   must publish trimmed, and only a publish exercises that.
 - **Publish** — `Release-Windows` and `Release-Linux`, the runtime-identifier-pinned
   configurations. They are project-level builds by necessity: the solutions declare only
-  `Debug` and `Release`, so a solution-level build with either fails `MSB4126`.
+  `Debug` and `Release`, so a solution-level build with either fails `MSB4126`. The NativeAOT
+  executable for Windows is then used from outside like the other one, because trimming takes away what
+  nothing seems to call, and what calls the accessibility of a window is Windows.
 
 [`publish.yml`](.github/workflows/publish.yml) is dispatch-only. It publishes the Windows and
 Linux Writer in two variants each, and the Android Writer as a signed app bundle and APK:
@@ -514,9 +552,11 @@ NuGet package versions are managed centrally in
 package version.
 
 The platform hosting glue — the Win32 clipboard and window sizing, the X11 clipboard and evdev
-input coordination, and the Android view, canvas renderer, inset layout and input connection —
-comes from the `Broiler.Hosting.Windows`, `Broiler.Hosting.Linux` and `Broiler.Hosting.Android`
-packages, the same ones the other Broiler applications use.
+input coordination, and the Android view, canvas renderer and inset layout — comes from the
+`Broiler.Hosting.Windows`, `Broiler.Hosting.Linux` and `Broiler.Hosting.Android` packages, the same
+ones the other Broiler applications use. The connection to the keyboard of a phone is the Writer's
+own. `WriterKeyboardView` in the Android head has it, and `WriterScreenKeyboard` in the core does what
+the keyboard says, where the suite can test it.
 
 ## Repository layout
 
@@ -525,9 +565,11 @@ packages, the same ones the other Broiler applications use.
 | `src/Broiler.Writer` | Shared application (`Broiler.Writer.Core`) — window, dialogs, menu, toolbar, icons, RichEdit surface, palette, format registry, reveal-codes controller, pane layout, shortcuts and zoom |
 | `src/Broiler.Writer.FormatCodes` | UI-independent Formatting Codes projection scheduler; depends only on `Broiler.Documents.FormatCodes` |
 | `src/Broiler.Writer.FormatCodes.Tests` | xUnit suite — format codes, document load, image render, PDF policy, zoom, desktop host smoke, and whole sessions in `WriterSession` |
+| `src/Broiler.Writer.Windows.Tests` | The Windows head from outside — keys, mouse, UI Automation and NVDA. It uses the keyboard, the mouse and the clipboard of the machine while it runs |
 | `src/Broiler.Writer.Windows` | Windows head — `WinExe`, Direct2D, Win32 clipboard, and the break-out host that gives each dialog its own OS window |
 | `src/Broiler.Writer.Linux` | Linux head — X11 clipboard and input coordination |
-| `src/Broiler.Writer.Android` | Android head — activity, manifest, resources |
+| `src/Broiler.Writer.Android.Tests` | The Android head from outside, on an emulator, with adb. It clears what the Writer has stored there |
+| `src/Broiler.Writer.Android` | Android head — activity, keyboard, manifest, resources |
 | `src/Broiler.Writer.WebAssembly` | Browser head — direct-Canvas 2D backend, browser file picker and download |
 | `eng/`, `scripts/` | Solution manifest and generator |
 | `.github/` | CI and release workflows, and the `setup-broiler` composite action |
