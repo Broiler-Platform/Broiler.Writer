@@ -116,9 +116,10 @@ internal sealed class WindowsNarrator : IDisposable
 {
     public WindowsNarrator()
     {
-        // No tour, and no window of its own in front.
+        // No tour, no window of its own in front, and no notices, which it would read.
         foreach ((string key, string name) in new[] { ("QuickStart", "RunQuickStart"), ("NarratorHome", "AutoStart") })
             Registry.SetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Narrator\" + key, name, 0);
+        Registry.SetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\PushNotifications", "ToastEnabled", 0);
         Process.Start(new ProcessStartInfo("narrator.exe") { UseShellExecute = true });
         Thread.Sleep(6000);
     }

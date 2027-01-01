@@ -67,12 +67,14 @@ internal sealed class WindowsWriter : IDisposable
             handle => !handle.IsNull, "The window of the Writer");
         Window = WindowsControl.Of(Main);
         WindowsControl.Automation.AddNotificationEventHandler(WindowsControl.Automation.ElementFromHandle(Main), TreeScope.TreeScope_Subtree, null!, _listener);
+
+        // Whatever else has just been started, such as Narrator, may have the front for a while.
         Until(() =>
         {
             if (WindowsInput.Foreground().Process != _process.Id)
                 WindowsInput.BringToFront(Main);
             return WindowsInput.Foreground();
-        }, front => front.Process == _process.Id, "The Writer in front of everything else");
+        }, front => front.Process == _process.Id, () => "The Writer in front of everything else", TimeSpan.FromSeconds(40));
     }
 
     /// <summary>Ends the Writer without asking it, and starts it again.</summary>

@@ -329,6 +329,9 @@ public sealed class WriterFromOutsideTests(ITestOutputHelper output) : IDisposab
         {
             string heard = narrator.HeardAfter(action, expected);
             output.WriteLine($"{what}: {heard}");
+
+            // It reads out notices about its new features, in the middle of whatever it was saying.
+            Assert.SkipWhen(!heard.Contains(expected) && heard.Contains("Narrator"), "Narrator talked about itself, and not about the Writer.");
             return heard;
         }
     }
