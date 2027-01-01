@@ -24,7 +24,7 @@ internal static unsafe class WindowsInput
         ["Enter"] = VIRTUAL_KEY.VK_RETURN, ["Tab"] = VIRTUAL_KEY.VK_TAB, ["Escape"] = VIRTUAL_KEY.VK_ESCAPE, ["Space"] = VIRTUAL_KEY.VK_SPACE,
         ["Left"] = VIRTUAL_KEY.VK_LEFT, ["Up"] = VIRTUAL_KEY.VK_UP, ["Right"] = VIRTUAL_KEY.VK_RIGHT, ["Down"] = VIRTUAL_KEY.VK_DOWN,
         ["Home"] = VIRTUAL_KEY.VK_HOME, ["End"] = VIRTUAL_KEY.VK_END, ["Delete"] = VIRTUAL_KEY.VK_DELETE, ["Backspace"] = VIRTUAL_KEY.VK_BACK,
-        ["Plus"] = VIRTUAL_KEY.VK_OEM_PLUS, ["Minus"] = VIRTUAL_KEY.VK_OEM_MINUS,
+        ["Insert"] = VIRTUAL_KEY.VK_INSERT, ["Plus"] = VIRTUAL_KEY.VK_OEM_PLUS, ["Minus"] = VIRTUAL_KEY.VK_OEM_MINUS,
     };
 
     /// <summary>Presses keys together, such as "Ctrl+Shift+F3".</summary>

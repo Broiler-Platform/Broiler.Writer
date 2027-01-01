@@ -17,6 +17,18 @@ public sealed class WriterFromOutsideTests(ITestOutputHelper output) : IDisposab
     /// <summary>A word that is half bold, and the same word three more times, once on the next page.</summary>
     private const string Apples = @"{\rtf1\ansi\deff0{\fonttbl{\f0 Arial;}}\f0\fs24 An ap{\b ple} a day.\par Another apple.\page\par One more apple, and an apple.\par}";
 
+    /// <summary>A PDF that says "Quarterly figures" to whoever knows "open sesame".</summary>
+    private const string LockedPdf =
+        "JVBERi0xLjcKMSAwIG9iago8PCAvVHlwZSAvQ2F0YWxvZyAvUGFnZXMgMiAwIFIgPj4KZW5kb2JqCjIgMCBvYmoKPDwgL1R5cGUgL1BhZ2VzIC9LaWRzIFszIDAgUl0gL0NvdW50IDEgPj4KZW5kb2" +
+        "JqCjMgMCBvYmoKPDwgL1R5cGUgL1BhZ2UgL1BhcmVudCAyIDAgUiAvTWVkaWFCb3ggWzAgMCA2MTIgNzkyXSAvUmVzb3VyY2VzIDw8IC9Gb250IDw8IC9GMSA0IDAgUiA+PiA+PiAvQ29udGVudHMg" +
+        "NSAwIFIgPj4KZW5kb2JqCjQgMCBvYmoKPDwgL1R5cGUgL0ZvbnQgL1N1YnR5cGUgL1R5cGUxIC9CYXNlRm9udCAvSGVsdmV0aWNhIC9FbmNvZGluZyAvV2luQW5zaUVuY29kaW5nID4+CmVuZG9iag" +
+        "o1IDAgb2JqCjw8IC9MZW5ndGggNDggPj4Kc3RyZWFtCgQozHrFTYIEPgwmqXhP6/IbSbvZOrGS19AS1mnYd4T24W1ZEYB3j/JlBu6zFmoKlgplbmRzdHJlYW0KZW5kb2JqCjYgMCBvYmoKPDwgL0Zp" +
+        "bHRlciAvU3RhbmRhcmQgL1YgMiAvUiAzIC9MZW5ndGggMTI4IC9QIC00IC9PIDw4OTUyN0FEQ0FBN0Y5RTI5RTI2QTg2NDlEQUUwRkZCMkU4QUQ1NzAxRjQyNkVGOTM3MEVGOUVDNUY4RDA0QzU5Pi" +
+        "AvVSA8MDgxQTBENzhGRjQ0RDYxMEFCQTg0RTRDQTdFN0E2RUQwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMD4gPj4KZW5kb2JqCnhyZWYKMCA3CjAwMDAwMDAwMDAgNjU1MzUgZiAKMDAw" +
+        "MDAwMDAwOSAwMDAwMCBuIAowMDAwMDAwMDU4IDAwMDAwIG4gCjAwMDAwMDAxMTUgMDAwMDAgbiAKMDAwMDAwMDI0MSAwMDAwMCBuIAowMDAwMDAwMzM4IDAwMDAwIG4gCjAwMDAwMDA0MzYgMDAwMD" +
+        "AgbiAKdHJhaWxlcgo8PCAvU2l6ZSA3IC9Sb290IDEgMCBSIC9FbmNyeXB0IDYgMCBSIC9JRCBbPDAzMEUxOTI0MkYzQTQ1NTA1QjY2NzE3Qzg3OTI5REE4PiA8MDMwRTE5MjQyRjNBNDU1MDVCNjY3" +
+        "MTdDODc5MjlEQTg+XSA+PgpzdGFydHhyZWYKNjQzCiUlRU9GCg==";
+
     private readonly WindowsWriter _writer = new();
 
     public void Dispose()
@@ -143,6 +155,24 @@ public sealed class WriterFromOutsideTests(ITestOutputHelper output) : IDisposab
         _writer.Focus("Document");
     }
 
+    [Fact]
+    public void What_Is_Typed_For_A_Password_Is_Told_To_Nobody()
+    {
+        string file = Path.Combine(_writer.Folder, "locked.pdf");
+        File.WriteAllBytes(file, Convert.FromBase64String(LockedPdf));
+        Open(file);
+        WindowsControl dialog = _writer.Dialog("Password for locked.pdf");
+        WindowsControl field = _writer.Focus("Password");
+        _writer.Type("open sesame");
+        _writer.Press("Shift+Home");
+
+        Assert.True(field.IsPassword);
+        Assert.DoesNotContain(dialog.All, control => control.Everything.Contains("sesame", StringComparison.Ordinal));
+        output.WriteLine(dialog.Describe());
+        _writer.Press("Enter");
+        WindowsWriter.Until(() => _writer.Document.Text, text => text.Contains("Quarterly figures", StringComparison.Ordinal), "The text that the password opens");
+    }
+
     /// <summary>The exit check of M2: everything that Narrator would say is read here.</summary>
     [Fact]
     public void A_Document_Is_Made_Formatted_And_Opened_Again_Without_Seeing_It()
@@ -244,6 +274,59 @@ public sealed class WriterFromOutsideTests(ITestOutputHelper output) : IDisposab
         {
             action();
             string heard = reader.Heard();
+            output.WriteLine($"{what}: {heard}");
+            return heard;
+        }
+    }
+
+    /// <summary>The exit check of M2 word for word, with the screen reader that comes with Windows.</summary>
+    [Fact]
+    public void Narrator_Is_Told_Enough_To_Make_A_Document()
+    {
+        Assert.SkipUnless(WindowsDesktop.IsNobodys, "Starts Narrator, which speaks, and is left to the machines of the continuous integration.");
+        string file = Path.Combine(_writer.Folder, "told.rtf");
+        using var narrator = new WindowsNarrator();
+
+        string start = After("the start", _writer.Restart);
+        Assert.SkipWhen(start.Length == 0, "Narrator does not copy what it has said in this version of Windows.");
+        Assert.Contains("Document", start);
+
+        // Create a document, select and bold text.
+        After("Ctrl+N and typing", () =>
+        {
+            _writer.Press("Ctrl+N");
+            _writer.Type("Plain and bold");
+        });
+        Assert.Contains("bold selected", After("Ctrl+Shift+Left", () => _writer.Press("Ctrl+Shift+Left")));
+        Assert.Contains("Bold on", After("Ctrl+B", () => _writer.Press("Ctrl+B")));
+
+        // Inspect the Formatting Codes.
+        Assert.Contains("Formatting Codes shown", After("Home, Ctrl+Shift+F3", () => _writer.Press("Home", "Ctrl+Shift+F3")));
+        Assert.Contains("Formatting Codes", After("F6", () => _writer.Press("F6")));
+        After("End, Left", () => _writer.Press("End", "Left"));
+        Assert.Contains("Document", After("Escape", () => _writer.Press("Escape")));
+
+        // Open Font and cancel it.
+        After("F6, F6", () => _writer.Press("F6", "F6"));
+        After("Down, Right, Right", () => _writer.Press("Down", "Right", "Right"));
+        Assert.Contains("Font", After("Down", () => _writer.Press("Down")));
+        Assert.Contains("Segoe UI", After("Enter", () => _writer.Press("Enter")));
+        Assert.Contains("Document", After("Escape", () => _writer.Press("Escape")));
+
+        // Save and reopen.
+        Assert.Contains("File name", After("Ctrl+S", () => _writer.Press("Ctrl+S")));
+        After("the name and Enter", () =>
+        {
+            _writer.Type(file);
+            _writer.Press("Enter");
+            _writer.UntilGone("Save As");
+        });
+        After("Ctrl+N", () => _writer.Press("Ctrl+N"));
+        Assert.Contains("Plain and bold", After("Ctrl+O, the name and Enter", () => Open(file)));
+
+        string After(string what, Action action)
+        {
+            string heard = narrator.HeardAfter(action);
             output.WriteLine($"{what}: {heard}");
             return heard;
         }
@@ -368,6 +451,29 @@ public sealed class WriterFromOutsideTests(ITestOutputHelper output) : IDisposab
         Thread.Sleep(500);
         output.WriteLine(WindowsInput.Stack());
         _writer.Focus("Document");
+    }
+
+    /// <summary>And one that lies on another has to leave that one in front, and not the window under both.</summary>
+    [Fact]
+    public void A_Question_In_Front_Of_A_Dialog_Gives_The_Keyboard_Back_To_It()
+    {
+        _writer.Type("words");
+        _writer.Choose("File", "Page Layout");
+        WindowsWriter.Find(_writer.Dialog("Page Layout"), "Button", "Edit text").Press();
+        string editor = WindowsWriter.Until(() => WindowsControl.Focused, control => control.Kind is "Edit" or "Document", "A text field with the keyboard").Name;
+        _writer.Type("more ");
+        _writer.Press("Escape");
+        _writer.Dialog("Changed text");
+        _writer.Focus("Apply");
+        output.WriteLine($"'{editor}' had the keyboard. {WindowsInput.Stack()}");
+
+        _writer.Press("Escape");
+        _writer.UntilGone("Changed text");
+        WindowsWriter.Until(() => WindowsInput.TitleOf(WindowsInput.Foreground().Window), title => title == "Page Layout", "Page Layout in front");
+        _writer.Focus(editor);
+        _writer.Type("and more ");
+        output.WriteLine($"{WindowsControl.Focused}: '{WindowsControl.Focused.Text}'");
+        Assert.Contains("and more ", WindowsControl.Focused.Text);
     }
 
     [Fact]

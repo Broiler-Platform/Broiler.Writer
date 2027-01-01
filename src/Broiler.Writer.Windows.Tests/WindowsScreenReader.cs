@@ -1,14 +1,15 @@
 using System.Diagnostics;
 using System.Text;
 using System.Text.RegularExpressions;
+using Microsoft.Win32;
 
 namespace Broiler.Writer.Windows.Tests;
 
 /// <summary>NVDA beside the Writer, and what it says.</summary>
 /// <remarks>
 /// What a client can read and what somebody hears are two things: a screen reader decides which of it to say, and in
-/// which order. Narrator, which comes with Windows, keeps no record of that. NVDA writes each sentence into its log.
-/// It is a portable copy that BROILER_NVDA names, without a voice, and leaves nothing behind.
+/// which order. NVDA writes each sentence into its log. It is a portable copy that BROILER_NVDA names, without a
+/// voice, and leaves nothing behind.
 /// </remarks>
 internal sealed partial class WindowsScreenReader : IDisposable
 {
@@ -107,4 +108,40 @@ internal sealed partial class WindowsScreenReader : IDisposable
 
     [GeneratedRegex(@"'((?:[^'\\]|\\.)*)'|""((?:[^""\\]|\\.)*)""")]
     private static partial Regex Word();
+}
+
+/// <summary>Narrator beside the Writer, and what it says last.</summary>
+/// <remarks>It keeps no record either, but newer versions of Windows copy its last sentence on Narrator+Ctrl+X.</remarks>
+internal sealed class WindowsNarrator : IDisposable
+{
+    public WindowsNarrator()
+    {
+        // No tour, and no window of its own in front.
+        foreach ((string key, string name) in new[] { ("QuickStart", "RunQuickStart"), ("NarratorHome", "AutoStart") })
+            Registry.SetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Narrator\" + key, name, 0);
+        Process.Start(new ProcessStartInfo("narrator.exe") { UseShellExecute = true });
+        Thread.Sleep(6000);
+    }
+
+    /// <summary>Does something and returns what was said last. Nothing where Narrator does not copy.</summary>
+    public string HeardAfter(Action action)
+    {
+        WindowsDesktop.Copied = string.Empty;
+        action();
+
+        // It speaks with a voice, and what comes last is what the keyboard is at.
+        Thread.Sleep(2000);
+        WindowsInput.Press("Insert+Ctrl+X");
+        Thread.Sleep(600);
+        return WindowsDesktop.Copied.Trim().TrimEnd(',');
+    }
+
+    public void Dispose()
+    {
+        foreach (Process narrator in Process.GetProcessesByName("Narrator"))
+        {
+            narrator.Kill();
+            narrator.Dispose();
+        }
+    }
 }
