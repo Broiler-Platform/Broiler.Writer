@@ -232,9 +232,7 @@ public sealed class WriterShellTests
         Assert.True(app.Menu.CommandDispatcher!.TryExecute("edit.select-all"));
         app.RenderFrame();
 
-        int edit = Array.FindIndex(app.Menu.Items.ToArray(), item => item.Id == "edit");
-        Assert.True(app.Menu.Open());
-        app.Menu.SetSelectedPath([edit]);
+        Assert.Single(app.Menu.Titles, title => title.Text == "Edit").Click();
         string[] text = DrawnText(app);
 
         Assert.True(app.Menu.OverlayBounds.Bottom > app.Editor.Bounds.Top);

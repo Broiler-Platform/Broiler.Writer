@@ -50,7 +50,7 @@ Every finding could be reproduced.
 | Ctrl+F produced no search | No command by that name | [WriterSearchTests](../src/Broiler.Writer.FormatCodes.Tests/WriterSearchTests.cs) | Fixed (5.1) |
 | Font family and size need a dialog | As described | [WriterFontControlsTests](../src/Broiler.Writer.FormatCodes.Tests/WriterFontControlsTests.cs) | Fixed (6.1) |
 | The selection has no count | The line said "selection" | [WriterTextCounterTests](../src/Broiler.Writer.FormatCodes.Tests/WriterTextCounterTests.cs) | Fixed (6.2) |
-| Menus show no shortcuts | As described | A fresh start | Open (6.4) |
+| Menus show no shortcuts | As described | [WriterMenuTests](../src/Broiler.Writer.FormatCodes.Tests/WriterMenuTests.cs) | Fixed (6.4) |
 
 ## What else turned up
 
@@ -66,6 +66,11 @@ Fixed along the way, each with a test unless it says otherwise:
 - The tooltips of the alignment buttons named keys that nothing answered.
 - With text selected that was partly bold, bold came on or went off depending on its last letter. The same went for italic, underline, strikethrough and lists.
 - The Font dialog gave 12.75 points for text that states no size. It is printed in 12, and the continuous view had drawn it in 12.75.
+- At 651 × 511 the Format and Table menus covered the menu bar and still ran out at the bottom, so "Paragraph" and "Table properties" could not be clicked. At 360 pixels "Help" was past the edge.
+- Every table command looked as if it could be used outside of a table, and choosing one did nothing. The same went for Print without a printer and for notes that there are none of.
+- The menu of the right mouse button could not be opened with the keyboard.
+- A selected picture was let go by any key that came up, such as the Escape that had closed a menu.
+- In the browser "Justify" did nothing, and Ctrl+V pasted twice once the browser was allowed to read the clipboard. Checked in Chromium.
 - The browser shell had the same faults in its own copy of the code. They were checked in Chromium and have no automated test.
 
 Still open:
@@ -74,10 +79,9 @@ Still open:
 | --- | --- |
 | **Save As replaces an existing file without asking.** | Writer or Broiler.UI's picker. It can lose work and is not on the roadmap yet. |
 | Escape in Page Layout's text editor closes the dialog and drops the text without asking. | 6.6 |
-| A menu bar's entries are not described to UI Automation. The Writer says them aloud as the arrows reach them, and that is all a screen reader gets. | Broiler.UI, 2.2 |
-| The menus do not draw the shortcuts they carry. | Broiler.UI, 6.4 |
 | With an on-screen keyboard over half of a phone, the longest forms are squeezed until their labels are cut. They need to scroll. | 6.6 |
 | Broiler.UI's Page setup form has rows of one height and cuts a label at 360 pixels. Its file picker leaves 46 pixels for the name there, and at 651 cuts the line that says what to do. | Broiler.UI, 6.6 |
+| Without pages the menu of the right mouse button is the editor's own. Its entries are drawn and not exposed to UI Automation. | Broiler.UI, 2.2 |
 | On Linux the picker lists every mounted file system, all of them as "File system". | Broiler.UI |
 | A document file does not say what text was written in that names no font. It comes back in Calibri 11 from DOCX, in Times New Roman from DOC and in Liberation Serif from ODT. Text whose font and size were chosen comes back as it was. | Broiler.Documents |
 
@@ -98,7 +102,7 @@ Roadmap item 0.4 asks for the coverage that keeps it that way. All of it existed
 
 To be done on Windows, on the published build. Those with a result were done under Wine.
 
-1. Start the Writer and open it in a UI Automation inspector. The window holds one child with the toolbar, the document, the Formatting Codes, the status line and the menu bar. *Under Wine the client read them all: "Save" is an enabled button described as "Save (Ctrl+S)", and the document has the focus. A press arriving on another thread opened the picker in 0.2 seconds, and its window could be read the same way.*
+1. Start the Writer and open it in a UI Automation inspector. The window holds one child with the toolbar, the document, the Formatting Codes, the status line and the menu bar. *Under Wine the client read them all: "Save" is an enabled button described as "Save (Ctrl+S)", and the document has the focus. A press arriving on another thread opened the picker in 0.2 seconds, and its window could be read the same way. An open menu was read entry by entry, as "Bold, checked, Ctrl+B", with the focus on the one the arrows had reached.*
 2. Type into a new document and press Ctrl+S. Type a name without touching the mouse and press Enter. Type a character, undo it and press Alt+F4: the Writer closes without a question. Repeat with a redo in between: it asks. *Passed under Wine, as did zooming to 200% and resizing at 635 × 472 with the caret in view.*
 3. Search for a word with Ctrl+F, go on with Enter and F3, and replace one with Ctrl+H. Select everything and give it a font and a size with Ctrl+Shift+F, Tab and Enter. Open the Formatting Codes, save, close and start again: the pane is open, as it was left. *Passed under Wine, and the saved file had the font, the size and no stray characters from the keys.*
 4. Press a button from the inspector. Wine's client cannot, so this has only been tried from inside the process.

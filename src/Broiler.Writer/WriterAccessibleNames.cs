@@ -75,35 +75,18 @@ internal static class WriterAccessibleNames
         return (keys < 0 ? toolTip : toolTip[..keys]).TrimEnd('.');
     }
 
-    /// <summary>A menu entry in words, with what is drawn beside it: a submenu, a check mark, its keys.</summary>
-    public static string Describe(UiMenuItem item, bool isTopLevel)
+    /// <summary>
+    /// A menu entry in words: what it says, whether it is on, and the keys that do the same. Nothing else can
+    /// say the last two, as an entry has neither a state for the one nor a place for the other.
+    /// </summary>
+    /// <param name="isOn">Whether it is on, where an entry can be, or null for only some of the text.</param>
+    /// <param name="keys">The keys as they are written beside it, or nothing.</param>
+    public static string Of(UiMenuItem item, bool? isOn, string keys)
     {
-        var words = new List<string> { item.Text.TrimEnd('.') + (isTopLevel ? " menu" : string.Empty) };
-        if (!isTopLevel && item.Children.Count > 0)
-            words.Add("submenu");
+        string name = item.Text.TrimEnd('.');
         if (item.IsCheckable)
-            words.Add(item.IsChecked ? "checked" : "not checked");
-        if (!item.IsEnabled)
-            words.Add("unavailable");
-        if (!string.IsNullOrEmpty(item.Accelerator))
-            words.Add(item.Accelerator);
-        return string.Join(", ", words);
-    }
-
-    /// <summary>The entry a menu's selection has reached, or null when there is none.</summary>
-    public static UiMenuItem? SelectedIn(UiMenu menu)
-    {
-        IEnumerable<UiMenuItem> level = menu.Items;
-        UiMenuItem? selected = null;
-        foreach (int index in menu.SelectedPath)
-        {
-            selected = level.ElementAtOrDefault(index);
-            if (selected is null)
-                return null;
-            level = selected.Children;
-        }
-
-        return selected;
+            name += isOn switch { true => ", checked", false => ", not checked", null => ", partly checked" };
+        return keys.Length == 0 ? name : name + ", " + keys;
     }
 
     private static void NameInnerFields(UiElement element)

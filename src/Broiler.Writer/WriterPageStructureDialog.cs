@@ -21,7 +21,7 @@ namespace Broiler.Writer;
 
 internal static partial class WriterFormattingDialog
 {
-    internal static void AddPageStructureCommands(StandardCommandDispatcher dispatcher, UiMenuItem menu, UiRichEdit editor,
+    internal static void AddPageStructureCommands(WriterCommands dispatcher, UiMenuItem menu, UiRichEdit editor,
         Func<UiWindow> owner, Func<BSize> viewport, Action<Action> dispatch)
     {
         Add("page.setup", "Page setup", () => ShowPageSetup(owner(), viewport(), editor));

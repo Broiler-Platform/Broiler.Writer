@@ -3,7 +3,6 @@ using System.Linq;
 using Broiler.Input.Keyboard;
 using Broiler.Input.Mouse;
 using Broiler.UI;
-using Broiler.UI.Menu.Standard;
 
 namespace Broiler.Writer;
 
@@ -18,7 +17,7 @@ namespace Broiler.Writer;
 internal sealed class WriterTextFocus
 {
     private readonly UiSession _session;
-    private readonly StandardMenu _menu;
+    private readonly WriterMenu _menu;
     private readonly UiElement _codes;
     private readonly Func<UiElement> _document;
     private readonly Action _focusDocument;
@@ -28,7 +27,7 @@ internal sealed class WriterTextFocus
     /// <param name="document">What shows the document now: in pages, or without them.</param>
     /// <param name="focusDocument">Gives the document the keyboard.</param>
     /// <param name="chrome">What is around the text and works with the mouse: toolbar, splitter, status line.</param>
-    public WriterTextFocus(UiSession session, StandardMenu menu, UiElement codes,
+    public WriterTextFocus(UiSession session, WriterMenu menu, UiElement codes,
         Func<UiElement> document, Action focusDocument, params UiElement[] chrome)
     {
         _session = session;

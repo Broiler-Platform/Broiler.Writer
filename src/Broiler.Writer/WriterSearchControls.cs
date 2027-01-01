@@ -44,7 +44,7 @@ internal sealed class WriterSearchControls : IDisposable
 
     /// <summary>Adds the entries to the Edit menu, and the commands they run.</summary>
     /// <param name="run">Runs a command of a menu once the menu is out of the way.</param>
-    public void AddTo(StandardCommandDispatcher dispatcher, UiMenuItem edit, Action<Action> run)
+    public void AddTo(WriterCommands dispatcher, UiMenuItem edit, Action<Action> run)
     {
         edit.Children.Add(new UiMenuItem("find-separator", "") { IsSeparator = true });
         Add("find", "Find...", WriterShortcuts.Find.Gesture, 'F', () => Open(replace: false));

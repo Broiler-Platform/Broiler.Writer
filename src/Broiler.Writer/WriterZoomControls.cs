@@ -36,7 +36,7 @@ internal sealed class WriterZoomControls
 
     private readonly WriterPageLayout.PageLayoutContent _pages;
     private readonly Action<string> _changed;
-    private readonly StandardCommandDispatcher _dispatcher;
+    private readonly WriterCommands _dispatcher;
     private readonly List<(UiMenuItem Item, double Level)> _levelItems = [];
     private readonly List<(UiMenuItem Item, WriterZoomFit Fit)> _fitItems = [];
     private UiMenuItem? _ladder;
@@ -47,7 +47,7 @@ internal sealed class WriterZoomControls
     /// <param name="pages">The surface the document is read on.</param>
     /// <param name="dispatcher">Where the commands go, which is where the menu looks for them.</param>
     /// <param name="changed">Told in words what a command came to, and expected to refresh the window.</param>
-    public WriterZoomControls(WriterPageLayout.PageLayoutContent pages, StandardCommandDispatcher dispatcher, Action<string> changed)
+    public WriterZoomControls(WriterPageLayout.PageLayoutContent pages, WriterCommands dispatcher, Action<string> changed)
     {
         _pages = pages;
         _dispatcher = dispatcher;
@@ -66,9 +66,9 @@ internal sealed class WriterZoomControls
         _dispatcher.Add(new StandardCommand("view.zoom.in", () => Step(WriterZoomStep.In)));
         _dispatcher.Add(new StandardCommand("view.zoom.out", () => Step(WriterZoomStep.Out)));
         _dispatcher.Add(new StandardCommand("view.zoom.reset", () => Step(WriterZoomStep.Reset)));
-        view.Children.Add(new UiMenuItem("zoom-in", "Zoom in") { CommandName = "view.zoom.in", AccessKey = 'I' });
-        view.Children.Add(new UiMenuItem("zoom-out", "Zoom out") { CommandName = "view.zoom.out", AccessKey = 'O' });
-        view.Children.Add(new UiMenuItem("zoom-reset", "Actual size") { CommandName = "view.zoom.reset", AccessKey = 'A' });
+        view.Children.Add(new UiMenuItem("zoom-in", "Zoom in") { CommandName = "view.zoom.in", AccessKey = 'I', Accelerator = "Ctrl+plus" });
+        view.Children.Add(new UiMenuItem("zoom-out", "Zoom out") { CommandName = "view.zoom.out", AccessKey = 'O', Accelerator = "Ctrl+minus" });
+        view.Children.Add(new UiMenuItem("zoom-reset", "Actual size") { CommandName = "view.zoom.reset", AccessKey = 'A', Accelerator = "Ctrl+0" });
 
         foreach (WriterZoomFit fit in Fits)
         {

@@ -8,6 +8,7 @@ using Broiler.Input;
 using Broiler.Input.Keyboard;
 using Broiler.Input.Mouse;
 using Broiler.Input.Text;
+using Broiler.Input.Touch;
 using Broiler.UI;
 using Broiler.UI.Label.Standard;
 using Broiler.UI.Standard;
@@ -68,6 +69,9 @@ internal sealed class WriterSession : IDisposable
     public WriterUiHost Host { get; }
 
     public WriterApp App { get; }
+
+    /// <summary>What was copied last.</summary>
+    public string? Clipboard => _clipboard;
 
     /// <summary>The dialog in front of the document, or null when nothing is.</summary>
     public UiElement? Modal => Front.ModalElement;
@@ -169,6 +173,14 @@ internal sealed class WriterSession : IDisposable
         App.RenderFrame();
     }
 
+    /// <summary>Opens a menu with the mouse and clicks an entry in it, by way of those that lead to it.</summary>
+    public void Choose(string menu, params string[] entries)
+    {
+        Click(Assert.Single(App.Menu.Titles, title => title.Text == menu));
+        foreach (string entry in entries)
+            Click(Assert.Single(App.Menu.Popups[^1].Entries, candidate => candidate.Text == entry));
+    }
+
     /// <summary>Clicks the words as they are drawn, which is how a menu entry is reached with a mouse.</summary>
     public void ClickText(string drawn)
     {
@@ -189,6 +201,21 @@ internal sealed class WriterSession : IDisposable
     public void PointAt(BPoint point) =>
         Dispatch(UiInputEvent.FromMouseMove(new MouseMoveEvent(Header(),
             InputPoint.ClientDeviceIndependentPixels(point.X, point.Y), MouseButtons.None)));
+
+    /// <summary>Presses and lets go of the right button at a point.</summary>
+    public void RightClick(BPoint point)
+    {
+        foreach (MouseButtonTransition transition in new[] { MouseButtonTransition.Down, MouseButtonTransition.Up })
+        {
+            Dispatch(UiInputEvent.FromMouseButton(new MouseButtonEvent(Header(), InputPoint.ClientDeviceIndependentPixels(point.X, point.Y),
+                transition == MouseButtonTransition.Down ? MouseButtons.Right : MouseButtons.None, MouseButton.Right, transition)));
+        }
+    }
+
+    /// <summary>A finger coming down, moving or going up at a point.</summary>
+    public void Touch(BPoint point, TouchContactState state) =>
+        Dispatch(UiInputEvent.FromTouchContact(new TouchContactEvent(Header(), ContactId: 1,
+            InputPoint.ClientDeviceIndependentPixels(point.X, point.Y), state)));
 
     /// <summary>Turns the wheel over a point, scrolling up for a positive number of notches.</summary>
     public void Wheel(BPoint point, double notches) =>

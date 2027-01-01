@@ -12,7 +12,7 @@ namespace Broiler.Writer;
 
 internal static partial class WriterFormattingDialog
 {
-    internal static UiMenuItem CreateTableMenu(StandardCommandDispatcher dispatcher, UiRichEdit editor,
+    internal static UiMenuItem CreateTableMenu(WriterCommands dispatcher, UiRichEdit editor,
         Func<UiWindow> owner, Func<BSize> viewport, Action<Action> dispatch)
     {
         var menu = new UiMenuItem("table", "Table") { AccessKey = 'T' };

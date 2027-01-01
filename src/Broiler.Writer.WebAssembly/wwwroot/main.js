@@ -23,6 +23,9 @@ const CURSORS = {
 const SETTINGS_KEY = 'broiler.writer.settings.v1';
 const EDITOR_CTRL_KEYS = new Set(['b', 'i', 'u', 'z', 'y', 'a', 's', 'o', 'n', 'f', 'h']);
 
+// Ctrl with these zooms the document, as Ctrl and the wheel do. The browser would zoom the page as well.
+const ZOOM_KEYS = new Set(['+', '=', '-', '_', '0']);
+
 let writerExports;
 let recovery, officeWebMenu;
 let canvas;
@@ -116,7 +119,13 @@ function canonicalKey(key) {
 function dispatchKey(event, down) {
     const key = canonicalKey(event.key);
     if (nativeCompositionActive && (event.isComposing || key === 'Process')) return;
-    if ((event.ctrlKey || event.metaKey) && EDITOR_CTRL_KEYS.has(key.toLowerCase())) {
+
+    // The browser brings what is to be pasted with the paste event that follows. The editor would ask for it
+    // as well, for which the browser asks the user, and would then paste it a second time.
+    if (event.target === textInput && !event.altKey &&
+        ((event.ctrlKey || event.metaKey) && key.toLowerCase() === 'v' || event.shiftKey && key === 'Insert')) return;
+    if ((event.ctrlKey || event.metaKey) && (EDITOR_CTRL_KEYS.has(key.toLowerCase()) ||
+        event.ctrlKey && !event.altKey && ZOOM_KEYS.has(key))) {
         // Keep the browser's Save-page / open / formatting defaults from firing; the managed editor
         // (and the app-level Ctrl+S / Ctrl+O accelerators) handle these instead.
         event.preventDefault();

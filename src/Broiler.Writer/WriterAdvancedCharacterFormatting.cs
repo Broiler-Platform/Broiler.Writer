@@ -3,7 +3,6 @@ using System.Globalization;
 using System.Linq;
 using Broiler.Documents.Model;
 using Broiler.UI.Menu;
-using Broiler.UI.Menu.Standard;
 using Broiler.UI.RichEdit;
 using Broiler.UI.RichEdit.Standard;
 using Broiler.UI.Standard;
@@ -12,7 +11,7 @@ namespace Broiler.Writer;
 
 internal static class WriterAdvancedCharacterFormatting
 {
-    internal static void AddFormattingItems(StandardCommandDispatcher dispatcher, UiMenuItem format,
+    internal static void AddFormattingItems(WriterCommands dispatcher, UiMenuItem format,
         StandardRichEdit editor, Action refresh, Action showLanguage)
     {
         AddStyle("superscript", "Superscript", IsSuperscript,
@@ -80,7 +79,7 @@ internal static class WriterAdvancedCharacterFormatting
         return hasText;
     }
 
-    internal static void AddViewItem(StandardCommandDispatcher dispatcher, UiMenuItem view, StandardRichEdit editor, Action refresh)
+    internal static void AddViewItem(WriterCommands dispatcher, UiMenuItem view, StandardRichEdit editor, Action refresh)
     {
         const string command = "view.hidden-text";
         var item = new UiMenuItem("show-hidden-text", "Show hidden text")

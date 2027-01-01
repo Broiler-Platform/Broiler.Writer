@@ -27,7 +27,6 @@ using Broiler.UI.FormatCodeView.Standard;
 using Broiler.UI.Label;
 using Broiler.UI.Label.Standard;
 using Broiler.UI.Menu;
-using Broiler.UI.Menu.Standard;
 using Broiler.UI.PrintDialog;
 using Broiler.UI.PrintDialog.Standard;
 using Broiler.UI.RichEdit;
@@ -68,7 +67,7 @@ internal sealed class WriterApp : IDisposable
     private readonly StandardSplitter _formatCodesSplitter;
     private readonly WriterFormatCodesController _formatCodesController;
     private readonly WriterContent _content;
-    private readonly StandardMenu _menu;
+    private readonly WriterMenu _menu;
     private readonly StandardToolbar _toolbar;
     private readonly WriterFormatCodesHeader _paneHeader;
     private readonly WriterWorkspaceKeeper _workspace;
@@ -79,11 +78,6 @@ internal sealed class WriterApp : IDisposable
     private readonly StandardTooltipController _tooltips;
     private bool _isTicking;
 
-    /// <summary>The menu entry last said aloud, so that no key repeats it.</summary>
-    private UiMenuItem? _saidMenuItem;
-
-    /// <summary>What the menu was asked for, until it has closed.</summary>
-    private Action? _chosenEntry;
     private readonly WriterTextFocus _textFocus;
     private readonly WriterDocumentFormats _documentFormats;
     private readonly DocumentCodecCatalog _documentCatalog;
@@ -292,7 +286,7 @@ internal sealed class WriterApp : IDisposable
             PaddingX = 18,
             PaddingY = 16,
         };
-        _pageEditor = WriterPageLayout.CreateEditor(_editor);
+        _pageEditor = WriterPageLayout.CreateEditor(_editor, compactMode);
         _pageEditor.PictureSelectionChanged += (_, _) =>
         {
             _formatCodesController?.RefreshSelection();
@@ -504,13 +498,16 @@ internal sealed class WriterApp : IDisposable
     internal WriterZoomFit ZoomFit => _pageEditor.Fit;
 
     /// <summary>The menu bar, so a test can reach a command surface the user reaches by opening a menu.</summary>
-    internal StandardMenu Menu => _menu;
+    internal WriterMenu Menu => _menu;
 
     /// <summary>The toolbar, so a test can check that nothing on it is drawn past its edge.</summary>
     internal StandardToolbar Toolbar => _toolbar;
 
     /// <summary>The document surface, so a test can type into it and read back where it sits.</summary>
     internal StandardRichEdit Editor => _editor;
+
+    /// <summary>What shows the document in pages, so a test can look at the menu it opens.</summary>
+    internal WriterPageLayout.PageLayoutContent PageEditor => _pageEditor;
 
     /// <summary>True when this head can print, so File, Print and Ctrl+P are offered.</summary>
     internal bool CanPrint => _printHost is not null;
@@ -534,7 +531,7 @@ internal sealed class WriterApp : IDisposable
     {
         input = WriterKeyNames.Normalize(input);
         _textFocus.Note(input);
-        if (!IsDialogOpen && HandleZoomShortcut(input))
+        if (!IsDialogOpen && !IsMenuOpen && HandleZoomShortcut(input))
         {
             _host.RequestInvalidate();
             return;
@@ -566,57 +563,8 @@ internal sealed class WriterApp : IDisposable
         if (_textFocus.HandleClosedMenuKey(input) || WriterWindowInput.Dispatch(_session, input))
             _host.RequestInvalidate();
 
-        RunChosenEntry();
         _textFocus.ReturnAfter(input);
-        SayMenuSelection(input);
         UpdateTooltip(input);
-    }
-
-    /// <summary>A command of the menu as something that waits for the menu to close. See <see cref="RunAfterMenu"/>.</summary>
-    private Action AfterMenu(Action action) => () => RunAfterMenu(action);
-
-    /// <summary>
-    /// Runs what a menu entry stands for once the menu is out of the way, and at once when no menu
-    /// is open. The menu runs its entry while it is still open and puts the focus back where it was
-    /// afterwards, which took the keyboard away from the dialog that had just come up, and left the
-    /// dialog to hand it back to the menu.
-    /// </summary>
-    private void RunAfterMenu(Action action)
-    {
-        if (_menu is { IsOpen: true })
-            _chosenEntry += action;
-        else
-            action();
-    }
-
-    private void RunChosenEntry()
-    {
-        if (_menu.IsOpen)
-            return;
-
-        Action? chosen = _chosenEntry;
-        _chosenEntry = null;
-        if (chosen is null)
-            return;
-
-        chosen();
-        _host.RequestInvalidate();
-    }
-
-    /// <summary>
-    /// Says which menu entry the keyboard has reached. Broiler.UI draws the entries of a menu bar
-    /// but does not describe them, so without this a screen reader says "Menu bar" and then nothing,
-    /// whatever the arrows do.
-    /// </summary>
-    private void SayMenuSelection(UiInputEvent input)
-    {
-        UiMenuItem? selected = _menu.IsOpen ? WriterAccessibleNames.SelectedIn(_menu) : null;
-        if (ReferenceEquals(selected, _saidMenuItem))
-            return;
-
-        _saidMenuItem = selected;
-        if (selected is not null && input.Kind is UiInputEventKind.KeyboardKey or UiInputEventKind.TextInput)
-            _session.AnnounceStatus(_menu, WriterAccessibleNames.Describe(selected, isTopLevel: _menu.SelectedPath.Count == 1));
     }
 
     /// <summary>
@@ -865,25 +813,25 @@ internal sealed class WriterApp : IDisposable
         _session.Dispose();
     }
 
-    private StandardMenu CreateMenu()
+    private WriterMenu CreateMenu()
     {
-        var dispatcher = new StandardCommandDispatcher();
-        dispatcher.Add(new StandardCommand("file.new", AfterMenu(NewDocument)));
-        dispatcher.Add(new StandardCommand("file.open", AfterMenu(ShowOpenDialog)));
-        dispatcher.Add(new StandardCommand("file.save", AfterMenu(SaveDocument)));
-        dispatcher.Add(new StandardCommand("file.save-as", AfterMenu(ShowSaveDialog)));
-        dispatcher.Add(new StandardCommand("file.print", AfterMenu(ShowPrintDialog), () => _printHost is not null && !_printing));
-        dispatcher.Add(new StandardCommand("file.exit", AfterMenu(RequestClose)));
-        dispatcher.Add(new StandardCommand("insert.picture", AfterMenu(ShowInsertPictureDialog)));
+        var dispatcher = new WriterCommands();
+        dispatcher.Add(new StandardCommand("file.new", NewDocument));
+        dispatcher.Add(new StandardCommand("file.open", ShowOpenDialog));
+        dispatcher.Add(new StandardCommand("file.save", SaveDocument));
+        dispatcher.Add(new StandardCommand("file.save-as", ShowSaveDialog));
+        dispatcher.Add(new StandardCommand("file.print", ShowPrintDialog, () => _printHost is not null && !_printing));
+        dispatcher.Add(new StandardCommand("file.exit", RequestClose));
+        dispatcher.Add(new StandardCommand("insert.picture", ShowInsertPictureDialog));
         dispatcher.Add(new StandardCommand("view.formatting-codes", ToggleFormattingCodes));
         AddFormatCodeCommands(dispatcher);
-        dispatcher.Add(new StandardCommand("format.text-color", AfterMenu(() => ShowCharacterColor(RichEditCommand.SetForeground)),
+        dispatcher.Add(new StandardCommand("format.text-color", () => ShowCharacterColor(RichEditCommand.SetForeground),
             () => _editor.GetCommandState(RichEditCommand.SetForeground).IsEnabled));
-        dispatcher.Add(new StandardCommand("format.highlight", AfterMenu(() => ShowCharacterColor(RichEditCommand.SetBackground)),
+        dispatcher.Add(new StandardCommand("format.highlight", () => ShowCharacterColor(RichEditCommand.SetBackground),
             () => _editor.GetCommandState(RichEditCommand.SetBackground).IsEnabled));
-        dispatcher.Add(new StandardCommand("format.link", AfterMenu(ShowLinkEditor),
+        dispatcher.Add(new StandardCommand("format.link", ShowLinkEditor,
             () => _editor.GetCommandState(RichEditCommand.InsertText).IsEnabled));
-        dispatcher.Add(new StandardCommand("format.font", AfterMenu(ShowFontDialog), () => _editor.GetCommandState(RichEditCommand.SetFont).IsEnabled));
+        dispatcher.Add(new StandardCommand("format.font", ShowFontDialog, () => _editor.GetCommandState(RichEditCommand.SetFont).IsEnabled));
         dispatcher.Add(new StandardCommand(WriterShortcuts.FontFamily.CommandName, () => OpenFontBox(_fonts.Family)));
         dispatcher.Add(new StandardCommand(WriterShortcuts.FontSize.CommandName, () => OpenFontBox(_fonts.Size)));
         AddRichEditCommand(dispatcher, "edit.undo", RichEditCommand.Undo);
@@ -918,7 +866,7 @@ internal sealed class WriterApp : IDisposable
         file.Children.Add(new UiMenuItem("page-layout", "Page Layout...") { CommandName = "view.page-layout" });
         var pageSetup = new UiMenuItem("page-setup", "Page setup") { AccessKey = 'U' };
         WriterFormattingDialog.AddPageStructureCommands(dispatcher, pageSetup, _editor, () => _rootWindow,
-            () => _host.ViewportSize, RunAfterMenu);
+            () => _host.ViewportSize, Run);
         file.Children.Add(pageSetup);
         file.Children.Add(new UiMenuItem("print", "Print...") { CommandName = "file.print", AccessKey = 'P', Accelerator = "Ctrl+P" });
         file.Children.Add(new UiMenuItem("exit-separator", "") { IsSeparator = true });
@@ -933,7 +881,7 @@ internal sealed class WriterApp : IDisposable
         edit.Children.Add(RichEditItem("paste", "Paste", "edit.paste", RichEditCommand.Paste, 'P', accelerator: "Ctrl+V"));
         edit.Children.Add(new UiMenuItem("selection-separator", "") { IsSeparator = true });
         edit.Children.Add(RichEditItem("select-all", "Select all", "edit.select-all", RichEditCommand.SelectAll, 'A', accelerator: "Ctrl+A"));
-        _searching.AddTo(dispatcher, edit, RunAfterMenu);
+        _searching.AddTo(dispatcher, edit, Run);
 
         var format = new UiMenuItem("format", "Format") { AccessKey = 'O' };
         _fontMenuItem = new UiMenuItem("font", "Font...") { CommandName = "format.font", AccessKey = 'F' };
@@ -946,7 +894,7 @@ internal sealed class WriterApp : IDisposable
         format.Children.Add(RichEditItem("all-caps", "All caps", "format.all-caps", RichEditCommand.AllCaps, 'A', checkable: true));
         format.Children.Add(RichEditItem("small-caps", "Small caps", "format.small-caps", RichEditCommand.SmallCaps, 'M', checkable: true));
         WriterAdvancedCharacterFormatting.AddFormattingItems(dispatcher, format, _editor, RefreshAdvancedCharacterFormatting,
-            AfterMenu(() => WriterFormattingDialog.ShowLanguage(_rootWindow, _host.ViewportSize, _editor, RefreshAdvancedCharacterFormatting)));
+            () => WriterFormattingDialog.ShowLanguage(_rootWindow, _host.ViewportSize, _editor, RefreshAdvancedCharacterFormatting));
         format.Children.Add(new UiMenuItem("color-separator", "") { IsSeparator = true });
         format.Children.Add(new UiMenuItem("text-color", "Text color...") { CommandName = "format.text-color" });
         format.Children.Add(new UiMenuItem("highlight", "Highlight...") { CommandName = "format.highlight" });
@@ -999,7 +947,7 @@ internal sealed class WriterApp : IDisposable
         paragraph.Children.Add(RichEditItem("outdent", "Outdent", "paragraph.outdent", RichEditCommand.Outdent, 'O'));
         paragraph.Children.Add(new UiMenuItem("properties-separator", "") { IsSeparator = true });
         WriterFormattingDialog.AddParagraphCommands(dispatcher, paragraph, _editor, () => _rootWindow,
-            () => _host.ViewportSize, RunAfterMenu);
+            () => _host.ViewportSize, Run);
         format.Children.Add(new UiMenuItem("paragraph-separator", "") { IsSeparator = true });
         format.Children.Add(paragraph);
 
@@ -1014,10 +962,10 @@ internal sealed class WriterApp : IDisposable
         };
         view.Children.Add(_formatCodesMenuItem);
         WriterPageLayout.AddPaginationMenu(dispatcher, view, _pageEditor, RefreshUi);
-        dispatcher.Add(new StandardCommand("view.page-layout", AfterMenu(() =>
-            WriterPageLayout.Show(_rootWindow, _host.ViewportSize, _editor, _editor.Font.FamilyName))));
+        dispatcher.Add(new StandardCommand("view.page-layout", () =>
+            WriterPageLayout.Show(_rootWindow, _host.ViewportSize, _editor, _editor.Font.FamilyName)));
         WriterAdvancedCharacterFormatting.AddViewItem(dispatcher, view, _editor, RefreshUi);
-        dispatcher.Add(new StandardCommand("view.notes", AfterMenu(ShowEditingViewNotes)));
+        dispatcher.Add(new StandardCommand("view.notes", ShowEditingViewNotes));
         view.Children.Add(new UiMenuItem("zoom-separator", "") { IsSeparator = true });
         _zoomControls = new WriterZoomControls(_pageEditor, dispatcher, said =>
         {
@@ -1031,47 +979,32 @@ internal sealed class WriterApp : IDisposable
 
         var help = new UiMenuItem("help", "Help") { AccessKey = 'H' };
         help.Children.Add(new UiMenuItem("sample", "Open sample document") { CommandName = "help.sample", AccessKey = 'S' });
-        dispatcher.Add(new StandardCommand("help.sample", AfterMenu(OpenSampleDocument)));
+        dispatcher.Add(new StandardCommand("help.sample", OpenSampleDocument));
         help.Children.Add(new UiMenuItem("sample-separator", "") { IsSeparator = true });
         help.Children.Add(new UiMenuItem("notes", "Notes for this document...") { CommandName = "help.notes", AccessKey = 'N' });
-        dispatcher.Add(new StandardCommand("help.notes", AfterMenu(ShowDocumentNotes), () => _lastReadDiagnostics.Count > 0));
+        dispatcher.Add(new StandardCommand("help.notes", ShowDocumentNotes, () => _lastReadDiagnostics.Count > 0));
         help.Children.Add(new UiMenuItem("save-notes", "Last save notes...") { CommandName = "help.save-notes" });
-        dispatcher.Add(new StandardCommand("help.save-notes", AfterMenu(ShowSaveNotes), () => _lastSaveNotes is not null));
+        dispatcher.Add(new StandardCommand("help.save-notes", ShowSaveNotes, () => _lastSaveNotes is not null));
         help.Children.Add(new UiMenuItem("about-separator", "") { IsSeparator = true });
         help.Children.Add(new UiMenuItem("about", "About Broiler Writer") { CommandName = "help.about", AccessKey = 'A' });
-        dispatcher.Add(new StandardCommand("help.about", AfterMenu(ShowAbout)));
+        dispatcher.Add(new StandardCommand("help.about", ShowAbout));
 
-        var menu = new StandardMenu
-        {
-            AccessibleName = "Menu bar",
-            PresentationMode = UiMenuPresentationMode.MenuBar,
-            PreferredSize = new BSize(360, _compactMode ? 40 : 30),
-            MenuBarHeight = _compactMode ? 40 : 30,
-            ItemHeight = _compactMode ? 44 : 28,
-            PopupWidth = 210,
-            Font = new BFontStyle("Segoe UI", 14),
-            Background = WriterPalette.MenuSurface,
-            PopupBackground = WriterPalette.MenuPopup,
-            Foreground = WriterPalette.Title,
-            BorderColor = WriterPalette.EditorBorder,
-            SelectedBackground = WriterPalette.MenuSelected,
-            CommandDispatcher = dispatcher,
-        };
         var table = WriterFormattingDialog.CreateTableMenu(dispatcher, _editor, () => _rootWindow,
-            () => _host.ViewportSize, RunAfterMenu);
+            () => _host.ViewportSize, Run);
         var graphics = WriterFormattingDialog.CreateGraphicsMenu(dispatcher, _editor, () => _rootWindow,
-            () => _host.ViewportSize, action => RunAfterMenu(() =>
+            () => _host.ViewportSize, action =>
             {
                 action();
                 _formatCodesController?.RefreshSelection();
                 _pageEditor.Invalidate(UiInvalidationKind.Render | UiInvalidationKind.Semantic);
                 RefreshUi();
-            }));
-        menu.SetItems([file, edit, format, view, table, graphics, help]);
-        return menu;
+            });
+        return new WriterMenu(dispatcher, [file, edit, format, view, table, graphics, help], _compactMode);
+
+        static void Run(Action action) => action();
     }
 
-    private void AddFormatCodeCommands(StandardCommandDispatcher dispatcher)
+    private void AddFormatCodeCommands(WriterCommands dispatcher)
     {
         dispatcher.Add(new StandardCommand("formatcodes.insert.bold", () => RunFormatCodePalette(FormatCodePaletteEntry.Bold)));
         dispatcher.Add(new StandardCommand("formatcodes.insert.italic", () => RunFormatCodePalette(FormatCodePaletteEntry.Italic)));
@@ -1083,12 +1016,13 @@ internal sealed class WriterApp : IDisposable
         dispatcher.Add(new StandardCommand("formatcodes.insert.line-break", () => RunFormatCodePalette(FormatCodePaletteEntry.LineBreak)));
         dispatcher.Add(new StandardCommand("formatcodes.insert.paragraph-break", () => RunFormatCodePalette(FormatCodePaletteEntry.ParagraphBreak)));
         dispatcher.Add(new StandardCommand("formatcodes.insert.page-break", () => RunFormatCodePalette(FormatCodePaletteEntry.PageBreakBefore)));
-        dispatcher.Add(new StandardCommand("formatcodes.insert.picture", AfterMenu(ShowInsertPictureDialog),
+        dispatcher.Add(new StandardCommand("formatcodes.insert.picture", ShowInsertPictureDialog,
             () => _editor.IsEnabled && !_editor.IsReadOnly));
         dispatcher.Add(new StandardCommand("formatcodes.insert.shape",
-            AfterMenu(() => WriterFormattingDialog.ShowInsertShapeDialog(_rootWindow, _host.ViewportSize, _editor)),
+            () => WriterFormattingDialog.ShowInsertShapeDialog(_rootWindow, _host.ViewportSize, _editor),
             () => _editor.IsEnabled && !_editor.IsReadOnly));
-        dispatcher.Add(new StandardCommand("formatcodes.remove-code", RemoveCurrentFormatCode));
+        dispatcher.Add(new StandardCommand("formatcodes.remove-code", RemoveCurrentFormatCode,
+            () => _content.IsFormatCodesVisible && _formatCodesController.FindRemovable(_formatCodesView) is not null));
     }
 
     private void RunFormatCodePalette(FormatCodePaletteEntry entry)
@@ -1100,20 +1034,7 @@ internal sealed class WriterApp : IDisposable
 
     private void RemoveCurrentFormatCode()
     {
-        FormatCodeToken? token = _formatCodesView.CurrentToken;
-        if (token?.EditDescriptor is null && _formatCodesView.HasSelection && _formatCodesController.Projection is { } projection)
-        {
-            int start = _formatCodesView.SelectionStart;
-            foreach (FormatCodeToken candidate in projection.Tokens)
-            {
-                if (candidate.ProjectedStart <= start && start < candidate.ProjectedStart + candidate.ProjectedLength)
-                {
-                    token = candidate;
-                    break;
-                }
-            }
-        }
-        if (token is not null)
+        if (_formatCodesController.FindRemovable(_formatCodesView) is { } token)
             _formatCodesController.RemoveTokenFormatting(token);
         _lastAction = _formatCodesController.Status;
         RefreshUi();
@@ -1235,8 +1156,8 @@ internal sealed class WriterApp : IDisposable
         RefreshUi();
     }
 
-    private void AddRichEditCommand(StandardCommandDispatcher dispatcher, string name, RichEditCommand command) =>
-        dispatcher.Add(new StandardCommand(name, () => RunRichEditCommand(command), () => _editor.GetCommandState(command).IsEnabled));
+    private void AddRichEditCommand(WriterCommands dispatcher, string name, RichEditCommand command) =>
+        dispatcher.Add(new StandardCommand(name, () => RunRichEditCommand(command), () => WriterClipboard.CanRun(_editor, command, _host)));
 
     /// <summary>A menu entry for a command that has a shortcut, which both come from the same table.</summary>
     private static UiMenuItem ShortcutItem(string id, string text, WriterShortcut shortcut, char accessKey) =>
@@ -1269,7 +1190,12 @@ internal sealed class WriterApp : IDisposable
         RefreshUi();
     }
 
-    public void RequestClose() => _documentChanges.Run(_requestClose);
+    public void RequestClose()
+    {
+        // The close button is on the frame of the window, where a press does not reach an open menu.
+        _menu.ClosePopup();
+        _documentChanges.Run(_requestClose);
+    }
 
     private void NewDocument() => _documentChanges.Run(NewDocumentCore);
 
@@ -2344,13 +2270,16 @@ internal sealed class WriterApp : IDisposable
     /// <summary>Whether a dialog is in front of the document, drawn in this window or in one of its own.</summary>
     private bool IsDialogOpen => _session.ModalElement is not null || _session.IsBlockedByExternalModal;
 
+    /// <summary>Whether a menu is open, which then has the keys and the mouse for itself.</summary>
+    private bool IsMenuOpen => _menu.IsOpen || _pageEditor.IsContextMenuOpen;
+
     /// <summary>
     /// Whether the application's own shortcuts may act. A dialog owns the keyboard until it closes,
     /// and so does an open menu. So does an input method: while it composes, Ctrl+N and Ctrl+P
     /// choose between its candidates.
     /// </summary>
     private bool AcceptsShortcuts =>
-        !IsDialogOpen && !_menu.IsOpen &&
+        !IsDialogOpen && !IsMenuOpen &&
         _editor.CompositionText.Length == 0 && _formatCodesView.CompositionText.Length == 0 && !_searching.Bar.IsComposing && !_fonts.IsComposing;
 
     /// <summary>
@@ -2474,7 +2403,7 @@ internal sealed class WriterApp : IDisposable
         {
             item.IsEnabled = _editor.GetCommandState(command).IsEnabled;
             if (item.IsCheckable)
-                item.IsChecked = formatting.IsOn(command) == true;
+                _menu.Mark(item, formatting.IsOn(command));
         }
 
         if (_fontMenuItem is not null)
@@ -2487,6 +2416,7 @@ internal sealed class WriterApp : IDisposable
 
         _zoomControls!.Refresh();
         _searching.Search.ViewChanged();
+        _menu.Refresh();
         _statusBar.Status = BuildStatus();
         _host.RequestInvalidate();
     }
@@ -2620,7 +2550,7 @@ internal sealed class WriterApp : IDisposable
         private const double MinWidth = 900;
         private const double MinHeight = 620;
 
-        private readonly StandardMenu _menu;
+        private readonly WriterMenu _menu;
         private readonly StandardToolbar _toolbar;
         private readonly WriterZoomControls _zoomControls;
         private readonly WriterProblemBar _problemBar;
@@ -2633,7 +2563,7 @@ internal sealed class WriterApp : IDisposable
         private bool _isFormatCodesVisible = true;
 
         public WriterContent(
-            StandardMenu menu,
+            WriterMenu menu,
             StandardToolbar toolbar,
             WriterZoomControls zoomControls,
             WriterProblemBar problemBar,

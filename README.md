@@ -305,11 +305,18 @@ footers and notes are not.
 | **Ctrl+L**, **Ctrl+E**, **Ctrl+R**, **Ctrl+J** | Align left, centre, right, justify |
 | **Ctrl+plus**, **Ctrl+minus**, **Ctrl+0** | Zoom in, out, back to 100% |
 | **F6**, **Shift+F6** | Move between the document, the Formatting Codes, the menu, a message and the search |
+| **Shift+F10**, or the menu key | Cut, Copy, Paste and Select all at the caret |
 | **Ctrl+Shift+F3** | Show or hide the Formatting Codes |
 
 `WriterShortcuts` is the one table behind the menu, the tooltips and the key handler, so a key that
 is named is a key that is answered. In the browser **Ctrl+N**, **Ctrl+P**, **Ctrl+Shift+P** and the
-alignment keys are the browser's own.
+alignment keys are the browser's own, and the menus there do not name them.
+
+In the menu bar **Down** opens a menu. **Right** goes into the entries behind another one and **Left**
+comes back, a letter goes to the entry that begins with it, and **Escape** goes back a step. An entry
+that would do nothing is grey, and the arrows pass over it. A menu that is longer than its window
+scrolls: with the keyboard, the wheel, a finger, or the arrows at its ends. `WriterMenu` draws all of
+this for every head, and the menu of the right mouse button as well.
 
 ## Accessibility
 
@@ -318,8 +325,9 @@ readers through UI Automation: the main window and each dialog's window carry
 `WindowsAutomationBridge` from `Broiler.Hosting.Windows`. Questions from another process arrive on
 other threads, and `WriterUiDispatcher` keeps them until the window's own loop takes them.
 
-Broiler.UI does not describe the entries of a menu bar yet, so the Writer says each one aloud as the
-arrows reach it. The connection has been read by an outside client under Wine and not yet with
+The entries of a menu are elements like any other. Each has its name, whether it is on, and its keys,
+as in *Bold, checked, Ctrl+B*, and the keyboard really goes from one to the next, which is what a
+screen reader follows. The connection has been read by an outside client under Wine and not yet with
 Narrator on Windows. [The record](docs/writer-ui-ux-baseline.md#checks-that-need-a-native-window)
 lists what is left to check.
 

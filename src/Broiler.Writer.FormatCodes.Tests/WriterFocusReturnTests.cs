@@ -181,7 +181,7 @@ public sealed class WriterFocusReturnTests
         while (session.App.Session.FocusedElement != session.App.Menu)
             session.Press("F6");
         session.Press("Down");
-        while (WriterAccessibleNames.SelectedIn(session.App.Menu)!.Text != menu)
+        while (!Assert.Single(session.App.Menu.Titles, title => title.Text == menu).IsExpanded)
             session.Press("Right");
         session.Type(char.ToLowerInvariant(accessKey).ToString());
         session.Press("Enter");

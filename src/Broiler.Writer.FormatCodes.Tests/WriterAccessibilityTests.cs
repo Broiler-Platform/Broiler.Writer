@@ -132,15 +132,22 @@ public sealed class WriterAccessibilityTests
     }
 
     [Fact]
-    public void The_Arrows_Say_Which_Menu_Entry_They_Reach()
+    public void The_Keyboard_Goes_From_One_Menu_Entry_To_The_Next()
     {
         using var session = new WriterSession();
         session.Command("file.new");
         List<string> said = Announcements(session);
+        var reached = new List<string>();
+        session.App.Session.SemanticChanged += (_, e) =>
+        {
+            if (e.Change == UiSemanticChangeKind.FocusChanged && session.App.Session.FocusedElement is { } focused)
+                reached.Add(focused.GetSemanticNode().Name);
+        };
 
         session.Press("F6");
         session.Press("F6");
-        Assert.Equal("Menu bar", session.App.Session.FocusedElement!.GetSemanticNode().Name);
+        Assert.Equal("Menu bar", reached[^1]);
+        reached.Clear();
         session.Press("Down");
         session.Press("Down");
         session.Press("Right");
@@ -148,25 +155,66 @@ public sealed class WriterAccessibilityTests
         session.Press("Down");
         session.Press("Shift");
         session.Press("Escape");
-        Assert.Equal(["File menu", "New document, Ctrl+N", "Edit menu", "Format menu", "Font"], said);
 
-        session.Press("F6", KeyboardModifierState.Shift);
-        session.Press("Down");
-        Assert.Equal("File menu", said[^1]);
-        Assert.Equal(6, said.Count);
+        // The text has it in between, so that it is the text that gets it back at the end.
+        Assert.Equal(["Document", "File", "New document, Ctrl+N", "Edit", "Format", "Font", "Document"], reached);
+
+        // The keyboard being there is what a screen reader goes by. Told it as well, it would say it twice.
+        Assert.Empty(said);
     }
 
     [Fact]
     public void A_Menu_Entry_Says_What_Is_Drawn_Beside_It()
     {
-        var zoom = new UiMenuItem("zoom", "Zoom") { Children = { new UiMenuItem("in", "Zoom in") } };
-        Assert.Equal("View menu", WriterAccessibleNames.Describe(new UiMenuItem("view", "View") { Children = { zoom } }, isTopLevel: true));
-        Assert.Equal("Zoom, submenu", WriterAccessibleNames.Describe(zoom, isTopLevel: false));
-        Assert.Equal("Pagination, checked", WriterAccessibleNames.Describe(
-            new UiMenuItem("pages", "Pagination") { IsCheckable = true, IsChecked = true }, isTopLevel: false));
-        Assert.Equal("Save as, unavailable, Ctrl+Shift+S", WriterAccessibleNames.Describe(
-            new UiMenuItem("save-as", "Save as...") { IsEnabled = false, Accelerator = "Ctrl+Shift+S" }, isTopLevel: false));
+        using var session = new WriterSession();
+        session.Click(Title(session, "View"));
+        Assert.Equal("Formatting Codes, checked, Ctrl+Shift+F3", Entry(session, "Formatting Codes").GetSemanticNode().Name);
+        session.Click(Title(session, "View"));
+        session.Press("F3", KeyboardModifierState.Control | KeyboardModifierState.Shift);
+        session.Click(Title(session, "View"));
+        Assert.Equal("Formatting Codes, not checked, Ctrl+Shift+F3", Entry(session, "Formatting Codes").GetSemanticNode().Name);
+
+        UiSemanticNode zoom = Entry(session, "Zoom: 100%").GetSemanticNode();
+        Assert.Equal((UiSemanticRole.MenuItem, "Zoom: 100%"), (zoom.Role, zoom.Name));
+        Assert.True(zoom.State.HasFlag(UiSemanticState.Collapsed | UiSemanticState.Enabled));
+        Assert.False(Entry(session, "Fit selection").GetSemanticNode().State.HasFlag(UiSemanticState.Enabled));
+        Assert.True(Title(session, "View").GetSemanticNode().State.HasFlag(UiSemanticState.Expanded));
+        Assert.True(Title(session, "File").GetSemanticNode().State.HasFlag(UiSemanticState.Collapsed));
+        UiSemanticNode popup = Assert.Single(session.App.Menu.Popups).GetSemanticNode();
+        Assert.Equal((UiSemanticRole.Menu, "View", 11), (popup.Role, popup.Name, popup.Children.Count));
+        Assert.True(popup.State.HasFlag(UiSemanticState.Enabled));
     }
+
+    [Fact]
+    public void A_Menu_Can_Be_Worked_Without_Keys_Or_A_Mouse()
+    {
+        // As a screen reader does it, which finds an element and presses it or opens it.
+        using var session = new WriterSession();
+        Title(session, "View").Click();
+        Assert.True(((IUiExpandable)Entry(session, "Zoom: 100%")).Expand());
+        Entry(session, "150%").Click();
+        Assert.Equal(1.5, session.App.Zoom);
+        Assert.False(session.App.Menu.IsOpen);
+        Assert.Same(session.App.EditorSurface, session.App.Session.FocusedElement);
+
+        var help = (IUiExpandable)Title(session, "Help");
+        Assert.True(help.Expand());
+        Assert.False(help.Expand());
+        Entry(session, "Notes for this document...").Click();
+        Assert.True(session.App.Menu.IsOpen);
+        Assert.Null(session.Modal);
+        Assert.True(help.Collapse());
+        Assert.False(session.App.Menu.IsOpen);
+        Title(session, "Help").Click();
+        Entry(session, "About Broiler Writer").Click();
+        Assert.NotNull(session.Modal);
+    }
+
+    private static WriterMenuEntry Title(WriterSession session, string text) =>
+        Assert.Single(session.App.Menu.Titles, title => title.Text == text);
+
+    private static WriterMenuEntry Entry(WriterSession session, string text) =>
+        Assert.Single(session.App.Menu.Popups.SelectMany(popup => popup.Entries), entry => entry.Text == text);
 
     [Fact]
     public void Pointing_At_A_Menu_Says_Nothing()

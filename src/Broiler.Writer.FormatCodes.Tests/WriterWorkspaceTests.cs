@@ -55,8 +55,7 @@ public sealed class WriterWorkspaceTests
                     session.Click(session.Find<StandardButton>(shown ? "Show Formatting Codes" : "Hide Formatting Codes"));
                     break;
                 case "menu":
-                    session.ClickText("View");
-                    session.ClickText((shown ? "  " : "x ") + "Formatting Codes");
+                    session.Choose("View", "Formatting Codes");
                     break;
                 default:
                     session.Press("F3", CtrlShift);

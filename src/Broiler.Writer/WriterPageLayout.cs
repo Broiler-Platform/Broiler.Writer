@@ -50,7 +50,7 @@ internal static partial class WriterPageLayout
     internal static PaginatedDocument Paginate(RichTextDocument document, string fontFamily) =>
         CreatePaginator(fontFamily, editorGeometry: true).Paginate(document, DocumentPaginator.PreferredSetup(document));
 
-    internal static void AddPaginationMenu(StandardCommandDispatcher dispatcher, UiMenuItem view, PageLayoutContent editor, Action refresh)
+    internal static void AddPaginationMenu(WriterCommands dispatcher, UiMenuItem view, PageLayoutContent editor, Action refresh)
     {
         var item = new UiMenuItem("pagination", "Pagination")
         {
@@ -67,9 +67,9 @@ internal static partial class WriterPageLayout
         }));
     }
 
-    internal static PageLayoutContent CreateEditor(StandardRichEdit editor) =>
+    internal static PageLayoutContent CreateEditor(StandardRichEdit editor, bool compactMode = false) =>
         new(Paginate(editor.Document, editor.Font.FamilyName), () => { }, _ => { },
-            editor, editor.Font.FamilyName, null, embedded: true);
+            editor, editor.Font.FamilyName, null, embedded: true) { UsesTouch = compactMode };
 
     internal static void Show(UiWindow owner, BSize viewport, UiRichEdit editor, string fontFamily,
         Action<string>? reportPageText = null, bool editGraphics = false)
@@ -397,7 +397,6 @@ internal static partial class WriterPageLayout
             }
             if (embedded)
             {
-                InitializeLegacyPageContextMenu();
                 _preview.ShowCaption = false;
                 _preview.Backdrop = WriterPalette.Canvas;
 
@@ -594,6 +593,8 @@ internal static partial class WriterPageLayout
             if (_embedded && !IsPaginationEnabled) return base.OnInput(input);
 #if BROILER_UI_HOSTED_RICH_EDIT_MENU
             if (_embedded && HandleHostedPageContextMenu(input)) return true;
+#else
+            if (_embedded && HandleLegacyPageContextMenuKey(input)) return true;
 #endif
             if (_embedded && Bounds.Contains(input.Position))
             {
@@ -610,8 +611,11 @@ internal static partial class WriterPageLayout
                 input.MouseButton == MouseButton.Right && input.MouseButtonTransition == MouseButtonTransition.Down &&
                 OpenPageContextMenu(input.Position))
                 return true;
+            // Going back to the text lets go of an object. A key that comes up was pressed for something else,
+            // such as the Escape that closed a menu.
             if (_embedded && WriterGraphics.Selected(_body) is not null &&
-                input.Kind is UiInputEventKind.TextInput or UiInputEventKind.TextComposition or UiInputEventKind.KeyboardKey)
+                (input.Kind is UiInputEventKind.TextInput or UiInputEventKind.TextComposition ||
+                 input.Kind == UiInputEventKind.KeyboardKey && input.KeyTransition == KeyboardKeyTransition.Down))
             {
                 WriterGraphics.Select(_body, null);
                 PictureSelectionChanged?.Invoke(this, EventArgs.Empty);

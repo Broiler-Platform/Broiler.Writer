@@ -190,6 +190,17 @@ public static class WriterIcons
         pen.Line(tip, 8, tail, 12.6, Stroke);
     }
 
+    /// <summary>What is on, in front of its entry in a menu.</summary>
+    public static void Check(BRenderList list, BRect box, BColor color)
+    {
+        var pen = new Pen(list, box, color);
+        pen.Line(2.6, 8.6, 6.2, 12.2, 1.8);
+        pen.Line(6.2, 12.2, 13.4, 3.8, 1.8);
+    }
+
+    /// <summary>What is on for only some of what is selected.</summary>
+    public static void PartlyChecked(BRenderList list, BRect box, BColor color) => new Pen(list, box, color).Bar(3.5, 8, 9, 1.8);
+
     public static void ClearFormatting(BRenderList list, BRect box, BColor color)
     {
         var pen = new Pen(list, box, color);

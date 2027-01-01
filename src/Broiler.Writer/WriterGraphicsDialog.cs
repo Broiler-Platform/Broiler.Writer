@@ -14,7 +14,7 @@ namespace Broiler.Writer;
 
 internal static partial class WriterFormattingDialog
 {
-    internal static UiMenuItem CreateGraphicsMenu(StandardCommandDispatcher dispatcher, UiRichEdit editor,
+    internal static UiMenuItem CreateGraphicsMenu(WriterCommands dispatcher, UiRichEdit editor,
         Func<UiWindow> owner, Func<BSize> viewport, Action<Action> dispatch)
     {
         var menu = new UiMenuItem("graphics", "Graphics") { AccessKey = 'G' };

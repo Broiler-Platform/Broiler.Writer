@@ -1,10 +1,12 @@
 using System;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Broiler.Documents.FormatCodes;
 using Broiler.Documents.Model;
 using Broiler.UI;
 using Broiler.UI.FormatCodeView;
+using Broiler.UI.FormatCodeView.Standard;
 using Broiler.UI.RichEdit;
 using Broiler.Writer.FormatCodes;
 
@@ -171,6 +173,22 @@ public sealed class WriterFormatCodesController : IDisposable
             return false;
         }
         return ExecuteIntent(intent);
+    }
+
+    /// <summary>
+    /// The code that a command to remove one is about: the one at the caret of <paramref name="view"/>, or the
+    /// one its selection begins in. Null when that is none, or none that can be removed.
+    /// </summary>
+    public FormatCodeToken? FindRemovable(StandardFormatCodeView view)
+    {
+        if (view.CurrentToken is { EditDescriptor: not null } current)
+            return current;
+        if (!view.HasSelection || Projection is not { } projection)
+            return null;
+
+        int start = view.SelectionStart;
+        return projection.Tokens.FirstOrDefault(token => token.EditDescriptor is not null &&
+            token.ProjectedStart <= start && start < token.ProjectedStart + token.ProjectedLength);
     }
 
     public bool ClearFormatting() => ExecuteIntent(

@@ -20,7 +20,7 @@ namespace Broiler.Writer;
 
 internal static partial class WriterFormattingDialog
 {
-    internal static void AddParagraphCommands(StandardCommandDispatcher dispatcher, UiMenuItem paragraph,
+    internal static void AddParagraphCommands(WriterCommands dispatcher, UiMenuItem paragraph,
         UiRichEdit editor, Func<UiWindow> owner, Func<BSize> viewport, Action<Action> dispatch)
     {
         Add("properties", "Properties...", () => ShowParagraphProperties(owner(), viewport(), editor));

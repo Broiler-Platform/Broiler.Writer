@@ -55,9 +55,7 @@ public sealed class WriterReadingPlaceTests
         // The menu takes the keyboard while it is open, and the caret is put away with it.
         using WriterSession session = Open(651, 511, paginated, Place.EndOfFirstLine);
 
-        session.ClickText("View");
-        session.ClickText("Zoom: 100% >");
-        session.ClickText("  200%");
+        session.Choose("View", "Zoom: 100%", "200%");
 
         Assert.Equal(2, session.App.Zoom);
         Assert.Same(session.App.EditorSurface, session.App.Session.FocusedElement);
