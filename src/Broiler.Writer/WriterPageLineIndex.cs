@@ -146,8 +146,23 @@ internal sealed class WriterPageLineIndex : IRichEditGeometry
         if (line.End == line.VisibleEnd || line.CaretBounds(line.VisibleEnd, null) is not { IsEmpty: false } end ||
             (line.IsReversed ? x >= end.Left : x <= end.Left))
             return line.VisibleEnd;
-        return Enumerable.Range(line.VisibleEnd, line.End - line.VisibleEnd + 1)
-            .MinBy(offset => offset == line.VisibleEnd ? Math.Abs(x - end.Left) : Math.Abs(x - CaretInBlank(line, offset).Left));
+
+        // Each of them has to be measured, and there may be hundreds.
+        double wanted = Math.Abs(x - end.Left);
+        int low = line.VisibleEnd + 1;
+        int high = line.End;
+        while (low < high)
+        {
+            int middle = low + ((high - low) / 2);
+            if (Width(middle) < wanted)
+                low = middle + 1;
+            else
+                high = middle;
+        }
+
+        return wanted - Width(low - 1) < Width(low) - wanted ? low - 1 : low;
+
+        double Width(int offset) => offset == line.VisibleEnd ? 0 : Math.Abs(CaretInBlank(line, offset).Left - end.Left);
     }
 
     /// <summary>

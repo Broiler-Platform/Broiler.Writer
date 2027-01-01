@@ -93,6 +93,14 @@ public sealed class WriterPageCaretTests
         Assert.Equal(margin, Caret(session));
         Assert.Equal(word.Top, margin.Top);
         Assert.True(margin.Left > word.Left);
+
+        // A click in the margin goes behind all of them, and one on the line to the one that is there.
+        session.Press("Home");
+        session.Click(new BPoint(margin.Left + 20, margin.Top + (margin.Height / 2)));
+        Assert.Equal(804, Offset(session));
+        session.Click(new BPoint(word.Left + ((margin.Left - word.Left) / 2), margin.Top + (margin.Height / 2)));
+        Assert.InRange(Offset(session), 20, 200);
+        Assert.Equal(word.Left + ((margin.Left - word.Left) / 2), Caret(session).Left, 3.0);
     }
 
     [Fact]
