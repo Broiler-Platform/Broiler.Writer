@@ -322,6 +322,7 @@ public sealed class WriterOutcomeTests
     [InlineData(1120, 780, false)]
     [InlineData(651, 511, false)]
     [InlineData(420, 780, true)]
+    [InlineData(360, 640, true)]
     public void A_Problem_Fits_The_Window_And_Makes_Room_For_Itself(double width, double height, bool compact)
     {
         using var folder = new WriterFixtures.TemporaryFolder();

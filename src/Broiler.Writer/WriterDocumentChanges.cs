@@ -66,7 +66,7 @@ public sealed class WriterDocumentChanges(
         saveButton.Clicked += (_, _) => dialog.Accept();
         discardButton.Clicked += (_, _) => dialog.Reject();
         cancelButton.Clicked += (_, _) => dialog.Cancel();
-        dialog.AddChild(new PromptContent(name, message, detail, saveButton, discardButton, cancelButton));
+        dialog.AddChild(new PromptContent([name, message, detail], [saveButton, discardButton, cancelButton]));
         dialog.ResultCompleted += (_, e) =>
         {
             if (owner.IsDisposed || owner.IsClosed)
@@ -100,34 +100,37 @@ public sealed class WriterDocumentChanges(
         }
     }
 
+    /// <summary>What is at stake from the top, and the three answers at the bottom right.</summary>
     private sealed class PromptContent : UiElement
     {
-        private readonly UiElement[] _elements;
+        private readonly StandardLabel[] _lines;
+        private readonly WriterActionRows _answers;
 
-        public PromptContent(params UiElement[] elements)
+        public PromptContent(StandardLabel[] lines, StandardButton[] answers)
         {
-            _elements = elements;
-            foreach (UiElement element in elements)
-                AddChild(element);
+            _lines = lines;
+            _answers = new WriterActionRows([], answers) { Gap = 8, RowHeight = 32 };
+            foreach (StandardLabel line in lines)
+                AddChild(line);
+            foreach (StandardButton answer in answers)
+                AddChild(answer);
         }
 
         protected override BSize MeasureCore(BSize availableSize)
         {
-            foreach (UiElement element in _elements)
-                element.Measure(availableSize);
+            foreach (StandardLabel line in _lines)
+                line.Measure(availableSize);
+            _answers.Measure(availableSize.Width);
             return availableSize;
         }
 
         protected override void ArrangeCore(BRect bounds)
         {
-            for (int i = 0; i < 3; i++)
-                _elements[i].Arrange(new BRect(bounds.Left, bounds.Top + i * 28, bounds.Width, 26));
+            for (int i = 0; i < _lines.Length; i++)
+                _lines[i].Arrange(new BRect(bounds.Left, bounds.Top + i * 28, bounds.Width, 26));
 
-            double gap = 8;
-            double width = Math.Max(0, Math.Min(96, (bounds.Width - gap * 2) / 3));
-            double left = bounds.Right - width * 3 - gap * 2;
-            for (int i = 0; i < 3; i++)
-                _elements[i + 3].Arrange(new BRect(left + i * (width + gap), bounds.Bottom - 32, width, 32));
+            double height = _answers.HeightFor(bounds.Width);
+            _answers.Arrange(new BRect(bounds.Left, bounds.Bottom - height, bounds.Width, height));
         }
     }
 }

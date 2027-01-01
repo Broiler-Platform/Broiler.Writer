@@ -50,7 +50,7 @@ internal static partial class WriterFormattingDialog
                 message.Text = "Enter a language tag such as en-US or tr.";
         }
         input.Submitted += (_, _) => Submit();
-        dialog.AddChild(new StandardDialogFields([message, input], [Button("Apply", Submit), Button("Clear language", () => Apply(null)), Button("Cancel", () => dialog.Cancel())]));
+        dialog.AddChild(new WriterDialogFields([message, input], [Button("Apply", Submit), Button("Clear language", () => Apply(null)), Button("Cancel", () => dialog.Cancel())]));
         Show(dialog, owner, viewport, input);
     }
 
@@ -145,7 +145,7 @@ internal static partial class WriterFormattingDialog
         remove.IsEnabled = selected.Paragraphs.Any(p => p.Runs.Any(r => !string.IsNullOrEmpty(r.Style.LinkHref)));
         text.Submitted += (_, _) => Submit();
         target.Submitted += (_, _) => Submit();
-        dialog.AddChild(new StandardDialogFields([new StandardLabel { Text = "Display text" }, text,
+        dialog.AddChild(new WriterDialogFields([new StandardLabel { Text = "Display text" }, text,
             new StandardLabel { Text = "Target address" }, target, message],
             [Button("Apply", Submit), remove, open, Button("Cancel", () => dialog.Cancel())]));
         Show(dialog, owner, viewport, range.IsEmpty ? text : target);
@@ -156,7 +156,16 @@ internal static partial class WriterFormattingDialog
 
     private static void Show(StandardDialog dialog, UiWindow owner, BSize viewport, UiElement focus)
     {
-        dialog.ShowModal(owner, StandardDialogPlacement.Center(viewport, dialog.PreferredSize));
+        BSize size = dialog.PreferredSize;
+        if (dialog.Children.OfType<WriterDialogFields>().SingleOrDefault() is { } fields)
+        {
+            // In a narrow window labels and buttons take more lines than the height was chosen for.
+            double width = StandardDialogPlacement.Center(viewport, size).Width - (2 * dialog.Padding);
+            double frame = dialog.TitleBarHeight + (2 * dialog.Padding);
+            size = new BSize(size.Width, Math.Max(size.Height, fields.HeightFor(width) + frame));
+        }
+
+        dialog.ShowModal(owner, StandardDialogPlacement.Center(viewport, size));
         focus.Session?.SetFocus(focus);
     }
 

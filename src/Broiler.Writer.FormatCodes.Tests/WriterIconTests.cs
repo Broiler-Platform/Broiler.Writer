@@ -48,6 +48,7 @@ public sealed class WriterIconTests
         ["Numbered"] = WriterIcons.NumberedList,
         ["Indent"] = WriterIcons.Indent,
         ["Outdent"] = WriterIcons.Outdent,
+        ["Close"] = WriterIcons.Close,
     };
 
     [Theory]

@@ -9,9 +9,8 @@ namespace Broiler.Writer;
 /// </summary>
 internal static class WriterWindowInput
 {
-    private const KeyboardModifierState OtherChords =
-        KeyboardModifierState.Control | KeyboardModifierState.Alt |
-        KeyboardModifierState.LeftWindows | KeyboardModifierState.RightWindows;
+    private const KeyboardModifierState DesktopChords =
+        KeyboardModifierState.Alt | KeyboardModifierState.LeftWindows | KeyboardModifierState.RightWindows;
 
     /// <summary>Hands <paramref name="input"/> to the window's session. True when something answered it.</summary>
     /// <remarks>
@@ -31,7 +30,9 @@ internal static class WriterWindowInput
     /// </summary>
     /// <remarks>
     /// Only a Tab that nothing wanted for itself gets here, because a text surface inside a dialog
-    /// types its tabs. Outside a dialog the document has the key.
+    /// types its tabs. Ctrl+Tab is the way out of one: no text surface takes that, and without it
+    /// the buttons beside the text could only be reached with a mouse. Outside a dialog the
+    /// document has the key.
     /// </remarks>
     private static bool MoveFocusOnTab(UiSession session, UiInputEvent input)
     {
@@ -39,7 +40,7 @@ internal static class WriterWindowInput
             session.ModalElement is not { } dialog ||
             input.Kind != UiInputEventKind.KeyboardKey ||
             input.KeyTransition != KeyboardKeyTransition.Down ||
-            (input.KeyModifiers & OtherChords) != 0 ||
+            (input.KeyModifiers & DesktopChords) != 0 ||
             !input.IsKey(0x09, "Tab"))
         {
             return false;

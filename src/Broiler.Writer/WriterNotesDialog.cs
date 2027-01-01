@@ -109,7 +109,7 @@ internal static class WriterNotes
 
     private static StandardButton CreateButton(string label, Action action)
     {
-        var button = new StandardButton { Text = label };
+        var button = new StandardButton { Text = label, PreferredSize = new BSize(112, 30) };
         button.Clicked += (_, _) => action();
         return button;
     }
@@ -144,21 +144,18 @@ internal static class WriterNotes
 
     private const string NL = "\n";
 
-    /// <summary>The dialog's body: the note list above, a Close button below it.</summary>
+    /// <summary>The dialog's body: the note list above, the buttons that close it below.</summary>
     private sealed class NotesContent : UiElement
     {
-        private const double ButtonHeight = 30;
-        private const double ButtonWidth = 112;
         private const double Gap = 10;
 
         private readonly StandardRichEdit _text;
-        private readonly StandardButton[] _buttons;
-        private double _buttonWidth = ButtonWidth;
+        private readonly WriterActionRows _actions;
 
         public NotesContent(StandardRichEdit text, StandardButton[] buttons)
         {
             _text = text;
-            _buttons = buttons;
+            _actions = new WriterActionRows([], buttons) { Gap = Gap };
             AddChild(_text);
             foreach (StandardButton button in buttons)
                 AddChild(button);
@@ -166,25 +163,20 @@ internal static class WriterNotes
 
         protected override BSize MeasureCore(BSize availableSize)
         {
-            _text.Measure(new BSize(availableSize.Width, Math.Max(0, availableSize.Height - ButtonHeight - Gap)));
-            _buttonWidth = ButtonWidth;
-            foreach (StandardButton button in _buttons)
-                _buttonWidth = Math.Max(_buttonWidth, button.Measure(new BSize(double.PositiveInfinity, ButtonHeight)).Width);
+            _text.Measure(new BSize(availableSize.Width, TextHeight(availableSize)));
+            _actions.Measure(availableSize.Width);
             return availableSize;
         }
 
         protected override void ArrangeCore(BRect finalRect)
         {
-            double textHeight = Math.Max(0, finalRect.Height - ButtonHeight - Gap);
+            double textHeight = TextHeight(finalRect.Size);
             _text.Arrange(new BRect(finalRect.Left, finalRect.Top, finalRect.Width, textHeight));
-            double gap = Math.Min(Gap, finalRect.Width / _buttons.Length);
-            double width = Math.Min(_buttonWidth, (finalRect.Width - gap * (_buttons.Length - 1)) / _buttons.Length);
-            double left = finalRect.Right - width * _buttons.Length - gap * (_buttons.Length - 1);
-            foreach (StandardButton button in _buttons)
-            {
-                button.Arrange(new BRect(left, finalRect.Top + textHeight + Gap, width, ButtonHeight));
-                left += width + gap;
-            }
+            _actions.Arrange(new BRect(finalRect.Left, finalRect.Top + textHeight + Gap,
+                finalRect.Width, _actions.HeightFor(finalRect.Width)));
         }
+
+        private double TextHeight(BSize size) =>
+            Math.Max(0, size.Height - _actions.HeightFor(size.Width) - Gap);
     }
 }

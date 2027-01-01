@@ -67,11 +67,11 @@ internal static partial class WriterFormattingDialog
         {
             Text = names.Length == 0 ? "No named styles yet." : "Choose an existing style or enter a name below.",
         };
-        var name = new StandardEdit { Text = sample.Style.StyleName ?? "", PlaceholderText = "Style name" };
+        var name = new StandardEdit { Text = sample.Style.StyleName ?? "", PlaceholderText = "Style name", AccessibleName = "Style name" };
         var rows = new List<UiElement> { message };
         if (names.Length > 0)
         {
-            var picker = new StandardComboBox { ToolTipText = "Existing styles", MaxDropDownItems = 8 };
+            var picker = new StandardComboBox { ToolTipText = "Existing styles", AccessibleName = "Existing styles", MaxDropDownItems = 8 };
             picker.SetItems(names.OrderBy(style => style.Name, StringComparer.CurrentCultureIgnoreCase)
                 .Select(style => new UiComboBoxItem(style.Name, style.Name)).ToArray());
             picker.SelectionChanged += (_, _) =>
@@ -111,7 +111,7 @@ internal static partial class WriterFormattingDialog
             dialog.Accept();
         }
         name.Submitted += (_, _) => Submit(capture: false);
-        dialog.AddChild(new StandardDialogFields(rows.ToArray(),
+        dialog.AddChild(new WriterDialogFields(rows.ToArray(),
             [Button("Apply style", () => Submit(capture: false)), Button("Save style", () => Submit(capture: true)),
              Button("Detach style", () => Submit(capture: false, detach: true)), Button("Cancel", () => dialog.Cancel())]));
         Show(dialog, owner, viewport, name);
@@ -330,7 +330,7 @@ internal static partial class WriterFormattingDialog
             rows.Add(input);
             inputs.Add(input);
         }
-        dialog.AddChild(new StandardDialogFields(rows.ToArray(), [Button("Apply", Submit), Button("Cancel", () => dialog.Cancel())]));
+        dialog.AddChild(new WriterDialogFields(rows.ToArray(), [Button("Apply", Submit), Button("Cancel", () => dialog.Cancel())]));
         Show(dialog, owner, viewport, inputs[0]);
 
         void Submit()

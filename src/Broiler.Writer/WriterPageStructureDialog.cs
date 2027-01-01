@@ -283,7 +283,7 @@ internal static partial class WriterFormattingDialog
             input.Font = rich.Font;
         var message = new StandardLabel { Text = "Edit and format the running text." };
         var dialog = Create(title, 350);
-        dialog.AddChild(new StandardDialogFields([message, input],
+        dialog.AddChild(new WriterDialogFields([message, input],
             [Format("Bold", RichEditCommand.Bold), Format("Italic", RichEditCommand.Italic),
              Format("Underline", RichEditCommand.Underline), Button("Apply", Submit), Button("Cancel", () => dialog.Cancel())],
             stretchRow: input));
@@ -407,7 +407,7 @@ internal static partial class WriterFormattingDialog
             rows.Add(input);
             inputs.Add(input);
         }
-        dialog.AddChild(new StandardDialogFields(rows.ToArray(), [Button(openAfterAccept ? "Edit" : "Apply", Submit), Button("Cancel", () => dialog.Cancel())]));
+        dialog.AddChild(new WriterDialogFields(rows.ToArray(), [Button(openAfterAccept ? "Edit" : "Apply", Submit), Button("Cancel", () => dialog.Cancel())]));
         Show(dialog, owner, viewport, inputs[0]);
 
         void Submit()

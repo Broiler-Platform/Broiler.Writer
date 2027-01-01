@@ -55,7 +55,6 @@ internal static partial class WriterPageLayout
                 if (_graphicsOwner is not null)
                     WriterFormattingDialog.ShowSelectedGraphics(_graphicsOwner, _graphicsViewport, _body);
             });
-            AddChild(_objects); AddChild(_objectProperties);
         }
 
         internal void BeginGraphics()
@@ -63,7 +62,7 @@ internal static partial class WriterPageLayout
             _graphicsMode = !_graphicsMode;
             _objects.Text = _graphicsMode ? "Finish objects" : "Edit objects";
             _preview.ToolTipText = _graphicsMode
-                ? "Drag objects or their handles. Arrows move; Alt+arrows resize; Shift uses ten points. Tab selects objects."
+                ? "Drag objects or their handles. Arrows move; Alt+arrows resize; Shift uses ten points. Tab selects objects; Ctrl+Tab moves to the buttons."
                 : "Click text to place the caret. Shift-click to select text.";
             _objectDrag = null; _objectGhost = null;
             Focusable = _graphicsMode;
@@ -71,7 +70,7 @@ internal static partial class WriterPageLayout
             if (_graphicsMode)
             {
                 Session?.SetFocus(this);
-                Session?.AnnounceStatus(this, "Select an object. Drag to move; use the handles to resize. Arrows move, Alt+arrows resize, Shift uses ten points. Tab selects the next object. Escape cancels a drag.");
+                Session?.AnnounceStatus(this, "Select an object. Drag to move; use the handles to resize. Arrows move, Alt+arrows resize, Shift uses ten points. Tab selects the next object; Ctrl+Tab moves to the buttons. Escape cancels a drag.");
             }
             else FocusPreview();
             UpdateNavigation();
@@ -196,7 +195,7 @@ internal static partial class WriterPageLayout
             if (input.Kind != UiInputEventKind.KeyboardKey || input.KeyTransition != KeyboardKeyTransition.Down || Session?.FocusedElement != this) return false;
             if (input.KeyName == "Escape")
             { _objectDrag = null; _objectGhost = null; Invalidate(UiInvalidationKind.Render); return true; }
-            if (input.KeyName == "Tab")
+            if (input.KeyName == "Tab" && !input.KeyModifiers.HasFlag(KeyboardModifierState.Control))
             { WriterGraphics.Next(_body, input.KeyModifiers.HasFlag(KeyboardModifierState.Shift) ? -1 : 1); RevealSelectedObject(); UpdateNavigation(); Invalidate(UiInvalidationKind.Render | UiInvalidationKind.Semantic); return true; }
             if (input.KeyName is "PageUp" or "PageDown")
             { _preview.PageIndex += input.KeyName == "PageUp" ? -1 : 1; return true; }

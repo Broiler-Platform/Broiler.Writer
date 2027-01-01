@@ -1,5 +1,4 @@
 using System;
-using System.Linq;
 using Broiler.Graphics.Geometry;
 using Broiler.Graphics.Text;
 using Broiler.Input.Keyboard;
@@ -36,6 +35,7 @@ internal sealed class WriterProblemBar : UiElement
     private readonly StandardButton _another;
     private readonly StandardButton _details;
     private readonly StandardButton _dismiss;
+    private readonly WriterActionRows _buttons;
     private readonly Action _leave;
     private readonly double _buttonHeight;
     private WriterProblem? _problem;
@@ -75,6 +75,7 @@ internal sealed class WriterProblemBar : UiElement
         AddChild(_another);
         AddChild(_details);
         AddChild(_dismiss);
+        _buttons = new WriterActionRows([], [_retry, _another, _details, _dismiss]) { Gap = Gap, RowHeight = _buttonHeight };
 
         // The strip reports the same words as its own name, and hearing them twice helps nobody.
         SetHiddenFromAccessibility(_text, true);
@@ -120,38 +121,30 @@ internal sealed class WriterProblemBar : UiElement
 
     protected override BSize MeasureCore(BSize availableSize)
     {
-        double buttons = 0;
-        foreach (StandardButton button in VisibleButtons())
-            buttons += Gap + button.Measure(new BSize(double.PositiveInfinity, _buttonHeight)).Width;
-
+        double buttons = Gap + _buttons.SingleRowWidth;
         double text = _text.Measure(new BSize(double.PositiveInfinity, TextHeight)).Width;
         double width = double.IsFinite(availableSize.Width)
             ? availableSize.Width
             : text + buttons + (2 * Margin);
-        double room = width - (2 * MarginFor(width)) - buttons;
+        double room = width - (2 * MarginFor(width));
 
         // The reason is the part nobody can guess, so it gets a row of its own before it is cut.
-        _stacked = room < text;
-        return new BSize(width, (2 * Padding) + _buttonHeight + (_stacked ? TextHeight : 0));
+        _stacked = room - buttons < text;
+        _buttons.Measure(room);
+        return new BSize(width, (2 * Padding) + _buttons.HeightFor(room) + (_stacked ? TextHeight : 0));
     }
 
     protected override void ArrangeCore(BRect finalRect)
     {
         double margin = MarginFor(finalRect.Width);
-        double right = finalRect.Right - margin;
-        double buttonTop = finalRect.Top + Padding + (_stacked ? TextHeight : 0);
-        foreach (StandardButton button in VisibleButtons().Reverse())
-        {
-            double width = button.DesiredSize.Width;
-            right -= width;
-            button.Arrange(new BRect(right, buttonTop, width, _buttonHeight));
-            right -= Gap;
-        }
-
         double left = finalRect.Left + margin;
-        double textRight = _stacked ? finalRect.Right - margin : right;
+        double room = finalRect.Width - (2 * margin);
+        double buttonTop = finalRect.Top + Padding + (_stacked ? TextHeight : 0);
+        _buttons.Arrange(new BRect(left, buttonTop, room, _buttons.HeightFor(room)));
+
+        double textWidth = _stacked ? room : room - Gap - _buttons.SingleRowWidth;
         double textTop = _stacked ? finalRect.Top + Padding : finalRect.Top + ((finalRect.Height - TextHeight) / 2);
-        _text.Arrange(new BRect(left, textTop, Math.Max(0, textRight - left), TextHeight));
+        _text.Arrange(new BRect(left, textTop, Math.Max(0, textWidth), TextHeight));
     }
 
     protected override void RenderCore(UiRenderContext context)
@@ -195,9 +188,6 @@ internal sealed class WriterProblemBar : UiElement
             State = node.State | UiSemanticState.Invalid,
         };
     }
-
-    private StandardButton[] VisibleButtons() =>
-        [.. new[] { _retry, _another, _details, _dismiss }.Where(button => button.Visibility == UiVisibility.Visible)];
 
     private static double MarginFor(double width) => width < NarrowWidth ? NarrowMargin : Margin;
 
