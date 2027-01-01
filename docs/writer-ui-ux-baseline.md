@@ -48,7 +48,9 @@ Every finding could be reproduced.
 | Startup placed the caret after 307 characters of sample text | 307 characters | [WriterStartTests](../src/Broiler.Writer.FormatCodes.Tests/WriterStartTests.cs) | Fixed (4.1) |
 | Formatting Codes took a quarter of the window without a close button | 190 of 780 pixels | [WriterWorkspaceTests](../src/Broiler.Writer.FormatCodes.Tests/WriterWorkspaceTests.cs) | Fixed (4.3) |
 | Ctrl+F produced no search | No command by that name | [WriterSearchTests](../src/Broiler.Writer.FormatCodes.Tests/WriterSearchTests.cs) | Fixed (5.1) |
-| Font family and size need a dialog, the selection has no count, menus show no shortcuts | As described | A fresh start | Open (M6) |
+| Font family and size need a dialog | As described | [WriterFontControlsTests](../src/Broiler.Writer.FormatCodes.Tests/WriterFontControlsTests.cs) | Fixed (6.1) |
+| The selection has no count | The line said "selection" | [WriterTextCounterTests](../src/Broiler.Writer.FormatCodes.Tests/WriterTextCounterTests.cs) | Fixed (6.2) |
+| Menus show no shortcuts | As described | A fresh start | Open (6.4) |
 
 ## What else turned up
 
@@ -62,6 +64,7 @@ Fixed along the way, each with a test unless it says otherwise:
 - "Clear language" was cut at every size, and so were two instructions that list what may be typed.
 - The Formatting Codes of a long document were written into the window from another thread. On Android that thread also asked for the next frame, which fails there and would leave the window without any. Found by reading, and not tried on a device.
 - The tooltips of the alignment buttons named keys that nothing answered.
+- With text selected that was partly bold, bold came on or went off depending on its last letter. The same went for italic, underline, strikethrough and lists.
 - The Font dialog gave 12.75 points for text that states no size. It is printed in 12, and the continuous view had drawn it in 12.75.
 - The browser shell had the same faults in its own copy of the code. They were checked in Chromium and have no automated test.
 

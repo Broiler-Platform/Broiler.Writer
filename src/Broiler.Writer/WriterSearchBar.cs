@@ -311,8 +311,12 @@ internal sealed class WriterSearchBar : UiElement
         _previous.IsEnabled = _next.IsEnabled = isLooking;
         _replace.IsEnabled = _search.CanReplace;
         _replaceOne.IsEnabled = _replaceAll.IsEnabled = isLooking && _search.CanReplace;
-        _matchCase.IsChecked = _search.Query.MatchCase;
-        _wholeWords.IsChecked = _search.Query.WholeWords;
+        foreach ((StandardToggleButton button, bool isOn) in new[] { (_matchCase, _search.Query.MatchCase), (_wholeWords, _search.Query.WholeWords) })
+        {
+            button.IsChecked = isOn;
+            button.BorderColor = isOn ? WriterPalette.Accent : WriterPalette.ToolbarButtonBorder;
+        }
+
         _isFilling = true;
         _scope.SelectIndex((int)_search.Scope);
         _isFilling = false;

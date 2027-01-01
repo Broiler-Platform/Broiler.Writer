@@ -204,11 +204,9 @@ public sealed class WriterZoomTests
     {
         using WriterApp app = CreateApp();
 
-        string[] labels = DrawnText(app);
-
-        Assert.Contains("100%", labels);
-        Assert.Contains("+", labels);
-        Assert.Contains("-", labels);
+        Assert.Contains("100%", DrawnText(app));
+        Assert.False(Step(app, "Zoom in").Bounds.IsEmpty);
+        Assert.False(Step(app, "Zoom out").Bounds.IsEmpty);
     }
 
     [Fact]
@@ -369,10 +367,10 @@ public sealed class WriterZoomTests
     {
         using WriterApp app = CreateApp();
 
-        Click(app, PointOn(app, "+"));
+        Click(app, PointOn(Step(app, "Zoom in")));
         Assert.Equal(WriterZoom.In(WriterZoom.Default), app.Zoom);
 
-        Click(app, PointOn(app, "-"));
+        Click(app, PointOn(Step(app, "Zoom out")));
         Assert.Equal(WriterZoom.Default, app.Zoom);
     }
 
@@ -472,6 +470,16 @@ public sealed class WriterZoomTests
                 command => command.Text.Text == text);
         return new BPoint(drawn.Origin.X + 2, drawn.Origin.Y + 2);
     }
+
+    /// <summary>One of the two buttons beside the picker, once it has been laid out.</summary>
+    private static UiElement Step(WriterApp app, string name)
+    {
+        app.RenderFrame();
+        return Assert.Single(app.Toolbar.Children, child => child.GetSemanticNode().Name == name);
+    }
+
+    private static BPoint PointOn(UiElement control) =>
+        new(control.Bounds.Left + (control.Bounds.Width / 2), control.Bounds.Top + (control.Bounds.Height / 2));
 
     private static void Click(WriterApp app, BPoint point)
     {

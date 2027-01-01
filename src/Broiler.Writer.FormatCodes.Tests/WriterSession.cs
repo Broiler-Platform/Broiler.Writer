@@ -177,6 +177,19 @@ internal sealed class WriterSession : IDisposable
         Click(new BPoint(text.Origin.X + 2, text.Origin.Y + 5));
     }
 
+    /// <summary>Presses the left button on a control and holds it, until <see cref="Release"/>.</summary>
+    public void Hold(UiElement element) => Dispatch(Button(Middle(element), MouseButtonTransition.Down));
+
+    public void Release(UiElement element) => Dispatch(Button(Middle(element), MouseButtonTransition.Up));
+
+    private static BPoint Middle(UiElement element) =>
+        new(element.Bounds.Left + (element.Bounds.Width / 2), element.Bounds.Top + (element.Bounds.Height / 2));
+
+    /// <summary>Moves the mouse to a point with no button held.</summary>
+    public void PointAt(BPoint point) =>
+        Dispatch(UiInputEvent.FromMouseMove(new MouseMoveEvent(Header(),
+            InputPoint.ClientDeviceIndependentPixels(point.X, point.Y), MouseButtons.None)));
+
     /// <summary>Turns the wheel over a point, scrolling up for a positive number of notches.</summary>
     public void Wheel(BPoint point, double notches) =>
         Dispatch(UiInputEvent.FromMouseWheel(new MouseWheelEvent(Header(),

@@ -198,6 +198,11 @@ what is typed next, and change nothing else about it. **Escape** and a click any
 that states neither font nor size has the document's own, and that is what the boxes, the dialog, the
 pages and the continuous view all go by.
 
+A command has no frame until there is something to say about it. One that is on has a frame with a bar at
+its foot. One that only some of the selected text has gets half a bar, and pressing it turns it on for all
+of it, whatever the last letter has; **Ctrl+B**, **Ctrl+I** and **Ctrl+U** do the same. Whatever has the
+keyboard has a ring inside. `WriterToolbarButtons` draws all of this for the desktop and the browser.
+
 The window a head opens has room for the whole toolbar. A narrower one does not, and the toolbar does
 not wrap. First the two buttons that step the zoom leave it, because the picker beside them has every
 level. What still does not fit moves into a drop-down behind a `»` chevron at its end rather than being drawn past the edge

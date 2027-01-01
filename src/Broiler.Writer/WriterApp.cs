@@ -90,8 +90,7 @@ internal sealed class WriterApp : IDisposable
     private readonly UiFileDialogFilter[] _openDocumentFileFilters;
     private readonly UiFileDialogFilter[] _saveDocumentFileFilters;
     private readonly List<(UiMenuItem Item, RichEditCommand Command)> _richEditMenuItems = [];
-    private readonly List<(StandardButton Button, RichEditCommand Command)> _toolbarActionButtons = [];
-    private readonly List<(StandardToggleButton Button, RichEditCommand Command)> _toolbarToggleButtons = [];
+    private readonly WriterToolbarButtons _toolbarButtons;
 
     /// <summary>The View menu's and the toolbar's zoom. The page surface has the number itself.</summary>
     private WriterZoomControls? _zoomControls;
@@ -345,7 +344,8 @@ internal sealed class WriterApp : IDisposable
             if (_content is { IsFormatCodesVisible: false })
                 ToggleFormattingCodes();
         }, () => _textFocus!.Return(), searchScheduler);
-        _fonts = new WriterFontControls(_session, _editor, IconButtonExtent, takesKeys: true, () => _textFocus!.Return(), done =>
+        _toolbarButtons = new WriterToolbarButtons(compactMode, RunToolbarAction, RunRichEditCommand);
+        _fonts = new WriterFontControls(_session, _editor, _toolbarButtons.Extent, takesKeys: true, () => _textFocus!.Return(), done =>
         {
             _lastAction = done;
             RefreshUi();
@@ -546,7 +546,7 @@ internal sealed class WriterApp : IDisposable
             return;
         }
 
-        if (HandleShortcut(input) || AcceptsShortcuts && _searching.HandleKey(input))
+        if (HandleShortcut(input) || AcceptsShortcuts && (_searching.HandleKey(input) || HandleToggleKey(input)))
         {
             UpdateTooltip(input);
             _host.RequestInvalidate();
@@ -1119,15 +1119,6 @@ internal sealed class WriterApp : IDisposable
         RefreshUi();
     }
 
-    /// <summary>
-    /// The side of an icon button. Square, because there is no caption to make it wider, and a
-    /// row of squares is what stops the bar reading as a row of form buttons.
-    /// </summary>
-    private double IconButtonExtent => _compactMode ? 40 : 30;
-
-    /// <summary>The icon inside that button. A touch bar gets a larger one along with a larger button.</summary>
-    private double IconExtent => _compactMode ? 22 : 16;
-
     private StandardToolbar CreateToolbar()
     {
         var toolbar = new StandardToolbar
@@ -1153,35 +1144,35 @@ internal sealed class WriterApp : IDisposable
             PopupBackground = WriterPalette.MenuPopup,
             Font = new BFontStyle("Segoe UI", 15),
         };
-        StandardButton newButton = ToolbarAction("New", WriterShortcuts.New.Describe("New document"), NewDocument, WriterIcons.NewDocument);
-        StandardButton openButton = ToolbarAction("Open", WriterShortcuts.Open.Describe("Open..."), ShowOpenDialog, WriterIcons.OpenDocument);
-        StandardButton saveButton = ToolbarAction("Save", WriterShortcuts.Save.Describe("Save"), SaveDocument, WriterIcons.Save);
-        StandardButton saveAsButton = ToolbarAction("Save as", WriterShortcuts.SaveAs.Describe("Save as..."), ShowSaveDialog, WriterIcons.SaveAs);
-        StandardButton undoButton = ToolbarCommand("Undo", "Undo (Ctrl+Z)", RichEditCommand.Undo, WriterIcons.Undo);
-        StandardButton redoButton = ToolbarCommand("Redo", "Redo (Ctrl+Y)", RichEditCommand.Redo, WriterIcons.Redo);
+        StandardButton newButton = _toolbarButtons.Action("New", WriterShortcuts.New.Describe("New document"), NewDocument, WriterIcons.NewDocument);
+        StandardButton openButton = _toolbarButtons.Action("Open", WriterShortcuts.Open.Describe("Open..."), ShowOpenDialog, WriterIcons.OpenDocument);
+        StandardButton saveButton = _toolbarButtons.Action("Save", WriterShortcuts.Save.Describe("Save"), SaveDocument, WriterIcons.Save);
+        StandardButton saveAsButton = _toolbarButtons.Action("Save as", WriterShortcuts.SaveAs.Describe("Save as..."), ShowSaveDialog, WriterIcons.SaveAs);
+        StandardButton undoButton = _toolbarButtons.Command("Undo", "Undo (Ctrl+Z)", RichEditCommand.Undo, WriterIcons.Undo);
+        StandardButton redoButton = _toolbarButtons.Command("Redo", "Redo (Ctrl+Y)", RichEditCommand.Redo, WriterIcons.Redo);
 
         // B, I, U and S stay letters. A letterform is the one icon a font draws better than
         // geometry does, and everybody already reads these four.
-        StandardToggleButton boldButton = ToolbarToggle("B", "Bold (Ctrl+B)", RichEditCommand.Bold, BFontWeight.Bold);
-        StandardToggleButton italicButton = ToolbarToggle("I", "Italic (Ctrl+I)", RichEditCommand.Italic, BFontWeight.Normal, BFontSlant.Italic);
-        StandardToggleButton underlineButton = ToolbarToggle("U", "Underline (Ctrl+U)", RichEditCommand.Underline, BFontWeight.Normal);
-        StandardToggleButton strikeButton = ToolbarToggle("S", "Strikethrough", RichEditCommand.Strikethrough, BFontWeight.Normal);
-        StandardButton clearButton = ToolbarCommand("Clear", "Clear formatting", RichEditCommand.ClearFormatting, WriterIcons.ClearFormatting);
-        StandardToggleButton leftButton = ToolbarToggle("Left", WriterShortcuts.AlignLeft.Describe("Align left"), RichEditCommand.AlignLeft, BFontWeight.Normal, icon: WriterIcons.AlignLeft);
-        StandardToggleButton centerButton = ToolbarToggle("Center", WriterShortcuts.AlignCenter.Describe("Align center"), RichEditCommand.AlignCenter, BFontWeight.Normal, icon: WriterIcons.AlignCenter);
-        StandardToggleButton rightButton = ToolbarToggle("Right", WriterShortcuts.AlignRight.Describe("Align right"), RichEditCommand.AlignRight, BFontWeight.Normal, icon: WriterIcons.AlignRight);
-        StandardToggleButton justifyButton = ToolbarToggle("Justify", WriterShortcuts.Justify.Describe("Justify"), RichEditCommand.AlignJustify, BFontWeight.Normal, icon: WriterIcons.AlignJustify);
-        StandardToggleButton bulletsButton = ToolbarToggle("Bullets", "Bullet list", RichEditCommand.BulletList, BFontWeight.Normal, icon: WriterIcons.BulletList);
-        StandardToggleButton numberedButton = ToolbarToggle("Numbered", "Numbered list", RichEditCommand.NumberedList, BFontWeight.Normal, icon: WriterIcons.NumberedList);
-        StandardButton indentButton = ToolbarCommand("Indent", "Indent", RichEditCommand.Indent, WriterIcons.Indent);
-        StandardButton outdentButton = ToolbarCommand("Outdent", "Outdent", RichEditCommand.Outdent, WriterIcons.Outdent);
+        StandardToggleButton boldButton = _toolbarButtons.Toggle("B", "Bold (Ctrl+B)", RichEditCommand.Bold, WriterIcons.Letter("B", BFontWeight.Bold));
+        StandardToggleButton italicButton = _toolbarButtons.Toggle("I", "Italic (Ctrl+I)", RichEditCommand.Italic, WriterIcons.Letter("I", slant: BFontSlant.Italic));
+        StandardToggleButton underlineButton = _toolbarButtons.Toggle("U", "Underline (Ctrl+U)", RichEditCommand.Underline, WriterIcons.Letter("U", isUnderlined: true));
+        StandardToggleButton strikeButton = _toolbarButtons.Toggle("S", "Strikethrough", RichEditCommand.Strikethrough, WriterIcons.Letter("S", isStruck: true));
+        StandardButton clearButton = _toolbarButtons.Command("Clear", "Clear formatting", RichEditCommand.ClearFormatting, WriterIcons.ClearFormatting);
+        StandardToggleButton leftButton = _toolbarButtons.Toggle("Left", WriterShortcuts.AlignLeft.Describe("Align left"), RichEditCommand.AlignLeft, WriterIcons.AlignLeft);
+        StandardToggleButton centerButton = _toolbarButtons.Toggle("Center", WriterShortcuts.AlignCenter.Describe("Align center"), RichEditCommand.AlignCenter, WriterIcons.AlignCenter);
+        StandardToggleButton rightButton = _toolbarButtons.Toggle("Right", WriterShortcuts.AlignRight.Describe("Align right"), RichEditCommand.AlignRight, WriterIcons.AlignRight);
+        StandardToggleButton justifyButton = _toolbarButtons.Toggle("Justify", WriterShortcuts.Justify.Describe("Justify"), RichEditCommand.AlignJustify, WriterIcons.AlignJustify);
+        StandardToggleButton bulletsButton = _toolbarButtons.Toggle("Bullets", "Bullet list", RichEditCommand.BulletList, WriterIcons.BulletList);
+        StandardToggleButton numberedButton = _toolbarButtons.Toggle("Numbered", "Numbered list", RichEditCommand.NumberedList, WriterIcons.NumberedList);
+        StandardButton indentButton = _toolbarButtons.Command("Indent", "Indent", RichEditCommand.Indent, WriterIcons.Indent);
+        StandardButton outdentButton = _toolbarButtons.Command("Outdent", "Outdent", RichEditCommand.Outdent, WriterIcons.Outdent);
 
         // Ahead of the formatting groups rather than after them: this toolbar is
         // already wider than the window it opens in, and a control at the end is
         // one the user never sees. The compact toolbar drops the group entirely
         // and reaches zoom through the View menu, as it does alignment and lists.
-        StandardButton zoomOutButton = ToolbarText("-", "Zoom out (Ctrl+minus)", IconButtonExtent, () => _zoomControls!.Step(WriterZoomStep.Out));
-        StandardButton zoomInButton = ToolbarText("+", "Zoom in (Ctrl+plus)", IconButtonExtent, () => _zoomControls!.Step(WriterZoomStep.In));
+        StandardButton zoomOutButton = _toolbarButtons.Action("-", "Zoom out (Ctrl+minus)", () => _zoomControls!.Step(WriterZoomStep.Out), WriterIcons.ZoomOut);
+        StandardButton zoomInButton = _toolbarButtons.Action("+", "Zoom in (Ctrl+plus)", () => _zoomControls!.Step(WriterZoomStep.In), WriterIcons.ZoomIn);
 
         toolbar.AddChild(newButton);
         toolbar.AddChild(openButton);
@@ -1233,26 +1224,6 @@ internal sealed class WriterApp : IDisposable
         return toolbar;
     }
 
-    /// <summary>An icon button that runs an application action.</summary>
-    private StandardButton ToolbarAction(
-        string text,
-        string tip,
-        Action action,
-        Action<BRenderList, BRect, BColor> icon)
-    {
-        StandardButton button = CreateToolbarButton(text, tip, IconButtonExtent, icon);
-        button.Clicked += (_, _) => RunToolbarAction(action);
-        return button;
-    }
-
-    /// <summary>A button that keeps its caption, for the values no picture states.</summary>
-    private StandardButton ToolbarText(string text, string tip, double width, Action action)
-    {
-        StandardButton button = CreateToolbarButton(text, tip, width, icon: null);
-        button.Clicked += (_, _) => RunToolbarAction(action);
-        return button;
-    }
-
     /// <summary>
     /// Runs a button's action with the focus already back in the text, which is where a dialog the
     /// action shows then returns it to.
@@ -1264,80 +1235,6 @@ internal sealed class WriterApp : IDisposable
         RefreshUi();
     }
 
-    private StandardButton ToolbarCommand(
-        string text,
-        string tip,
-        RichEditCommand command,
-        Action<BRenderList, BRect, BColor> icon)
-    {
-        StandardButton button = CreateToolbarButton(text, tip, IconButtonExtent, icon);
-        button.Clicked += (_, _) => RunRichEditCommand(command);
-        _toolbarActionButtons.Add((button, command));
-        return button;
-    }
-
-    private StandardToggleButton ToolbarToggle(
-        string text,
-        string tip,
-        RichEditCommand command,
-        BFontWeight weight,
-        BFontSlant slant = BFontSlant.Normal,
-        Action<BRenderList, BRect, BColor>? icon = null)
-    {
-        var button = new StandardToggleButton
-        {
-            Text = text,
-            AccessibleName = WriterAccessibleNames.CommandIn(tip),
-            ToolTipText = tip,
-            PreferredSize = new BSize(IconButtonExtent, IconButtonExtent),
-            Font = new BFontStyle("Segoe UI", 13, weight, slant),
-            PaddingX = 7,
-            PaddingY = 5,
-            IconPainter = icon,
-            IconExtent = IconExtent,
-            Background = WriterPalette.ToolbarButton,
-            CheckedBackground = WriterPalette.ToolbarButtonActive,
-            IndeterminateBackground = WriterPalette.ToolbarButtonActive,
-            Foreground = WriterPalette.Title,
-            BorderColor = WriterPalette.ToolbarButtonBorder,
-            DisabledForeground = WriterPalette.Muted,
-            HoverBackground = WriterPalette.ToolbarButtonHover,
-            PressedBackground = WriterPalette.ToolbarButtonPressed,
-            FocusRing = WriterPalette.Accent,
-            CornerRadius = 5,
-        };
-        button.Clicked += (_, _) => RunRichEditCommand(command);
-        _toolbarToggleButtons.Add((button, command));
-        return button;
-    }
-
-    private StandardButton CreateToolbarButton(
-        string text,
-        string tip,
-        double width,
-        Action<BRenderList, BRect, BColor>? icon) =>
-        new()
-        {
-            // The caption stays set even when an icon is what gets drawn: the overflow drop-down
-            // shows it. A screen reader gets the command's whole name, which "B" and "+" are not.
-            Text = text,
-            AccessibleName = WriterAccessibleNames.CommandIn(tip),
-            ToolTipText = tip,
-            PreferredSize = new BSize(width, IconButtonExtent),
-            Font = new BFontStyle("Segoe UI", 13),
-            PaddingX = 7,
-            PaddingY = 5,
-            IconPainter = icon,
-            IconExtent = IconExtent,
-            Background = WriterPalette.ToolbarButton,
-            Foreground = WriterPalette.Title,
-            BorderColor = WriterPalette.ToolbarButtonBorder,
-            DisabledForeground = WriterPalette.Muted,
-            SecondaryHoverBackground = WriterPalette.ToolbarButtonHover,
-            SecondaryPressedBackground = WriterPalette.ToolbarButtonPressed,
-            FocusRing = WriterPalette.Accent,
-            CornerRadius = 5,
-        };
     private void AddRichEditCommand(StandardCommandDispatcher dispatcher, string name, RichEditCommand command) =>
         dispatcher.Add(new StandardCommand(name, () => RunRichEditCommand(command), () => _editor.GetCommandState(command).IsEnabled));
 
@@ -1366,7 +1263,7 @@ internal sealed class WriterApp : IDisposable
 
     private void RunRichEditCommand(RichEditCommand command)
     {
-        bool ran = WriterCapitalization.Execute(_editor, command);
+        bool ran = WriterToggles.Execute(_editor, command);
         _lastAction = ran ? FriendlyCommandName(command) : FriendlyCommandName(command) + " unavailable";
         FocusEditor();
         RefreshUi();
@@ -2498,6 +2395,16 @@ internal sealed class WriterApp : IDisposable
         return true;
     }
 
+    /// <summary>A key of the editor's own, where the editor would take away what only some of a selection has.</summary>
+    private bool HandleToggleKey(UiInputEvent input)
+    {
+        if (_session.FocusedElement != EditorSurface || WriterToggles.MisreadKey(_editor, input) is not { } command)
+            return false;
+
+        RunRichEditCommand(command);
+        return true;
+    }
+
     private bool HandleFormattingCodesShortcut(UiInputEvent input)
     {
         if (input.Kind != UiInputEventKind.KeyboardKey)
@@ -2562,27 +2469,18 @@ internal sealed class WriterApp : IDisposable
 
     private void RefreshUi()
     {
+        WriterFormatting formatting = WriterFormatting.Of(_editor);
         foreach ((UiMenuItem item, RichEditCommand command) in _richEditMenuItems)
         {
-            RichEditCommandState state = WriterCapitalization.GetState(_editor, command);
-            item.IsEnabled = state.IsEnabled;
+            item.IsEnabled = _editor.GetCommandState(command).IsEnabled;
             if (item.IsCheckable)
-                item.IsChecked = state.IsToggled;
+                item.IsChecked = formatting.IsOn(command) == true;
         }
 
         if (_fontMenuItem is not null)
             _fontMenuItem.IsEnabled = _editor.GetCommandState(RichEditCommand.SetFont).IsEnabled;
-        _fonts.Refresh(WriterFormatting.Of(_editor));
-
-        foreach ((StandardButton button, RichEditCommand command) in _toolbarActionButtons)
-            button.IsEnabled = _editor.GetCommandState(command).IsEnabled;
-
-        foreach ((StandardToggleButton button, RichEditCommand command) in _toolbarToggleButtons)
-        {
-            RichEditCommandState state = _editor.GetCommandState(command);
-            button.IsEnabled = state.IsEnabled;
-            button.IsChecked = state.IsToggled;
-        }
+        _fonts.Refresh(formatting);
+        _toolbarButtons.Refresh(_editor, formatting);
 
         if (_formatCodesMenuItem is not null)
             _formatCodesMenuItem.IsChecked = _content.IsFormatCodesVisible;
@@ -2609,7 +2507,7 @@ internal sealed class WriterApp : IDisposable
     private WriterStatus BuildStatus() => new(
         _editor.Document.ParagraphCount, _textCounter.Count(_editor.Document),
         _editor.Selection.IsEmpty ? null : _textCounter.Count(_editor.Document, _editor.Selection),
-        CurrentStyleText(), WriterZoom.Describe(_pageEditor.Zoom), _searching.Outcome ?? _confirmation, _zoomControls!.FitName);
+        WriterFormatting.Of(_editor).Describe(_editor.Document), WriterZoom.Describe(_pageEditor.Zoom), _searching.Outcome ?? _confirmation, _zoomControls!.FitName);
 
     /// <summary>
     /// Names the document. Everything the user sees of a document's identity comes through here.
@@ -2681,21 +2579,6 @@ internal sealed class WriterApp : IDisposable
 
     /// <summary>Whether the document differs from what was last opened or saved.</summary>
     internal bool IsModified => !ReferenceEquals(_editor.Document, _savedDocument);
-
-    private string CurrentStyleText()
-    {
-        InlineStyle style = _editor.CaretInlineStyle;
-        var names = new List<string>();
-        if (style.Bold) names.Add("bold");
-        if (style.Italic) names.Add("italic");
-        if (style.Underline) names.Add("underline");
-        if (style.Strikethrough) names.Add("strike");
-        if (style.Capitalization == TextCapitalization.AllCaps) names.Add("all caps");
-        if (style.Capitalization == TextCapitalization.SmallCaps) names.Add("small caps");
-        if (!string.IsNullOrWhiteSpace(style.FontFamily)) names.Add(style.FontFamily);
-        if (style.FontSize is > 0) names.Add(style.FontSize.Value.ToString("0.###", CultureInfo.InvariantCulture));
-        return names.Count == 0 ? "plain" : string.Join(" + ", names);
-    }
 
     private static string FriendlyCommandName(RichEditCommand command) =>
         command switch

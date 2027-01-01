@@ -22,8 +22,8 @@ namespace Broiler.Writer;
 ///
 /// Everything is authored on a <see cref="DesignExtent"/>-unit square and scaled into whatever box
 /// the control gives it, so the same source draws a 16 DIP bar icon and a 20 DIP one on a compact
-/// toolbar. Letters are deliberately absent - B, I, U, S and the zoom steps are glyphs in the
-/// toolbar itself, because a letterform is a thing a font does better than geometry.
+/// toolbar. The letters B, I, U and S are drawn by a font, because a letterform is a thing it does
+/// better than geometry, and only the lines under and through them are drawn here.
 /// </remarks>
 public static class WriterIcons
 {
@@ -53,6 +53,34 @@ public static class WriterIcons
 
     /// <summary>The weight of a drawn line, in design units.</summary>
     private const double Stroke = 1.4;
+
+    /// <summary>A letter in the formatting it stands for.</summary>
+    public static Action<BRenderList, BRect, BColor> Letter(string letter, BFontWeight weight = BFontWeight.Normal,
+        BFontSlant slant = BFontSlant.Normal, bool isUnderlined = false, bool isStruck = false) => (list, box, color) =>
+    {
+        double scale = box.Width / DesignExtent;
+        var font = new BFontStyle("Segoe UI", 13 * scale, weight, slant);
+        BTextMetrics metrics = BTextMeasurer.Measure(letter, font);
+        double left = box.Left + ((box.Width - metrics.Size.Width) / 2);
+
+        // A capital is some seven tenths of its size tall. That is put in the middle, and not the line it
+        // stands on, which has room below for letters that reach down.
+        double top = box.Top + ((8 + (13 * 0.35)) * scale) - metrics.Baseline;
+        list.DrawText(new BTextRun(letter, font, color), new BPoint(left, top));
+        if (isUnderlined)
+            list.FillRect(new BRect(left, top + metrics.Baseline + (1.5 * scale), metrics.Size.Width, scale), color);
+        if (isStruck)
+            list.FillRect(new BRect(left - scale, top + metrics.Baseline - (4.5 * scale), metrics.Size.Width + (2 * scale), scale), color);
+    };
+
+    public static void ZoomOut(BRenderList list, BRect box, BColor color) => new Pen(list, box, color).Bar(3.5, 8, 9, Stroke);
+
+    public static void ZoomIn(BRenderList list, BRect box, BColor color)
+    {
+        var pen = new Pen(list, box, color);
+        pen.Bar(3.5, 8, 9, Stroke);
+        pen.Column(8 - (Stroke / 2), 3.5, 9, Stroke);
+    }
 
     public static void NewDocument(BRenderList list, BRect box, BColor color)
     {
