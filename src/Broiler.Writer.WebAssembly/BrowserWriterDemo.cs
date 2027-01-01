@@ -91,6 +91,7 @@ internal sealed partial class BrowserWriterDemo : IDisposable
     private readonly StandardToolbar _toolbar;
     private readonly StandardLabel _paneHeader;
     private readonly WriterStatusBar _statusBar;
+    private readonly WriterTextFocus _textFocus;
     private string _documentName = UntitledDocumentName;
     private readonly BrowserDocumentState _documentState = new();
     private bool _isModified => _documentState.IsModified;
@@ -265,6 +266,8 @@ internal sealed partial class BrowserWriterDemo : IDisposable
         _formatCodesController = new WriterFormatCodesController(
             _editor, _formatCodesView, _session.Dispatcher);
         _session.AddRoot(_rootWindow);
+        _textFocus = new WriterTextFocus(_session, _menu, _formatCodesView, () => EditorSurface, FocusEditor,
+            _toolbar, _formatCodesSplitter, _statusBar);
         FocusEditor();
 
         _editor.SelectionChanged += (_, _) => RefreshUi();
@@ -349,12 +352,14 @@ internal sealed partial class BrowserWriterDemo : IDisposable
         _dispatcher.Post(() =>
         {
             _buttons = (MouseButtons)buttons;
-            _session.DispatchInput(UiInputEvent.FromMouseButton(new MouseButtonEvent(
+            var input = UiInputEvent.FromMouseButton(new MouseButtonEvent(
                 Header(PointerDevice, timestampMilliseconds),
                 InputPoint.ClientDeviceIndependentPixels(x, y),
                 _buttons,
                 MapButton(domButton),
-                down ? MouseButtonTransition.Down : MouseButtonTransition.Up)));
+                down ? MouseButtonTransition.Down : MouseButtonTransition.Up));
+            _session.DispatchInput(input);
+            _textFocus.ReturnAfter(input);
             UpdateCursor(x, y);
         });
 
@@ -389,26 +394,31 @@ internal sealed partial class BrowserWriterDemo : IDisposable
         {
             var modifierState = (KeyboardModifierState)modifiers;
 
+            // These belong to the window, and a dialog in front of it keeps them from it. F6 used to
+            // take the focus out of the dialog, and Ctrl+S to save behind it.
+            bool isDialogOpen = _session.ModalElement is not null;
             WriterZoomStep zoomStep = WriterZoom.StepFor(keyName, nativeKeyCode, modifierState, down);
-            if (zoomStep != WriterZoomStep.None)
+            if (!isDialogOpen && zoomStep != WriterZoomStep.None)
             {
                 StepZoom(zoomStep);
                 return;
             }
 
-            if (WriterFormatCodesShortcut.IsToggle(keyName, modifierState, down, repeat))
+            if (!isDialogOpen && WriterFormatCodesShortcut.IsToggle(keyName, modifierState, down, repeat))
             {
                 ToggleFormattingCodes();
                 return;
             }
-            if (WriterFormatCodesShortcut.IsFocusCycle(keyName, modifierState, down, repeat))
+            if (!isDialogOpen && WriterFormatCodesShortcut.IsFocusCycle(keyName, modifierState, down, repeat))
             {
                 CycleFormattingCodesFocus(WriterFormatCodesShortcut.IsReverseFocusCycle(modifierState));
                 return;
             }
 
             // App-level accelerators the RichEdit itself does not own: Ctrl+S saves, Ctrl+O opens.
-            if (down && !repeat && (modifierState & KeyboardModifierState.Control) != 0)
+            // With Alt held as well it is AltGr, which types a letter on these keys in Polish.
+            if (!isDialogOpen && down && !repeat &&
+                (modifierState & (KeyboardModifierState.Control | KeyboardModifierState.Alt)) == KeyboardModifierState.Control)
             {
                 if (StringComparer.OrdinalIgnoreCase.Equals(keyName, "S")) { if ((modifierState & KeyboardModifierState.Shift) != 0) SaveDocumentAs(); else SaveDocument(); return; }
                 if (StringComparer.OrdinalIgnoreCase.Equals(keyName, "O")) { RequestOpenDocument(); return; }
@@ -429,7 +439,10 @@ internal sealed partial class BrowserWriterDemo : IDisposable
             var key = UiInputEvent.FromKeyboardKey(input);
             if (_session.FocusedElement == _editor && WriterTables.HandleTab(_editor, key))
                 return;
-            _session.DispatchInput(key);
+            _textFocus.Note(key);
+            // The dispatch moves between a dialog's fields on a Tab that nothing else wants.
+            if (!_textFocus.HandleClosedMenuKey(key))
+                WriterWindowInput.Dispatch(_session, key);
         });
 
     internal void TextInput(string text, double timestampMilliseconds) =>
@@ -438,8 +451,9 @@ internal sealed partial class BrowserWriterDemo : IDisposable
             if (string.IsNullOrEmpty(text))
                 return;
 
-            _session.DispatchInput(UiInputEvent.FromTextInput(new TextInputEvent(
-                Header(TextDevice, timestampMilliseconds), text)));
+            var input = UiInputEvent.FromTextInput(new TextInputEvent(Header(TextDevice, timestampMilliseconds), text));
+            _textFocus.Note(input);
+            _session.DispatchInput(input);
         });
 
     internal void TextComposition(string text, int state, int selectionStart, int selectionLength, double timestampMilliseconds) =>

@@ -13,7 +13,6 @@ using Broiler.Documents.Pagination;
 using Broiler.Documents.Rtf;
 using Broiler.Graphics;
 using Broiler.Input.Keyboard;
-using Broiler.Input.Mouse;
 using Broiler.UI;
 using Broiler.UI.Button.Standard;
 using Broiler.UI.ComboBox;
@@ -83,7 +82,7 @@ internal sealed class WriterApp : IDisposable
 
     /// <summary>What the menu was asked for, until it has closed.</summary>
     private Action? _chosenEntry;
-    private bool _worksInCodes;
+    private readonly WriterTextFocus _textFocus;
     private readonly WriterDocumentFormats _documentFormats;
     private readonly DocumentCodecCatalog _documentCatalog;
     private readonly UiFileDialogFilter[] _openDocumentFileFilters;
@@ -374,6 +373,8 @@ internal sealed class WriterApp : IDisposable
         _formatCodesController = new WriterFormatCodesController(
             _editor, _formatCodesView, _session.Dispatcher);
         _session.AddRoot(_rootWindow);
+        _textFocus = new WriterTextFocus(_session, _menu, _formatCodesView, () => EditorSurface, FocusEditor,
+            _toolbar, _formatCodesSplitter, _statusBar);
         FocusEditor();
         _documentChanges = new WriterDocumentChanges(_rootWindow, () => _host.ViewportSize,
             () => IsModified, () => _documentName, SaveDocument);
@@ -490,7 +491,7 @@ internal sealed class WriterApp : IDisposable
     public void Dispatch(UiInputEvent input)
     {
         input = WriterKeyNames.Normalize(input);
-        RememberText(input);
+        _textFocus.Note(input);
         if (!IsDialogOpen && HandleZoomShortcut(input))
         {
             _host.RequestInvalidate();
@@ -520,11 +521,11 @@ internal sealed class WriterApp : IDisposable
 
         if (_session.FocusedElement == _editor && WriterTables.HandleTab(_editor, input))
             return;
-        if (HandleClosedMenuKey(input) || WriterWindowInput.Dispatch(_session, input))
+        if (_textFocus.HandleClosedMenuKey(input) || WriterWindowInput.Dispatch(_session, input))
             _host.RequestInvalidate();
 
         RunChosenEntry();
-        ReturnFromChrome(input);
+        _textFocus.ReturnAfter(input);
         SayMenuSelection(input);
         UpdateTooltip(input);
     }
@@ -558,70 +559,6 @@ internal sealed class WriterApp : IDisposable
 
         chosen();
         _host.RequestInvalidate();
-    }
-
-    /// <summary>
-    /// The menu bar after F6, before a menu is open. The menu returns the focus to whatever had it
-    /// when it opened, so that is made the text and not the bar itself, and Escape goes back there.
-    /// </summary>
-    private bool HandleClosedMenuKey(UiInputEvent input)
-    {
-        if (_session.FocusedElement != _menu || _menu.IsOpen || IsDialogOpen ||
-            input.Kind != UiInputEventKind.KeyboardKey || input.KeyTransition != KeyboardKeyTransition.Down)
-        {
-            return false;
-        }
-
-        if (input.IsKey(0x1B, "Escape"))
-        {
-            ReturnToText();
-            return true;
-        }
-
-        if (!input.IsKey(0x28, "Down") && !input.IsKey(0x0D, "Enter") && !input.IsKey(0x20, "Space"))
-            return false;
-
-        ReturnToText();
-        return _menu.OpenPopup();
-    }
-
-    /// <summary>
-    /// Gives the keyboard back to the text once the mouse is done with something around it. A button
-    /// takes the focus when it is pressed, and then held on to it: the next thing typed went nowhere.
-    /// </summary>
-    private void ReturnFromChrome(UiInputEvent input)
-    {
-        // Whatever is still open or being dragged has the input captured.
-        if (input.Kind != UiInputEventKind.PointerButton || input.MouseButtonTransition != MouseButtonTransition.Up ||
-            IsDialogOpen || _session.CapturedElement is not null || _session.FocusedElement is not { } focused)
-        {
-            return;
-        }
-
-        if (focused == _formatCodesSplitter || focused.IsDescendantOf(_toolbar) || focused.IsDescendantOf(_statusBar))
-            ReturnToText();
-        else if (focused == _formatCodesView || focused == EditorSurface)
-            _worksInCodes = focused == _formatCodesView;
-    }
-
-    /// <summary>
-    /// Notes which of the two texts is being worked on, for the way back from a menu or a button.
-    /// F6 passes through the Formatting Codes on its way to the menu, which is not working in them.
-    /// </summary>
-    private void RememberText(UiInputEvent input)
-    {
-        bool isWork = input.Kind is UiInputEventKind.TextInput or UiInputEventKind.TextComposition ||
-            (input.Kind == UiInputEventKind.KeyboardKey && input.KeyTransition == KeyboardKeyTransition.Down && !input.IsKey(0x75, "F6"));
-        if (isWork && _session.FocusedElement is { } focused && (focused == _formatCodesView || focused == EditorSurface))
-            _worksInCodes = focused == _formatCodesView;
-    }
-
-    private void ReturnToText()
-    {
-        if (_worksInCodes && _content.IsFormatCodesVisible)
-            _session.SetFocus(_formatCodesView);
-        else
-            FocusEditor();
     }
 
     /// <summary>
@@ -1383,7 +1320,7 @@ internal sealed class WriterApp : IDisposable
     /// </summary>
     private void RunToolbarAction(Action action)
     {
-        ReturnToText();
+        _textFocus.Return();
         action();
         RefreshUi();
     }
