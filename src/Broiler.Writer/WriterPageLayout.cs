@@ -320,7 +320,7 @@ internal static partial class WriterPageLayout
         {
             _pages = pages;
             _preview = new StandardPrintPreview { Pages = pages };
-            _previous = Button("Previous", () =>
+            _previous = PageButton("Previous", () =>
             {
                 if (_preview.PreviousPage() && _embedded)
                 {
@@ -328,7 +328,7 @@ internal static partial class WriterPageLayout
                     Invalidate(UiInvalidationKind.Arrange | UiInvalidationKind.Render);
                 }
             });
-            _next = Button("Next", () =>
+            _next = PageButton("Next", () =>
             {
                 if (_preview.NextPage() && _embedded)
                 {
@@ -336,6 +336,10 @@ internal static partial class WriterPageLayout
                     Invalidate(UiInvalidationKind.Arrange | UiInvalidationKind.Render);
                 }
             });
+
+            // In the dialog they are two of its buttons. In the window they are on the status line.
+            StandardButton PageButton(string text, Action click) =>
+                embedded ? WriterQuietButton.Create(text, text, text, 0, click) : Button(text, click);
             _body = body;
             _snapshot = body.Document;
             _pageGeometry = new WriterPageLineIndex(pages, _snapshot);
@@ -395,6 +399,7 @@ internal static partial class WriterPageLayout
             {
                 InitializeLegacyPageContextMenu();
                 _preview.ShowCaption = false;
+                _preview.Backdrop = WriterPalette.Canvas;
 
                 // It paints the page this element is the editor of. Offered as well, it is a picture
                 // of the same text for a screen reader to stop at.
@@ -821,6 +826,7 @@ internal static partial class WriterPageLayout
             if (_embedded && !IsPaginationEnabled)
             {
                 base.RenderCore(context);
+                ContinueSurround(context.RenderList);
                 NoteContinuousCaret(context.Host);
                 return;
             }
@@ -850,6 +856,26 @@ internal static partial class WriterPageLayout
             if (_embedded && _body is StandardRichEdit editor)
                 editor.RenderContextMenuOverlay(context, this);
 #endif
+        }
+
+        /// <summary>
+        /// Takes the grey around the sheet of the continuous view to its edges. The editor leaves its own
+        /// margin in the colour of the paper, which put a white frame around the grey.
+        /// </summary>
+        private void ContinueSurround(BRenderList list)
+        {
+            if (_body is not StandardRichEdit { Document.PageGeometry: { IsUsable: true } } editor)
+                return;
+
+            // Up to the line that says whether the editor has the keyboard.
+            double line = Math.Ceiling(Math.Max(editor.BorderThickness, editor.FocusRingThickness));
+            BRect outer = editor.Bounds;
+            var width = Math.Max(0, outer.Width - (2 * line));
+            var middle = Math.Max(0, outer.Height - (2 * editor.PaddingY));
+            list.FillRect(new BRect(outer.Left + line, outer.Top + line, width, editor.PaddingY - line), editor.PageSurround);
+            list.FillRect(new BRect(outer.Left + line, outer.Bottom - editor.PaddingY, width, editor.PaddingY - line), editor.PageSurround);
+            list.FillRect(new BRect(outer.Left + line, outer.Top + editor.PaddingY, editor.PaddingX - line, middle), editor.PageSurround);
+            list.FillRect(new BRect(outer.Right - editor.PaddingX, outer.Top + editor.PaddingY, editor.PaddingX - line, middle), editor.PageSurround);
         }
 
         private void RenderEmbeddedStrip(UiRenderContext context)

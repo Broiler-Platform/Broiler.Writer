@@ -109,6 +109,24 @@ internal static class WriterFixtures
         public void Dispose() => Directory.Delete(Path, recursive: true);
     }
 
+    /// <summary>Settings that last as long as a test does.</summary>
+    internal sealed class Settings(string? text = null) : IWriterSettings
+    {
+        /// <summary>What was written last.</summary>
+        public string? Text { get; private set; } = text;
+
+        /// <summary>How often anything was.</summary>
+        public int Writes { get; private set; }
+
+        public string? Read() => Text;
+
+        public void Write(string settings)
+        {
+            Text = settings;
+            Writes++;
+        }
+    }
+
     /// <summary>A printer that is there to be chosen and never prints.</summary>
     internal sealed class IdlePrinter : IUiPrintHost
     {

@@ -75,7 +75,8 @@ internal sealed class WriterWindow : Direct2DWindow
             printHost: new WindowsPrintHost(),
             // A message and not a frame: a screen reader asks about a minimized window as well, and
             // Windows draws none of those.
-            wakeUiThread: () => PostToUiThread(RunPosted));
+            wakeUiThread: () => PostToUiThread(RunPosted),
+            settings: WriterSettingsFile.ForUser());
     }
 
     protected override void OnCreated()

@@ -69,7 +69,8 @@ internal sealed class WriterApp : IDisposable
     private readonly WriterContent _content;
     private readonly StandardMenu _menu;
     private readonly StandardToolbar _toolbar;
-    private readonly StandardLabel _paneHeader;
+    private readonly WriterFormatCodesHeader _paneHeader;
+    private readonly WriterWorkspaceKeeper _workspace;
     private readonly WriterStatusBar _statusBar;
     private readonly Action<string>? _setWindowTitle;
     private readonly Action<bool>? _setTicking;
@@ -224,6 +225,10 @@ internal sealed class WriterApp : IDisposable
     /// called on any thread. Null where asking for a frame is enough, because every frame does it
     /// first.
     /// </param>
+    /// <param name="settings">
+    /// Where this head keeps how the window was set up. Null where there is nowhere to, and then it
+    /// starts the same way every time.
+    /// </param>
     public WriterApp(
         WriterUiHost host,
         Action requestClose,
@@ -235,7 +240,8 @@ internal sealed class WriterApp : IDisposable
         Action<bool>? setTicking = null,
         IUiPrintHost? printHost = null,
         Action<Uri>? openUrl = null,
-        Action? wakeUiThread = null)
+        Action? wakeUiThread = null,
+        IWriterSettings? settings = null)
     {
         _host = host ?? throw new ArgumentNullException(nameof(host));
         _printHost = printHost;
@@ -278,6 +284,7 @@ internal sealed class WriterApp : IDisposable
             FocusRingThickness = 1.6,
             CornerRadius = 4,
             HorizontalScrollPolicy = RichEditScrollPolicy.Auto,
+            PageSurround = WriterPalette.Canvas,
             PaddingX = 18,
             PaddingY = 16,
         };
@@ -310,7 +317,7 @@ internal sealed class WriterApp : IDisposable
             StructureCodeForeground = WriterPalette.FormatCodesStructure,
             EscapeForeground = WriterPalette.FormatCodesEscape,
             PendingForeground = WriterPalette.FormatCodesPending,
-            BorderColor = WriterPalette.EditorBorder,
+            BorderColor = WriterPalette.FormatCodesBorder,
             FocusRing = WriterPalette.Accent,
             BorderThickness = 1,
             FocusRingThickness = 1.6,
@@ -320,35 +327,30 @@ internal sealed class WriterApp : IDisposable
         {
             ToolTipText = "Drag to resize format codes panel",
             Orientation = UiSplitterOrientation.Horizontal,
-            Minimum = 0.35,
-            Maximum = 0.82,
-            Value = 0.68,
             PreferredSize = new BSize(760, WriterFormatCodesLayout.SplitterThickness),
-            Background = WriterPalette.FormatCodesSplitter,
+            Background = WriterPalette.Canvas,
             GripColor = WriterPalette.Muted,
             FocusRing = WriterPalette.Accent,
         };
+
+        _workspace = new WriterWorkspaceKeeper(settings, _session, _formatCodesSplitter, () => _content?.SplitHeight ?? 0);
 
         _menu = CreateMenu();
         _toolbar = CreateToolbar();
         // The document's name used to be a heading inside the window. It is in the title bar now,
         // where every other application puts it, so the workspace starts directly under the
         // toolbar and the name is not said twice.
-        _paneHeader = new StandardLabel
-        {
-            ToolTipText = "Format codes inspector",
-            Text = "Formatting Codes",
-            Font = new BFontStyle("Segoe UI", 12, BFontWeight.SemiBold),
-            Foreground = WriterPalette.Muted,
-        };
-        _statusBar = new WriterStatusBar(_pageEditor.StatusNavigation);
+        _paneHeader = new WriterFormatCodesHeader(compactMode, ToggleFormattingCodes);
+        _statusBar = new WriterStatusBar(_pageEditor.StatusNavigation, ToggleFormattingCodes);
 
         _rootWindow = new StandardWindow
         {
             Title = "Broiler Writer",
             Background = WriterPalette.Canvas,
+            // The platform's own frame says which window is in front. In blue this one went all round
+            // the page to say it again.
             BorderColor = WriterPalette.WindowBorder,
-            ActiveBorderColor = WriterPalette.Accent,
+            ActiveBorderColor = WriterPalette.WindowBorder,
             BorderThickness = 1,
         };
         // Icon buttons say nothing about themselves, so the shortcut and the name have to be
@@ -372,8 +374,7 @@ internal sealed class WriterApp : IDisposable
             _paneHeader,
             _formatCodesView,
             _statusBar);
-        if (compactMode)
-            _content.IsFormatCodesVisible = false;
+        ShowFormattingCodes(_workspace.Current.ShowsFormattingCodes);
         _rootWindow.AddChild(_content);
         _rootWindow.OpenOwnedWindow(_tooltip, new BRect(0, 0, 1, 1));
         _tooltip.Deactivate();
@@ -382,7 +383,7 @@ internal sealed class WriterApp : IDisposable
             _editor, _formatCodesView, _session.Dispatcher);
         _session.AddRoot(_rootWindow);
         _textFocus = new WriterTextFocus(_session, _menu, _formatCodesView, () => EditorSurface, FocusEditor,
-            _toolbar, _formatCodesSplitter, _statusBar);
+            _toolbar, _formatCodesSplitter, _paneHeader, _statusBar);
         FocusEditor();
         _documentChanges = new WriterDocumentChanges(_rootWindow, () => _host.ViewportSize,
             () => IsModified, () => _documentName, SaveDocument);
@@ -2378,21 +2379,26 @@ internal sealed class WriterApp : IDisposable
     private static bool IsFileOperationException(Exception ex) =>
         ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException;
 
+    /// <summary>Shows the pane or puts it away, and offers the other of the two.</summary>
+    private void ShowFormattingCodes(bool shown)
+    {
+        _content.IsFormatCodesVisible = shown;
+        _statusBar.OffersCodes = !shown;
+    }
+
     private void ToggleFormattingCodes()
     {
-        _content.IsFormatCodesVisible = !_content.IsFormatCodesVisible;
-        if (_formatCodesMenuItem is not null)
-            _formatCodesMenuItem.IsChecked = _content.IsFormatCodesVisible;
+        // The pane, its splitter or the button that puts it away: none of them can keep the keyboard
+        // once they are gone.
+        bool leavesPane = _session.FocusedElement is { } focused && (focused == _formatCodesView ||
+            focused == _formatCodesSplitter || focused.IsDescendantOf(_paneHeader));
+        ShowFormattingCodes(!_content.IsFormatCodesVisible);
+        _workspace.PaneShown(_content.IsFormatCodesVisible);
 
-        if (!_content.IsFormatCodesVisible &&
-            (_session.FocusedElement == _formatCodesView || _session.FocusedElement == _formatCodesSplitter))
-        {
-            FocusEditor();
-        }
-        else if (_content.IsFormatCodesVisible)
-        {
+        if (_content.IsFormatCodesVisible)
             _formatCodesController.Refresh();
-        }
+        else if (leavesPane)
+            FocusEditor();
 
         _lastAction = _content.IsFormatCodesVisible
             ? "Formatting Codes shown"
@@ -2543,8 +2549,6 @@ internal sealed class WriterApp : IDisposable
 
     private void RefreshUi()
     {
-        _paneHeader.Text = "Formatting Codes";
-        _paneHeader.ToolTipText = _paneHeader.Text;
         foreach ((UiMenuItem item, RichEditCommand command) in _richEditMenuItems)
         {
             RichEditCommandState state = WriterCapitalization.GetState(_editor, command);
@@ -2717,7 +2721,6 @@ internal sealed class WriterApp : IDisposable
         private const double Margin = 24;
         private const double WorkspaceTop = 14;
         private const double StatusGap = 12;
-        private const double PaneHeaderHeight = 20;
         private const double MinWidth = 900;
         private const double MinHeight = 620;
 
@@ -2726,7 +2729,7 @@ internal sealed class WriterApp : IDisposable
         private readonly WriterProblemBar _problemBar;
         private readonly UiElement _editor;
         private readonly StandardSplitter _formatCodesSplitter;
-        private readonly StandardLabel _paneHeader;
+        private readonly WriterFormatCodesHeader _paneHeader;
         private readonly StandardFormatCodeView _formatCodesView;
         private readonly WriterStatusBar _statusBar;
         private bool _isFormatCodesVisible = true;
@@ -2737,7 +2740,7 @@ internal sealed class WriterApp : IDisposable
             WriterProblemBar problemBar,
             UiElement editor,
             StandardSplitter formatCodesSplitter,
-            StandardLabel paneHeader,
+            WriterFormatCodesHeader paneHeader,
             StandardFormatCodeView formatCodesView,
             WriterStatusBar statusBar)
         {
@@ -2778,9 +2781,12 @@ internal sealed class WriterApp : IDisposable
             }
         }
 
+        /// <summary>The height the document and the codes had to share when the window was last laid out.</summary>
+        public double SplitHeight { get; private set; }
+
         /// <summary>The height the pane's own chrome takes above the code view, or zero when hidden.</summary>
         private double PaneChromeHeight =>
-            _isFormatCodesVisible ? WriterFormatCodesLayout.SplitterThickness + PaneHeaderHeight : 0;
+            _isFormatCodesVisible ? WriterFormatCodesLayout.SplitterThickness + _paneHeader.LineHeight : 0;
 
         protected override BSize MeasureCore(BSize availableSize)
         {
@@ -2795,7 +2801,7 @@ internal sealed class WriterApp : IDisposable
             if (_isFormatCodesVisible)
             {
                 _formatCodesSplitter.Measure(new BSize(contentWidth, WriterFormatCodesLayout.SplitterThickness));
-                _paneHeader.Measure(new BSize(contentWidth, PaneHeaderHeight));
+                _paneHeader.Measure(new BSize(contentWidth, _paneHeader.LineHeight));
                 _formatCodesView.Measure(new BSize(contentWidth, Math.Max(WriterFormatCodesLayout.MinimumPaneHeight, height * 0.25)));
             }
             _statusBar.Measure(new BSize(contentWidth, _statusBar.LineHeight));
@@ -2834,6 +2840,7 @@ internal sealed class WriterApp : IDisposable
             // The pane's header and splitter come out of the workspace before it is split, so the
             // ratio the splitter reports still means what it says about the two text surfaces.
             double splitHeight = Math.Max(0, workspaceHeight - PaneChromeHeight);
+            SplitHeight = splitHeight;
             WriterFormatCodesLayoutResult layout = WriterFormatCodesLayout.Calculate(
                 splitHeight, _formatCodesSplitter.Value, _isFormatCodesVisible);
 
@@ -2845,8 +2852,8 @@ internal sealed class WriterApp : IDisposable
                 _formatCodesSplitter.Arrange(new BRect(x, splitterTop, width, layout.SplitterHeight));
 
                 double headerTop = splitterTop + layout.SplitterHeight;
-                _paneHeader.Arrange(new BRect(x, headerTop, width, PaneHeaderHeight));
-                _formatCodesView.Arrange(new BRect(x, headerTop + PaneHeaderHeight, width, layout.PaneHeight));
+                _paneHeader.Arrange(new BRect(x, headerTop, width, _paneHeader.LineHeight));
+                _formatCodesView.Arrange(new BRect(x, headerTop + _paneHeader.LineHeight, width, layout.PaneHeight));
             }
 
             _statusBar.Arrange(new BRect(x, statusTop, width, _statusBar.LineHeight));

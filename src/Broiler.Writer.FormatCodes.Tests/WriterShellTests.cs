@@ -132,13 +132,16 @@ public sealed class WriterShellTests
     public void The_Formatting_Codes_Pane_Is_Headed_And_Goes_Away_Whole()
     {
         using WriterApp app = CreateApp();
+        app.Menu.CommandDispatcher!.TryExecute("view.formatting-codes");
 
         Assert.Contains("Formatting Codes", DrawnText(app));
+        Assert.Contains("Hide", DrawnText(app));
 
-        app.Menu.CommandDispatcher!.TryExecute("view.formatting-codes");
+        app.Menu.CommandDispatcher.TryExecute("view.formatting-codes");
 
         // Header, splitter and pane leave together, so the document takes the whole space.
         Assert.DoesNotContain("Formatting Codes", DrawnText(app));
+        Assert.DoesNotContain("Hide", DrawnText(app));
     }
 
     [Fact]

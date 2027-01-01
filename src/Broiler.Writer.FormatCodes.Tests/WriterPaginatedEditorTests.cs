@@ -68,7 +68,6 @@ public sealed class WriterPaginatedEditorTests
         using var renderer = new BImageRenderer();
         using var host = Host(renderer);
         using var app = new WriterApp(host, () => { });
-        Assert.True(app.Menu.CommandDispatcher!.TryExecute("view.formatting-codes"));
         const string label = "through";
         app.Editor.Document = RichTextDocument.FromParagraphs([
             RichTextParagraph.Create(label, InlineStyle.Default with { LinkHref = "https://example.com" })
@@ -453,7 +452,7 @@ public sealed class WriterPaginatedEditorTests
             : [pictureParagraph]);
         int paragraph = secondPage ? 1 : 0;
         app.Editor.Selection = RichTextRange.Caret(app.Document.PositionAt(paragraph, 0));
-        if (compact) Assert.True(app.Menu.CommandDispatcher!.TryExecute("view.formatting-codes"));
+        Assert.True(app.Menu.CommandDispatcher!.TryExecute("view.formatting-codes"));
         if (zoom != 1) Assert.True(app.Menu.CommandDispatcher!.TryExecute("view.zoom.150"));
         var frame = app.RenderFrame();
         var bounds = WriterRenderCoordinates.ImageBounds(frame, Assert.Single(frame.Commands.OfType<BRenderCommand.DrawImage>()));

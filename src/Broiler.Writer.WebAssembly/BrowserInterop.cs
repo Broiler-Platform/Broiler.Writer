@@ -62,6 +62,14 @@ internal static partial class BrowserInterop
         string statusText,
         bool darkTheme);
 
+    /// <summary>The settings kept in this browser, or nothing where it keeps none (page → managed, sync).</summary>
+    [JSImport("writer.readSettings", "main.js")]
+    internal static partial string ReadSettings();
+
+    /// <summary>Keeps the settings in this browser, where it lets a page do that (managed → page).</summary>
+    [JSImport("writer.writeSettings", "main.js")]
+    internal static partial void WriteSettings(string settings);
+
     /// <summary>Reads the page's <c>prefers-color-scheme</c> at startup (page → managed, sync).</summary>
     [JSImport("writer.prefersDarkScheme", "main.js")]
     internal static partial bool PrefersDarkScheme();

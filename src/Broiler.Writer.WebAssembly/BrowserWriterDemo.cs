@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -89,7 +89,8 @@ internal sealed partial class BrowserWriterDemo : IDisposable
     private readonly WriterContent _content;
     private readonly StandardMenu _menu;
     private readonly StandardToolbar _toolbar;
-    private readonly StandardLabel _paneHeader;
+    private readonly WriterFormatCodesHeader _paneHeader;
+    private readonly WriterWorkspaceKeeper _workspace;
     private readonly WriterStatusBar _statusBar;
     private readonly WriterTextFocus _textFocus;
     private string _documentName = UntitledDocumentName;
@@ -183,6 +184,7 @@ internal sealed partial class BrowserWriterDemo : IDisposable
             BorderColor = WriterPalette.EditorBorder,
             FocusRing = WriterPalette.Accent,
             HorizontalScrollPolicy = RichEditScrollPolicy.Auto,
+            PageSurround = WriterPalette.Canvas,
             PaddingX = 18,
             PaddingY = 16,
         };
@@ -213,40 +215,35 @@ internal sealed partial class BrowserWriterDemo : IDisposable
             StructureCodeForeground = WriterPalette.FormatCodesStructure,
             EscapeForeground = WriterPalette.FormatCodesEscape,
             PendingForeground = WriterPalette.FormatCodesPending,
-            BorderColor = WriterPalette.EditorBorder,
+            BorderColor = WriterPalette.FormatCodesBorder,
             FocusRing = WriterPalette.Accent,
         };
         _formatCodesSplitter = new StandardSplitter
         {
             Orientation = UiSplitterOrientation.Horizontal,
-            Minimum = 0.35,
-            Maximum = 0.82,
-            Value = 0.68,
             PreferredSize = new BSize(760, WriterFormatCodesLayout.SplitterThickness),
-            Background = WriterPalette.FormatCodesSplitter,
+            Background = WriterPalette.Canvas,
             GripColor = WriterPalette.Muted,
             FocusRing = WriterPalette.Accent,
         };
+
+        _workspace = new WriterWorkspaceKeeper(new BrowserWriterSettings(), _session, _formatCodesSplitter,
+            () => _content?.SplitHeight ?? 0);
 
         _menu = CreateMenu();
         _toolbar = CreateToolbar();
         // The document's name is the page title now, where a browser expects to find it, so the
         // heading that used to repeat it inside the window is gone and the workspace starts
         // directly under the toolbar.
-        _paneHeader = new StandardLabel
-        {
-            Text = "Formatting Codes",
-            Font = new BFontStyle("Segoe UI", 12, BFontWeight.SemiBold),
-            Foreground = WriterPalette.Muted,
-        };
-        _statusBar = new WriterStatusBar(_pageEditor.StatusNavigation);
+        _paneHeader = new WriterFormatCodesHeader(compactMode: false, ToggleFormattingCodes);
+        _statusBar = new WriterStatusBar(_pageEditor.StatusNavigation, ToggleFormattingCodes);
 
         _rootWindow = new StandardWindow
         {
             Title = "Broiler Writer",
             Background = WriterPalette.Canvas,
             BorderColor = WriterPalette.WindowBorder,
-            ActiveBorderColor = WriterPalette.Accent,
+            ActiveBorderColor = WriterPalette.WindowBorder,
             BorderThickness = 1,
         };
         // Icon buttons say nothing about themselves, so resting on one has to name the command.
@@ -258,6 +255,13 @@ internal sealed partial class BrowserWriterDemo : IDisposable
             BorderColor = WriterPalette.EditorBorder,
         };
         _tooltips = new StandardTooltipController(_tooltip);
+
+        // A tip is about what the pointer rests on. Pressed, that may be gone.
+        _session.InputDispatched += (_, input) =>
+        {
+            if (input.Kind != UiInputEventKind.PointerMove && _tooltips.Dismiss())
+                BrowserInterop.ScheduleFrame();
+        };
         _content = new WriterContent(
             _menu,
             _toolbar,
@@ -266,6 +270,7 @@ internal sealed partial class BrowserWriterDemo : IDisposable
             _paneHeader,
             _formatCodesView,
             _statusBar);
+        ShowFormattingCodes(_workspace.Current.ShowsFormattingCodes);
         _rootWindow.AddChild(_content);
         _rootWindow.OpenOwnedWindow(_tooltip, new BRect(0, 0, 1, 1));
         _tooltip.Deactivate();
@@ -274,7 +279,7 @@ internal sealed partial class BrowserWriterDemo : IDisposable
             _editor, _formatCodesView, _session.Dispatcher);
         _session.AddRoot(_rootWindow);
         _textFocus = new WriterTextFocus(_session, _menu, _formatCodesView, () => EditorSurface, FocusEditor,
-            _toolbar, _formatCodesSplitter, _statusBar);
+            _toolbar, _formatCodesSplitter, _paneHeader, _statusBar);
         FocusEditor();
 
         _editor.SelectionChanged += (_, _) => RefreshUi();
@@ -1450,21 +1455,25 @@ internal sealed partial class BrowserWriterDemo : IDisposable
             darkTheme: false);
     }
 
+    /// <summary>Shows the pane or puts it away, and offers the other of the two.</summary>
+    private void ShowFormattingCodes(bool shown)
+    {
+        _content.IsFormatCodesVisible = shown;
+        _statusBar.OffersCodes = !shown;
+    }
+
     private void ToggleFormattingCodes()
     {
-        _content.IsFormatCodesVisible = !_content.IsFormatCodesVisible;
-        if (_formatCodesMenuItem is not null)
-            _formatCodesMenuItem.IsChecked = _content.IsFormatCodesVisible;
+        // None of what is in the pane can keep the keyboard once it is gone.
+        bool leavesPane = _session.FocusedElement is { } focused && (focused == _formatCodesView ||
+            focused == _formatCodesSplitter || focused.IsDescendantOf(_paneHeader));
+        ShowFormattingCodes(!_content.IsFormatCodesVisible);
+        _workspace.PaneShown(_content.IsFormatCodesVisible);
 
-        if (!_content.IsFormatCodesVisible &&
-            (_session.FocusedElement == _formatCodesView || _session.FocusedElement == _formatCodesSplitter))
-        {
-            FocusEditor();
-        }
-        else if (_content.IsFormatCodesVisible)
-        {
+        if (_content.IsFormatCodesVisible)
             _formatCodesController.Refresh();
-        }
+        else if (leavesPane)
+            FocusEditor();
 
         _lastAction = _content.IsFormatCodesVisible
             ? "Formatting Codes shown"
@@ -1502,8 +1511,7 @@ internal sealed partial class BrowserWriterDemo : IDisposable
 
     private void RefreshUi()
     {
-        _paneHeader.Text = WriterPictureInformation.Describe(_editor);
-        _paneHeader.ToolTipText = _paneHeader.Text;
+        _paneHeader.Title = WriterPictureInformation.Describe(_editor);
         foreach ((UiMenuItem item, RichEditCommand command) in _richEditMenuItems)
         {
             RichEditCommandState state = WriterCapitalization.GetState(_editor, command);
@@ -1669,7 +1677,6 @@ internal sealed partial class BrowserWriterDemo : IDisposable
         private const double ToolbarHeight = 40;
         private const double WorkspaceTop = 14;
         private const double StatusGap = 12;
-        private const double PaneHeaderHeight = 20;
         private const double MinWidth = 900;
         private const double MinHeight = 620;
 
@@ -1677,7 +1684,7 @@ internal sealed partial class BrowserWriterDemo : IDisposable
         private readonly StandardToolbar _toolbar;
         private readonly UiElement _editor;
         private readonly StandardSplitter _formatCodesSplitter;
-        private readonly StandardLabel _paneHeader;
+        private readonly WriterFormatCodesHeader _paneHeader;
         private readonly StandardFormatCodeView _formatCodesView;
         private readonly WriterStatusBar _statusBar;
         private bool _isFormatCodesVisible = true;
@@ -1687,7 +1694,7 @@ internal sealed partial class BrowserWriterDemo : IDisposable
             StandardToolbar toolbar,
             UiElement editor,
             StandardSplitter formatCodesSplitter,
-            StandardLabel paneHeader,
+            WriterFormatCodesHeader paneHeader,
             StandardFormatCodeView formatCodesView,
             WriterStatusBar statusBar)
         {
@@ -1726,9 +1733,12 @@ internal sealed partial class BrowserWriterDemo : IDisposable
             }
         }
 
+        /// <summary>The height the document and the codes had to share when the window was last laid out.</summary>
+        public double SplitHeight { get; private set; }
+
         /// <summary>The height the pane's own chrome takes above the code view, or zero when hidden.</summary>
         private double PaneChromeHeight =>
-            _isFormatCodesVisible ? WriterFormatCodesLayout.SplitterThickness + PaneHeaderHeight : 0;
+            _isFormatCodesVisible ? WriterFormatCodesLayout.SplitterThickness + _paneHeader.LineHeight : 0;
 
         protected override BSize MeasureCore(BSize availableSize)
         {
@@ -1742,7 +1752,7 @@ internal sealed partial class BrowserWriterDemo : IDisposable
             if (_isFormatCodesVisible)
             {
                 _formatCodesSplitter.Measure(new BSize(contentWidth, WriterFormatCodesLayout.SplitterThickness));
-                _paneHeader.Measure(new BSize(contentWidth, PaneHeaderHeight));
+                _paneHeader.Measure(new BSize(contentWidth, _paneHeader.LineHeight));
                 _formatCodesView.Measure(new BSize(contentWidth, Math.Max(WriterFormatCodesLayout.MinimumPaneHeight, height * 0.25)));
             }
             _statusBar.Measure(new BSize(contentWidth, _statusBar.LineHeight));
@@ -1775,6 +1785,7 @@ internal sealed partial class BrowserWriterDemo : IDisposable
             // The pane's header and splitter come out of the workspace before it is split, so the
             // ratio the splitter reports still means what it says about the two text surfaces.
             double splitHeight = Math.Max(0, workspaceHeight - PaneChromeHeight);
+            SplitHeight = splitHeight;
             WriterFormatCodesLayoutResult layout = WriterFormatCodesLayout.Calculate(
                 splitHeight, _formatCodesSplitter.Value, _isFormatCodesVisible);
 
@@ -1786,8 +1797,8 @@ internal sealed partial class BrowserWriterDemo : IDisposable
                 _formatCodesSplitter.Arrange(new BRect(x, splitterTop, width, layout.SplitterHeight));
 
                 double headerTop = splitterTop + layout.SplitterHeight;
-                _paneHeader.Arrange(new BRect(x, headerTop, width, PaneHeaderHeight));
-                _formatCodesView.Arrange(new BRect(x, headerTop + PaneHeaderHeight, width, layout.PaneHeight));
+                _paneHeader.Arrange(new BRect(x, headerTop, width, _paneHeader.LineHeight));
+                _formatCodesView.Arrange(new BRect(x, headerTop + _paneHeader.LineHeight, width, layout.PaneHeight));
             }
 
             _statusBar.Arrange(new BRect(x, statusTop, width, _statusBar.LineHeight));

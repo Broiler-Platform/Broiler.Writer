@@ -135,6 +135,19 @@ public static class WriterIcons
         pen.Line(13, 3, 3, 13, Stroke);
     }
 
+    /// <summary>Formatting Codes as the pane writes them: something in square brackets.</summary>
+    public static void FormattingCodes(BRenderList list, BRect box, BColor color)
+    {
+        var pen = new Pen(list, box, color);
+        pen.Column(1.6, 2.4, 11.2, Stroke);
+        pen.Bar(1.6, 3.1, 3.6, Stroke);
+        pen.Bar(1.6, 12.9, 3.6, Stroke);
+        pen.Column(13, 2.4, 11.2, Stroke);
+        pen.Bar(10.8, 3.1, 3.6, Stroke);
+        pen.Bar(10.8, 12.9, 3.6, Stroke);
+        pen.Dot(6.5, 6.5, 3);
+    }
+
     public static void PreviousPage(BRenderList list, BRect box, BColor color) => Chevron(list, box, color, left: true);
 
     public static void NextPage(BRenderList list, BRect box, BColor color) => Chevron(list, box, color, left: false);

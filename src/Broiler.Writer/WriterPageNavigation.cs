@@ -32,7 +32,7 @@ internal sealed class WriterPageNavigation : UiElement
         _next = next;
         _previous.AccessibleName = _previous.ToolTipText = "Previous page";
         _next.AccessibleName = _next.ToolTipText = "Next page";
-        _caption = new StandardLabel { Font = new BFontStyle("Segoe UI", 12), Foreground = WriterPalette.Title };
+        _caption = new StandardLabel { Font = new BFontStyle("Segoe UI", 13), Foreground = WriterPalette.Muted };
         AddChild(previous);
         AddChild(next);
         AddChild(_caption);

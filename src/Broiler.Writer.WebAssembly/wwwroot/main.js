@@ -20,6 +20,7 @@ const CURSORS = {
 
 // Ctrl/Cmd chords the managed editor consumes; prevent the browser's own default so they reach it.
 // Copy/Cut/Paste (C/X/V) are deliberately excluded so the trusted clipboard events still fire.
+const SETTINGS_KEY = 'broiler.writer.settings.v1';
 const EDITOR_CTRL_KEYS = new Set(['b', 'i', 'u', 'z', 'y', 'a', 's', 'o', 'n']);
 
 let writerExports;
@@ -415,6 +416,9 @@ setModuleImports('main.js', {
         },
         failed: (exceptionType, details) => showError(`${exceptionType}: ${details}`),
         publishFrame,
+        // How the window was set up, and nothing about a document. Storage can be turned off or full.
+        readSettings: () => { try { return localStorage.getItem(SETTINGS_KEY) ?? ''; } catch { return ''; } },
+        writeSettings: text => { try { localStorage.setItem(SETTINGS_KEY, text); } catch { /* They last as long as the page. */ } },
         prefersDarkScheme: () => prefersDark(),
         prefersReducedMotion: () => prefersReducedMotion(),
         requestOpenFile: accept => requestOpenFile(accept),

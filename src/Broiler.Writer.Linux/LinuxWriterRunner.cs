@@ -83,7 +83,9 @@ internal static class LinuxWriterRunner
             setWindowTitle: x11Window is null ? null : x11Window.SetTitle,
             // CUPS takes PDF, written here by the raster spool writer so Hosting needs no codec.
             // Without libcups there is nothing to print to, and File, Print is not offered.
-            printHost: LinuxCupsPrintHost.IsAvailable ? new LinuxCupsPrintHost(new PdfRasterPageWriter()) : null);
+            printHost: LinuxCupsPrintHost.IsAvailable ? new LinuxCupsPrintHost(new PdfRasterPageWriter()) : null,
+            // A picture taken without a window should not depend on how somebody left theirs.
+            settings: options.OpenWindow ? WriterSettingsFile.ForUser() : null);
 
         // Without a window the run is a picture to look at, and there is nothing to see on an empty page.
         if (!options.OpenWindow)

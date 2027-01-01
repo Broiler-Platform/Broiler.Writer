@@ -33,6 +33,14 @@ internal sealed class WriterSession : IDisposable
     private string? _clipboard;
     private long _sequence;
 
+    /// <summary>The settings of somebody who works with the Formatting Codes open.</summary>
+    private static string ShownCodes => (WriterWorkspace.Default with { ShowsFormattingCodes = true }).WriteTo(null);
+
+    /// <param name="codes">
+    /// Whether the Formatting Codes are open, as they were left the last time. They are unless a test
+    /// says otherwise, because that leaves everything else the least room.
+    /// </param>
+    /// <param name="settings">What was left the last time, in place of <paramref name="codes"/>.</param>
     public WriterSession(
         double width = 1120,
         double height = 780,
@@ -41,7 +49,9 @@ internal sealed class WriterSession : IDisposable
         Action<string, bool, Action<bool>>? requestSaveDocument = null,
         bool compactMode = false,
         IUiPrintHost? printHost = null,
-        bool dialogWindows = false)
+        bool dialogWindows = false,
+        bool codes = true,
+        IWriterSettings? settings = null)
     {
         _size = new BSize(width, height);
         Host = dialogWindows
@@ -49,7 +59,7 @@ internal sealed class WriterSession : IDisposable
             : new WriterUiHost(() => _size, () => 1, () => { }, _ => { },
                 () => _clipboard, text => _clipboard = text, getRenderer: () => _renderer);
         App = new WriterApp(Host, requestClose ?? (() => { }), requestOpenDocument, requestSaveDocument,
-            compactMode, printHost: printHost);
+            compactMode, printHost: printHost, settings: settings ?? (codes ? new WriterFixtures.Settings(ShownCodes) : null));
         App.RenderFrame();
     }
 
@@ -142,6 +152,21 @@ internal sealed class WriterSession : IDisposable
         Dispatch(Button(point, MouseButtonTransition.Up));
     }
 
+    /// <summary>Presses at the first point, moves through the others with a frame between, and lets go at the last.</summary>
+    public void Drag(IReadOnlyList<BPoint> path)
+    {
+        Dispatch(Button(path[0], MouseButtonTransition.Down));
+        foreach (BPoint point in path.Skip(1))
+        {
+            Dispatch(UiInputEvent.FromMouseMove(new MouseMoveEvent(Header(),
+                InputPoint.ClientDeviceIndependentPixels(point.X, point.Y), MouseButtons.Left)));
+            App.RenderFrame();
+        }
+
+        Dispatch(Button(path[^1], MouseButtonTransition.Up));
+        App.RenderFrame();
+    }
+
     /// <summary>Clicks the words as they are drawn, which is how a menu entry is reached with a mouse.</summary>
     public void ClickText(string drawn)
     {
@@ -164,11 +189,14 @@ internal sealed class WriterSession : IDisposable
         .Where(element => element.Visibility == UiVisibility.Visible)
         .SelectMany(element => new[] { element }.Concat(Visible(element.Children)));
 
+    /// <summary>The next frame as pixels, one for each unit of the window.</summary>
+    public BBitmap Picture() => _renderer.RenderToImage(App.RenderFrame(), BSurfaceDescriptor.Default(_size),
+        new BFrameContext(WriterPalette.Canvas, 0, new BRenderOptions(Antialias: true, VSync: true, SubpixelText: true)));
+
     /// <summary>Draws the window to a PNG, for a check a person makes with their eyes.</summary>
     public void SaveImage(string path)
     {
-        using BBitmap bitmap = _renderer.RenderToImage(App.RenderFrame(), BSurfaceDescriptor.Default(_size),
-            new BFrameContext(WriterPalette.Canvas, 0, new BRenderOptions(Antialias: true, VSync: true, SubpixelText: true)));
+        using BBitmap bitmap = Picture();
         File.WriteAllBytes(path, bitmap.Encode());
     }
 

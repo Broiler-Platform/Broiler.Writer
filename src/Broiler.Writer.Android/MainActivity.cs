@@ -28,6 +28,7 @@ public sealed class MainActivity : Activity
     private const int CreateDocumentRequest = 1002;
     private const string RecoveryFileName = "writer-recovery-v1.checkpoint";
     private const string LegacyRecoveryFileName = "writer-recovery.rtf";
+    private const string SettingsFileName = "writer.settings.json";
     private AndroidBroilerView? _view;
     private WriterUiHost? _host;
     private WriterApp? _app;
@@ -68,7 +69,8 @@ public sealed class MainActivity : Activity
             openUrl: url => StartActivity(new Intent(Intent.ActionView, global::Android.Net.Uri.Parse(url.AbsoluteUri))),
             // Android schedules a frame for the thread that asks, and a thread of the pool has no
             // frames. A long document's Formatting Codes are ready on one of those.
-            wakeUiThread: () => _view.PostToUiThread(_view.InvalidateFrame));
+            wakeUiThread: () => _view.PostToUiThread(_view.InvalidateFrame),
+            settings: FilesDir?.AbsolutePath is string files ? new WriterSettingsFile(Path.Combine(files, SettingsFileName)) : null);
 
         _view.RenderFrame = _app.RenderFrame;
         _view.DispatchInput = _app.Dispatch;

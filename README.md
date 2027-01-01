@@ -227,6 +227,16 @@ and the percentage that came to.
 Zooming, resizing the window and opening the Formatting Codes keep your place. A caret that was in
 view stays in view, and someone who had scrolled away from it stays on the lines they were reading.
 
+## Formatting Codes
+
+The pane under the page spells out what the text is made of. It is put away until it is asked for:
+**Show codes** in the status line, **View → Formatting Codes** and **Ctrl+Shift+F3** open it, and
+**Hide** in its header or the same key puts it away. Whether it was open and how the height was shared
+are remembered for the next start, in `writer.settings.json` beside the launcher's settings:
+`%APPDATA%\Broiler` on Windows, `~/.config/Broiler` on Linux, the app's own folder on Android, and
+local storage in the browser. Where nothing can be kept, the Writer starts the same way every time. A
+window too low for the share that was chosen shows what it can, and does not change the choice.
+
 ## Keyboard
 
 | Keys | What they do |
