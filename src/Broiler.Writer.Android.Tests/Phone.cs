@@ -30,6 +30,19 @@ internal sealed class Phone
     };
 
     private static readonly Lazy<string?> Missing = new(FindWhatIsMissing);
+
+    /// <summary>The keyboard takes seconds for the first letters after the phone was started, and loses some of them.</summary>
+    private static readonly Lazy<bool> IsReady = new(() =>
+    {
+        Open();
+        Until(() =>
+        {
+            Type("a");
+            return ReadText().Length > 0;
+        }, "The first letter", 120);
+        return true;
+    });
+
     private static readonly Lazy<string> Activity = new(() => Shell("cmd package resolve-activity --brief " + Writer).Trim().Split('\n')[^1].Trim());
 
     /// <summary>Why these checks cannot run, or null where they can.</summary>
@@ -63,6 +76,12 @@ internal sealed class Phone
     /// <summary>The Writer as it is after it was installed, with the keyboard open.</summary>
     public static void Begin()
     {
+        if (IsReady.Value)
+            Open();
+    }
+
+    private static void Open()
+    {
         Shell("settings put system accelerometer_rotation 0");
         Shell("settings put system user_rotation 0");
         Shell("pm clear " + Writer);
@@ -75,8 +94,9 @@ internal sealed class Phone
     /// <summary>Starts it, or comes back to it.</summary>
     public static void Start()
     {
-        Shell($"am start -W -n {Activity.Value}");
-        Thread.Sleep(2500);
+        Shell($"am start -n {Activity.Value}");
+        Until(() => Shell("dumpsys window | grep mCurrentFocus || true").Contains(Writer + "/"), "The Writer in front", 60);
+        Thread.Sleep(2000);
     }
 
     /// <summary>Goes to the home screen.</summary>
