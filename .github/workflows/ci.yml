@@ -120,7 +120,7 @@ jobs:
 
   # The same for Android, on an emulator of a phone. What goes wrong there is between Android and the Writer: the
   # keyboard of the screen, a phone that is turned, an application that is ended behind the home screen. None of
-  # that shows in a build, and nobody had seen the head run.
+  # that shows in a build.
   android-from-outside:
     name: Android head from outside
     runs-on: ubuntu-24.04
