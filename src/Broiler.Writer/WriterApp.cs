@@ -407,6 +407,7 @@ internal sealed class WriterApp : IDisposable
                 _lastAction = FriendlyCommandName(e.Command);
             RefreshUi();
         };
+        WriterFormattingVoice.Attach(_session, _editor, _statusBar);
         _menu.ItemInvoked += (_, e) =>
         {
             WriterAdvancedCharacterFormatting.SyncInvokedItem(e.Item, _editor);
@@ -1172,6 +1173,8 @@ internal sealed class WriterApp : IDisposable
     private void RunRichEditCommand(RichEditCommand command)
     {
         bool ran = WriterToggles.Execute(_editor, command);
+        if (ran && command is (RichEditCommand.AllCaps or RichEditCommand.SmallCaps))
+            WriterFormattingVoice.Say(command, _session, _editor, _statusBar);
         _lastAction = ran ? FriendlyCommandName(command) : FriendlyCommandName(command) + " unavailable";
         FocusEditor();
         RefreshUi();
@@ -2244,6 +2247,7 @@ internal sealed class WriterApp : IDisposable
             ? "Formatting Codes shown"
             : "Formatting Codes hidden";
         RefreshUi();
+        _session.AnnounceStatus(_statusBar, _lastAction);
     }
 
     /// <summary>

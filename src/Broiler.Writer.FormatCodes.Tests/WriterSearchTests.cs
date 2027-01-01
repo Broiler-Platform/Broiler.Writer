@@ -461,7 +461,9 @@ public sealed class WriterSearchTests
                 said.Add(change.Message!);
         };
         session.Press("F", Ctrl);
-        session.Type("h");
+
+        // Three letters, and the same two places each time.
+        session.Type("har");
         session.Press("Enter");
         session.Press("Enter");
         for (int i = 0; i < 5; i++)
@@ -472,6 +474,16 @@ public sealed class WriterSearchTests
         session.Press("Escape");
         session.Press("F", Ctrl);
         Assert.Equal(["1 of 2", "2 of 2", "1 of 2 · from the top", "No results", "1 of 2"], said);
+
+        // Whoever asks for the next one gets an answer, and be it the same.
+        session.Press("Escape");
+        session.Press("End");
+        session.Press("F", Ctrl);
+        session.Type("two");
+        said.Clear();
+        session.Press("Enter");
+        session.Press("Enter");
+        Assert.Equal(["1 of 1 · from the top", "1 of 1 · from the top"], said);
     }
 
     [Fact]
