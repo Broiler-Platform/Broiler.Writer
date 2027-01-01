@@ -25,7 +25,7 @@ public sealed class WriterAboutTests
         app.RenderFrame();
 
         Assert.True(app.Menu.CommandDispatcher!.TryExecute("help.about"));
-        using var dialog = Assert.IsType<StandardAboutDialog>(app.Session.FocusedElement);
+        using var dialog = Assert.IsType<StandardAboutDialog>(app.Session.ModalElement);
         app.RenderFrame();
 
         string version = typeof(WriterApp).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!
@@ -62,7 +62,7 @@ public sealed class WriterAboutTests
         Assert.Same(app.EditorSurface, app.Session.FocusedElement);
 
         Assert.True(app.Menu.CommandDispatcher.TryExecute("help.about"));
-        using var reopened = Assert.IsType<StandardAboutDialog>(app.Session.FocusedElement);
+        using var reopened = Assert.IsType<StandardAboutDialog>(app.Session.ModalElement);
         Assert.NotSame(dialog, reopened);
         Assert.True(reopened.Cancel());
     }

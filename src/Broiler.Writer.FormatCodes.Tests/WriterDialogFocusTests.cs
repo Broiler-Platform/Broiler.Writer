@@ -1,5 +1,8 @@
+using Broiler.Documents.Model;
+using Broiler.Graphics.Color;
 using Broiler.Input.Keyboard;
 using Broiler.UI;
+using Broiler.UI.Button.Standard;
 using Broiler.UI.Dialog;
 using Broiler.UI.Dialog.Standard;
 using Broiler.UI.FileDialog.Standard;
@@ -13,6 +16,57 @@ namespace Broiler.Writer.FormatCodes.Tests;
 /// </summary>
 public sealed class WriterDialogFocusTests
 {
+    /// <summary>
+    /// A dialog that has the keyboard itself does nothing with it, and a screen reader says no more than its title.
+    /// Font, Print and the colors began that way.
+    /// </summary>
+    [Fact]
+    public void Every_Dialog_Opens_With_The_Keyboard_At_One_Of_Its_Controls() => Assert.Empty(WriterForms.All()
+        .Where(one => one.Session.Front.FocusedElement is not { } focused || focused == one.Session.Modal)
+        .Select(one => one.Name));
+
+    /// <summary>A color is taken with Enter, and only the one that the keyboard is at.</summary>
+    [Theory]
+    [InlineData("format.highlight", 0, 0xFFFFFF00)]
+    [InlineData("format.highlight", 1, 0xFF00FF00)]
+    [InlineData("format.text-color", 0, 0xFF000000)]
+    [InlineData("format.text-color", 8, 0xFFFF0000)]
+    public void Enter_Takes_The_Color_The_Keyboard_Is_At(string command, int tabs, uint expected)
+    {
+        using var session = new WriterSession();
+        session.Type("words");
+        session.Press("A", KeyboardModifierState.Control);
+        session.Command(command);
+        for (int index = 0; index < tabs; index++)
+            session.Press("Tab");
+
+        session.Press("Enter");
+
+        Assert.Null(session.Modal);
+        InlineStyle style = session.App.Document.Paragraphs[0].StyleAt(0);
+        Assert.Equal(BColor.FromArgb(expected), command == "format.highlight" ? style.Background : style.Foreground);
+    }
+
+    [Theory]
+    [InlineData("Cancel", true)]
+    [InlineData("Reset", false)]
+    public void Enter_On_Another_Button_Of_The_Color_Dialog_Takes_No_Color(string button, bool closes)
+    {
+        // A color of its own, which is none of those to choose from: Enter alone would leave it.
+        BColor own = BColor.FromArgb(0xFF123456);
+        using var session = new WriterSession();
+        session.App.Editor.Document = RichTextDocument.FromParagraphs([RichTextParagraph.Create("words", InlineStyle.Default with { Foreground = own })]);
+        session.Press("A", KeyboardModifierState.Control);
+        session.Command("format.text-color");
+        Assert.Same(WriterDialogs.MainButton(session.Modal!), session.App.Session.FocusedElement);
+
+        session.App.Session.SetFocus(session.Find<StandardButton>(button));
+        session.Press("Enter");
+
+        Assert.Equal(closes, session.Modal is null);
+        Assert.Equal(own, session.App.Document.Paragraphs[0].StyleAt(0).Foreground);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

@@ -91,6 +91,10 @@ internal static partial class WriterFormattingDialog
         WriterDialogs.Style(dialog);
         dialog.ShowColorModal(owner, WriterDialogs.Place(dialog, viewport));
 
+        // At the color there is, so that Enter alone changes nothing.
+        WriterDialogs.Begin(dialog, dialog.Children.OfType<StandardButton>().FirstOrDefault(button => WriterDialogs.ColorOf(button) == dialog.SelectedColor)
+            ?? WriterDialogs.MainButton(dialog));
+
         BColor ColorOf(InlineStyle style) => highlight ? style.Background : style.Foreground;
     }
 

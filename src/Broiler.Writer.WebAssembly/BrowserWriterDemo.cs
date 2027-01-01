@@ -1211,6 +1211,7 @@ internal sealed partial class BrowserWriterDemo : IDisposable
         WriterAccessibleNames.Apply(dialog);
         WriterDialogs.Style(dialog);
         dialog.ShowFontModal(_rootWindow, WriterDialogs.Place(dialog, _host.ViewportSize));
+        WriterDialogs.Begin(dialog);
         _lastAction = "Font dialog";
         RefreshUi();
     }

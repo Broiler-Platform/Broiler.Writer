@@ -1662,6 +1662,7 @@ internal sealed class WriterApp : IDisposable
         WriterAccessibleNames.Apply(dialog);
         WriterDialogs.Style(dialog);
         dialog.ShowFontModal(_rootWindow, WriterDialogs.Place(dialog, _host.ViewportSize));
+        WriterDialogs.Begin(dialog);
         _lastAction = "Font dialog";
         RefreshUi();
     }
@@ -1762,8 +1763,11 @@ internal sealed class WriterApp : IDisposable
         Task<UiPrintResult> printing;
         try
         {
-            printing = UiPrintDialog.PrintAsync(_printHost, document, CreatePrintDialog, _rootWindow,
+            UiPrintDialog? dialog = null;
+            printing = UiPrintDialog.PrintAsync(_printHost, document, () => dialog = CreatePrintDialog(), _rootWindow,
                 StandardDialogPlacement.Center(_host.ViewportSize, PrintDialogPreferredSize));
+            if (dialog is not null)
+                WriterDialogs.Begin(dialog);
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {

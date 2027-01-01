@@ -59,6 +59,7 @@ public static class WriterAbout
         };
 
         _ = dialog.ShowModal(owner, WriterDialogs.Place(dialog, viewport));
+        WriterDialogs.Begin(dialog, WriterDialogs.MainButton(dialog));
     }
 
     internal static void OpenDesktopUrl(Uri url)

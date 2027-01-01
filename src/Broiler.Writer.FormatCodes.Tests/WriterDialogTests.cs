@@ -231,7 +231,6 @@ public sealed class WriterDialogTests
         using WriterSession session = WriterForms.Open("format.font")!;
         var dialog = Assert.IsType<StandardFontDialog>(session.Modal);
         StandardEdit size = Assert.Single(WriterSession.Visible([dialog.SizeSpin]).OfType<StandardEdit>());
-        session.Press("Tab");
         Assert.Same(dialog.FamilyList, session.Front.FocusedElement);
         session.Press("Tab");
         Assert.Same(size, session.Front.FocusedElement);
