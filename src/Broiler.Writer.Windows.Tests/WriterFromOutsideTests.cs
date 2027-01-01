@@ -279,47 +279,56 @@ public sealed class WriterFromOutsideTests(ITestOutputHelper output) : IDisposab
         }
     }
 
-    /// <summary>Narrator keeps no record. In newer versions of Windows it copies what it said last, on Narrator+Ctrl+X.</summary>
+    /// <summary>The exit check of M2 word for word, with the screen reader that comes with Windows.</summary>
     [Fact]
-    public void Narrator_Says_Where_It_Is()
+    public void Narrator_Is_Told_Enough_To_Make_A_Document()
     {
-        Assert.SkipUnless(Environment.GetEnvironmentVariable("BROILER_NARRATOR") is "1", "Starts Narrator, which is only tried for now.");
-        foreach ((string key, string name) in new[] { (@"QuickStart", "RunQuickStart"), (@"NarratorHome", "AutoStart"), (@"NoRoam", "WinEnterLaunchEnabled") })
-            Microsoft.Win32.Registry.SetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Narrator\" + key, name, 0);
-        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("narrator.exe") { UseShellExecute = true });
-        try
-        {
-            Thread.Sleep(8000);
-            output.WriteLine(WindowsInput.Stack());
-            _writer.Restart();
-            After("the start", () => { });
-            After("typing", () => _writer.Type("Plain and bold"));
-            After("Ctrl+Shift+Left", () => _writer.Press("Ctrl+Shift+Left"));
-            After("Ctrl+B", () => _writer.Press("Ctrl+B"));
-            After("F6", () => _writer.Press("F6"));
-            After("Down", () => _writer.Press("Down"));
-            After("Escape", () => _writer.Press("Escape", "Escape"));
-            After("Ctrl+S", () => _writer.Press("Ctrl+S"));
-            _writer.Picture("narrator");
-            WindowsInput.Press("Insert+Alt+X");
-            Thread.Sleep(2000);
-            output.WriteLine(WindowsInput.Stack());
-            _writer.Picture("narrator-recap");
-        }
-        finally
-        {
-            foreach (System.Diagnostics.Process narrator in System.Diagnostics.Process.GetProcessesByName("Narrator"))
-                narrator.Kill();
-        }
+        Assert.SkipUnless(WindowsDesktop.IsNobodys, "Starts Narrator, which speaks, and is left to the machines of the continuous integration.");
+        string file = Path.Combine(_writer.Folder, "told.rtf");
+        using var narrator = new WindowsNarrator();
 
-        void After(string what, Action action)
+        string start = After("the start", _writer.Restart);
+        Assert.SkipWhen(start.Length == 0, "Narrator does not copy what it has said in this version of Windows.");
+        Assert.Contains("Document", start);
+
+        // Create a document, select and bold text.
+        After("Ctrl+N and typing", () =>
         {
-            WindowsDesktop.Copied = "(nothing)";
-            action();
-            Thread.Sleep(1800);
-            WindowsInput.Press("Insert+Ctrl+X");
-            Thread.Sleep(600);
-            output.WriteLine($"{what}: {WindowsDesktop.Copied}");
+            _writer.Press("Ctrl+N");
+            _writer.Type("Plain and bold");
+        });
+        Assert.Contains("bold selected", After("Ctrl+Shift+Left", () => _writer.Press("Ctrl+Shift+Left")));
+        Assert.Contains("Bold on", After("Ctrl+B", () => _writer.Press("Ctrl+B")));
+
+        // Inspect the Formatting Codes.
+        Assert.Contains("Formatting Codes shown", After("Home, Ctrl+Shift+F3", () => _writer.Press("Home", "Ctrl+Shift+F3")));
+        Assert.Contains("Formatting Codes", After("F6", () => _writer.Press("F6")));
+        After("End, Left", () => _writer.Press("End", "Left"));
+        Assert.Contains("Document", After("Escape", () => _writer.Press("Escape")));
+
+        // Open Font and cancel it.
+        After("F6, F6", () => _writer.Press("F6", "F6"));
+        After("Down, Right, Right", () => _writer.Press("Down", "Right", "Right"));
+        Assert.Contains("Font", After("Down", () => _writer.Press("Down")));
+        Assert.Contains("Segoe UI", After("Enter", () => _writer.Press("Enter")));
+        Assert.Contains("Document", After("Escape", () => _writer.Press("Escape")));
+
+        // Save and reopen.
+        Assert.Contains("File name", After("Ctrl+S", () => _writer.Press("Ctrl+S")));
+        After("the name and Enter", () =>
+        {
+            _writer.Type(file);
+            _writer.Press("Enter");
+            _writer.UntilGone("Save As");
+        });
+        After("Ctrl+N", () => _writer.Press("Ctrl+N"));
+        Assert.Contains("Plain and bold", After("Ctrl+O, the name and Enter", () => Open(file)));
+
+        string After(string what, Action action)
+        {
+            string heard = narrator.HeardAfter(action);
+            output.WriteLine($"{what}: {heard}");
+            return heard;
         }
     }
 
@@ -437,6 +446,29 @@ public sealed class WriterFromOutsideTests(ITestOutputHelper output) : IDisposab
         Thread.Sleep(500);
         output.WriteLine(WindowsInput.Stack());
         _writer.Focus("Document");
+    }
+
+    /// <summary>And one that lies on another has to leave that one in front, and not the window under both.</summary>
+    [Fact]
+    public void A_Question_In_Front_Of_A_Dialog_Gives_The_Keyboard_Back_To_It()
+    {
+        _writer.Type("words");
+        _writer.Choose("File", "Page Layout");
+        WindowsWriter.Find(_writer.Dialog("Page Layout"), "Button", "Edit text").Press();
+        string editor = WindowsWriter.Until(() => WindowsControl.Focused, control => control.Kind is "Edit" or "Document", "A text field with the keyboard").Name;
+        _writer.Type("more ");
+        _writer.Press("Escape");
+        _writer.Dialog("Changed text");
+        _writer.Focus("Apply");
+        output.WriteLine($"'{editor}' had the keyboard. {WindowsInput.Stack()}");
+
+        _writer.Press("Escape");
+        _writer.UntilGone("Changed text");
+        WindowsWriter.Until(() => WindowsInput.TitleOf(WindowsInput.Foreground().Window), title => title == "Page Layout", "Page Layout in front");
+        _writer.Focus(editor);
+        _writer.Type("and more ");
+        output.WriteLine($"{WindowsControl.Focused}: '{WindowsControl.Focused.Text}'");
+        Assert.Contains("and more ", WindowsControl.Focused.Text);
     }
 
     [Fact]

@@ -50,6 +50,7 @@ internal static class WriterSampleDocument
             Heading(2, "Reading", spacingBefore: 8),
             Text("View has Fit page and Fit width, which go on fitting when the window changes. " +
                 "Turn Pagination off there to write without pages."),
+            Text($"{WriterShortcuts.Find.Gesture} looks in the text and in tables. Headers, footers and notes are left out."),
         ]);
         return RichTextDocument.FromParagraphs(paragraphs).WithTables([table]);
     }

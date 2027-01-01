@@ -15,9 +15,9 @@ using Broiler.UI.SpinBox;
 namespace Broiler.Writer.FormatCodes.Tests;
 
 /// <summary>
-/// What the window says about itself to a screen reader. The Windows, Android and browser heads all
-/// read these nodes, so a control without a name here has none anywhere. That a native client can
-/// read them as well is something only the platform can show.
+/// What the window says about itself to a screen reader. The Windows head hands these nodes on, and any
+/// other would, so a control without a name here has none anywhere. That a native client can read them as
+/// well is something only the platform can show, and the checks from outside do that for Windows.
 /// </summary>
 public sealed class WriterAccessibilityTests
 {

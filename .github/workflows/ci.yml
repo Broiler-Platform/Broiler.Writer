@@ -88,7 +88,6 @@ jobs:
         if: matrix.test
         env:
           BROILER_WRITER_PICTURES: ${{ runner.temp }}/pictures
-          BROILER_NARRATOR: '1'
         run: dotnet test ${{ matrix.solution }} -c Release --no-build
 
       # What the Writer looked like on Windows while it was checked, for somebody to look at.
@@ -140,12 +139,14 @@ jobs:
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          export ANDROID_USER_HOME="$HOME/.android" ANDROID_AVD_HOME="$HOME/.android/avd"; mkdir -p "$ANDROID_AVD_HOME"
           tools="$ANDROID_HOME/cmdline-tools/latest/bin"
           yes | "$tools/sdkmanager" emulator platform-tools 'system-images;android-34;google_apis;x86_64' > /dev/null
           echo no | "$tools/avdmanager" create avd -n writer -k 'system-images;android-34;google_apis;x86_64' -d pixel_6
           nohup "$ANDROID_HOME/emulator/emulator" -avd writer -no-window -gpu swiftshader_indirect -no-audio -no-boot-anim -no-snapshot > "$RUNNER_TEMP/emulator.log" 2>&1 &
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"; export PATH="$ANDROID_HOME/platform-tools:$PATH"
-          timeout 300 adb wait-for-device
+          sleep 15; "$ANDROID_HOME/emulator/emulator" -accel-check; head -40 "$RUNNER_TEMP/emulator.log"; ls "$ANDROID_AVD_HOME"; df -h "$HOME" | tail -1
+          timeout 180 adb wait-for-device || { tail -40 "$RUNNER_TEMP/emulator.log"; exit 1; }
           for i in $(seq 1 150); do [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && break; sleep 2; done
           adb shell getprop ro.build.version.release; adb shell wm size; adb shell wm density
 
