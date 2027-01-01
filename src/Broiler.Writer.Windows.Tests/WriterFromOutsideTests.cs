@@ -1,53 +1,55 @@
-using System.Windows.Automation;
-using System.Windows.Automation.Text;
+using System.Drawing;
+using System.Globalization;
 
 namespace Broiler.Writer.Windows.Tests;
 
 /// <summary>
-/// What the Writer is to somebody on Windows who types, and to a program that reads it out. Roadmap items 2.1 to
-/// 2.5 ask for this from outside, because everything can be right inside the process and arrive nowhere.
+/// What the Writer is to somebody on Windows who types, and to a program that reads it out. The roadmap asks for
+/// this from outside, because everything can be right inside the process and arrive nowhere. What it calls the exit
+/// checks of its milestones is done here with real keys.
 /// </summary>
 /// <remarks>
-/// Do not touch the keyboard or the mouse while these run. They have both, and the front of the desktop, which is
-/// why all of them are in one class: xUnit runs those one after the other.
+/// Do not touch the keyboard or the mouse while these run. They have both, the clipboard, and the front of the
+/// desktop, which is why all of them are in one class: xUnit runs those one after the other.
 /// </remarks>
-public sealed class WriterFromOutsideTests : IDisposable
+public sealed class WriterFromOutsideTests(ITestOutputHelper output) : IDisposable
 {
-    private readonly ITestOutputHelper _output;
-    private readonly WindowsWriter _writer;
+    /// <summary>A word that is half bold, and the same word three more times, once on the next page.</summary>
+    private const string Apples = @"{\rtf1\ansi\deff0{\fonttbl{\f0 Arial;}}\f0\fs24 An ap{\b ple} a day.\par Another apple.\page\par One more apple, and an apple.\par}";
 
-    public WriterFromOutsideTests(ITestOutputHelper output)
-    {
-        _output = output;
-        _writer = WindowsWriter.Start();
-    }
+    private readonly WindowsWriter _writer = new();
 
     public void Dispose()
     {
         if (TestContext.Current.TestState?.Result == TestResult.Failed)
-            _output.WriteLine(_writer.DescribeAll());
+        {
+            output.WriteLine(_writer.Describe());
+            _writer.Picture("failed-" + TestContext.Current.TestMethod?.MethodName);
+        }
+
         _writer.Dispose();
     }
+
+    // --- What there is, and that it can be used without seeing it (M2) --------------------------------
 
     [Fact]
     public void Every_Part_Of_The_Window_Is_There_With_Its_Name()
     {
-        _output.WriteLine(WindowsWriter.Describe(_writer.Window));
+        output.WriteLine(_writer.Window.Describe());
 
-        AutomationElement save = _writer.Find(_writer.Window, "Save", ControlType.Button);
-        Assert.Equal("Save (Ctrl+S)", save.Current.HelpText);
-        Assert.True(save.Current.IsEnabled);
-        Assert.False(_writer.Find(_writer.Window, "Undo", ControlType.Button).Current.IsEnabled);
-        _writer.Find(_writer.Window, "Document toolbar", ControlType.ToolBar);
-        _writer.Find(_writer.Window, "File", ControlType.MenuItem);
-        _writer.Find(_writer.Window, "Zoom: 100%", ControlType.ComboBox);
-        _writer.Find(_writer.Window, "Status", ControlType.Group);
+        WindowsControl save = _writer.Find("Button", "Save");
+        Assert.Equal("Save (Ctrl+S)", save.Description);
+        Assert.True(save.IsEnabled);
+        Assert.False(_writer.Find("Button", "Undo").IsEnabled);
+        _writer.Find("ToolBar", "Document toolbar");
+        _writer.Find("ComboBox", "Zoom: 100%");
+        Assert.True(_writer.Find("Group", "Status").IsEnabled);
+        Assert.Equal(["File", "Edit", "Format", "View", "Table", "Graphics", "Help"], _writer.Find("Menu", "Menu bar").Children.Select(menu => menu.Name));
 
         // One document, and not the picture of its page beside it.
-        AutomationElement[] all = [.. _writer.Window.FindAll(TreeScope.Descendants, Condition.TrueCondition).Cast<AutomationElement>()];
-        Assert.Single(all, element => element.Current.Name == "Document");
-        Assert.True(_writer.Document.Current.HasKeyboardFocus);
-        Assert.DoesNotContain(all, element => element.Current is { IsKeyboardFocusable: true, IsControlElement: true, Name: "" });
+        Assert.Single(_writer.Window.Named("Document"));
+        Assert.True(_writer.Document.HasKeyboard);
+        Assert.DoesNotContain(_writer.Window.All, control => control is { TakesKeyboard: true, Name: "" });
     }
 
     [Fact]
@@ -55,82 +57,44 @@ public sealed class WriterFromOutsideTests : IDisposable
     {
         _writer.Type("words");
 
-        WindowsWriter.Invoke(_writer.Find(_writer.Window, "Save", ControlType.Button));
+        _writer.Find("Button", "Save").Press();
 
-        AutomationElement picker = _writer.Dialog("Save As");
-        _output.WriteLine(WindowsWriter.Describe(picker));
-        _writer.Focus("File name");
-        Assert.Equal("Untitled", ((ValuePattern)AutomationElement.FocusedElement.GetCurrentPattern(ValuePattern.Pattern)).Current.Value);
-        Assert.StartsWith("File type: ", _writer.Find(picker, "File type: Rich Text Format (*.rtf)", ControlType.ComboBox).Current.Name);
-        WindowsWriter.Invoke(_writer.Find(picker, "Cancel", ControlType.Button));
+        WindowsControl picker = _writer.Dialog("Save As");
+        WindowsControl name = _writer.Focus("File name");
+        Assert.Equal("Untitled", name.Value);
+        output.WriteLine(picker.Describe());
+        _writer.Picture("save-as");
+        WindowsWriter.Find(picker, "ComboBox", "File type: Rich Text Format (*.rtf)");
+        WindowsWriter.Find(picker, "Button", "Cancel").Press();
         _writer.UntilGone("Save As");
         _writer.Focus("Document");
     }
 
-    [Fact]
-    public void A_Document_Is_Typed_Saved_Undone_And_Closed_With_The_Keyboard()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Text_The_Caret_And_The_Selection_Are_Read(bool pages)
     {
-        string file = Path.Combine(_writer.Folder, "typed.rtf");
-        _writer.Type("Typed on Windows.");
-        Assert.Equal("Typed on Windows.", _writer.Read(_writer.Document));
-        Assert.StartsWith("•", _writer.Title);
-
-        _writer.Press("Ctrl+S");
-        _writer.Dialog("Save As");
-        _writer.Focus("File name");
-        _writer.Type(file);
-        _writer.Press("Enter");
-        _writer.UntilGone("Save As");
-        WindowsWriter.Until(() => _writer.Title, title => title.StartsWith("typed.rtf", StringComparison.Ordinal), "The name of the file in the title");
-        Assert.Contains("Typed on Windows.", File.ReadAllText(file));
-
-        // Undone to what was saved there is nothing to ask about.
+        if (!pages)
+            _writer.Choose("View", "Pagination");
         _writer.Focus("Document");
-        _writer.Type("!");
-        WindowsWriter.Until(() => _writer.Title, title => title.StartsWith('•'), "The mark of a change in the title");
-        _writer.Press("Ctrl+Z");
-        WindowsWriter.Until(() => _writer.Title, title => !title.StartsWith('•'), "The title without the mark");
-        _writer.Press("Ctrl+Y", "Alt+F4");
-        AutomationElement question = _writer.Dialog("Unsaved changes");
-        _output.WriteLine(WindowsWriter.Describe(question));
-        _writer.Focus("Save");
-        _writer.Press("Escape");
-        _writer.UntilGone("Unsaved changes");
-        _writer.Focus("Document");
-        _writer.Press("Ctrl+Z", "Alt+F4");
-        _writer.UntilEnded();
-    }
-
-    [Fact]
-    public void Text_Its_Selection_And_Its_Place_Are_Read()
-    {
         _writer.Type("One two three");
-        AutomationElement document = _writer.Document;
-        Assert.Equal("One two three", _writer.Read(document));
+        WindowsControl document = _writer.Document;
+        Assert.Equal("One two three", document.Text);
+        Assert.Equal(13, document.Caret);
 
         _writer.Press("Shift+Left", "Shift+Left", "Shift+Left", "Shift+Left", "Shift+Left");
-        Assert.Equal("three", _writer.Selected(document));
-        System.Windows.Rect three = Place(WindowsWriter.Text(document).GetSelection().Single());
-        Assert.True(_writer.Window.Current.BoundingRectangle.Contains(three), $"'three' is at {three} in {_writer.Window.Current.BoundingRectangle}.");
+        Assert.Equal("three", WindowsWriter.Until(() => document.SelectedText, text => text == "three", "'three' selected"));
+        _writer.Press("Home", "Right", "Right");
+        WindowsWriter.Until(() => document.Caret, caret => caret == 2, "The caret behind two letters");
+        Assert.Equal(string.Empty, document.SelectedText);
 
-        // What a client selects is selected, and the place of text is where it is drawn.
-        TextPatternRange two = WindowsWriter.Text(document).DocumentRange.FindText("two", backward: false, ignoreCase: false)!;
-        two.Select();
-        WindowsWriter.Until(() => _writer.Selected(document), text => text == "two", "'two' selected by the client");
-        Assert.True(Place(two).Right < three.Left);
+        // What a client selects is selected, and typing replaces it.
+        document.Select("two");
+        WindowsWriter.Until(() => document.SelectedText, text => text == "two", "'two' selected by the client");
         _writer.Type("2");
-        Assert.Equal("One 2 three", _writer.Read(document));
-
-        // Larger, the same word is larger.
-        _writer.Press("Ctrl+Plus", "Ctrl+Plus");
-        System.Windows.Rect larger = Place(WindowsWriter.Text(document).DocumentRange.FindText("three", backward: false, ignoreCase: false)!);
-        Assert.True(larger.Width > three.Width * 1.1, $"It was {three.Width} wide and is {larger.Width}.");
-
-        static System.Windows.Rect Place(TextPatternRange range)
-        {
-            System.Windows.Rect[] lines = range.GetBoundingRectangles();
-            return lines.Length == 0 ? System.Windows.Rect.Empty : lines[0];
-        }
+        WindowsWriter.Until(() => document.Text, text => text == "One 2 three", "The text with what was typed");
+        Assert.Single(_writer.Window.Named("Document"));
     }
 
     [Fact]
@@ -140,15 +104,13 @@ public sealed class WriterFromOutsideTests : IDisposable
         _writer.Press("Ctrl+A", "Ctrl+B");
         _writer.Visited();
 
-        _writer.Press("F6", "F6", "Down", "Right", "Right", "Down", "Down");
-        string[] visited = WindowsWriter.Until(Gather(_writer), names => names.Any(name => name.StartsWith("Bold", StringComparison.Ordinal)), "The entry for bold text");
-        _output.WriteLine(string.Join("\n", visited));
-        AutomationElement bold = _writer.Focus("Bold, checked, Ctrl+B");
-        Assert.Equal(ControlType.MenuItem, bold.Current.ControlType);
-        _output.WriteLine(WindowsWriter.Describe(_writer.Find(_writer.Window, "Format", ControlType.MenuItem)));
+        WindowsControl bold = _writer.Reach("Format", "Bold");
+        Assert.Equal(("MenuItem", "Bold, checked, Ctrl+B"), (bold.Kind, bold.Name));
+        Assert.Equal("Italic, not checked, Ctrl+I", _writer.Step("Down"));
+        _writer.Picture("menu");
+        output.WriteLine("Announced: " + string.Join("; ", _writer.Visited()));
 
-        _writer.Press("Escape");
-        _writer.Press("Escape");
+        _writer.Press("Escape", "Escape");
         _writer.Focus("Document");
     }
 
@@ -156,28 +118,30 @@ public sealed class WriterFromOutsideTests : IDisposable
     public void A_Form_Says_What_Is_Wrong_At_The_Field()
     {
         _writer.Type("words");
-        _writer.Press("F6", "F6", "Right", "Right", "Right", "Right", "Down");
-        _writer.Press("I", "Enter");
-        AutomationElement form = _writer.Dialog("Insert table");
+        _writer.Choose("Table", "Insert table");
+        WindowsControl form = _writer.Dialog("Insert table");
         _writer.Focus("Rows");
         _writer.Type("3");
         _writer.Press("Tab");
         _writer.Focus("Columns");
         _writer.Type("x");
+        _writer.Said();
         _writer.Press("Enter");
 
-        AutomationElement columns = WindowsWriter.Until(() => AutomationElement.FocusedElement, element => element.Current.HelpText.Length > 0, "The reason at the field");
-        _output.WriteLine(WindowsWriter.Describe(form));
-        Assert.Equal(("Columns", "A table has 1 to 32 columns."), (columns.Current.Name, columns.Current.HelpText));
+        _writer.UntilSaid("A table has 1 to 32 columns.");
+        WindowsControl columns = _writer.Focus("Columns");
+        Assert.Equal("A table has 1 to 32 columns.", columns.Description);
+        output.WriteLine(form.Describe());
+        _writer.Picture("insert-table");
         _writer.Type("4");
         _writer.Press("Enter");
         _writer.UntilGone("Insert table");
         _writer.Focus("Document");
     }
 
-    /// <summary>The exit check of M2, without Narrator: everything Narrator would read is read here.</summary>
+    /// <summary>The exit check of M2: everything that Narrator would say is read here.</summary>
     [Fact]
-    public void The_Walk_Of_The_Roadmap_Without_A_Mouse()
+    public void A_Document_Is_Made_Formatted_And_Opened_Again_Without_Seeing_It()
     {
         string file = Path.Combine(_writer.Folder, "walk.rtf");
 
@@ -185,51 +149,444 @@ public sealed class WriterFromOutsideTests : IDisposable
         _writer.Press("Ctrl+N");
         _writer.Type("Plain and bold");
         _writer.Press("Ctrl+Shift+Left");
-        Assert.Equal("bold", _writer.Selected(_writer.Document));
+        WindowsWriter.Until(() => _writer.Document.SelectedText, text => text == "bold", "'bold' selected");
         _writer.Press("Ctrl+B");
-        AutomationElement bold = _writer.Find(_writer.Window, "Bold", ControlType.Button);
-        WindowsWriter.Until(() => WindowsWriter.State(bold), state => state == ToggleState.On, "'Bold' as on");
+        WindowsControl bold = _writer.Find("Button", "Bold");
+        WindowsWriter.Until(() => bold.IsOn, isOn => isOn == true, "'Bold' as on");
         _writer.Press("Home");
-        WindowsWriter.Until(() => WindowsWriter.State(bold), state => state == ToggleState.Off, "'Bold' as off");
+        WindowsWriter.Until(() => bold.IsOn, isOn => isOn == false, "'Bold' as off");
 
         // Inspect the Formatting Codes.
-        _writer.Press("Ctrl+Shift+F3");
-        AutomationElement codes = WindowsWriter.Until(() => _writer.Window.FindAll(TreeScope.Descendants, Condition.TrueCondition).Cast<AutomationElement>()
-            .FirstOrDefault(element => element.Current.Name.Contains("[Bold ON]", StringComparison.Ordinal)), element => element is not null, "The codes")!;
-        _output.WriteLine(WindowsWriter.Kind(codes.Current.ControlType) + " " + codes.Current.Name);
+        _writer.Press("Ctrl+Shift+F3", "F6");
+        WindowsControl codes = WindowsWriter.Until(() => WindowsControl.Focused, control => control.Name.StartsWith("Formatting Codes. ", StringComparison.Ordinal), "The codes");
+        var said = new List<string> { codes.Name };
+        for (int index = 0; index < 16 && !said[^1].Contains("Bold", StringComparison.Ordinal); index++)
+            said.Add(_writer.Step("Right"));
+        output.WriteLine("In the codes: " + string.Join("; ", said));
+        Assert.Contains("Bold", said[^1]);
+        _writer.Picture("codes");
+        _writer.Press("Escape");
+        _writer.Focus("Document");
 
         // Open Font and cancel it.
+        _writer.Choose("Format", "Font");
+        WindowsControl font = _writer.Dialog("Font");
+        WindowsWriter.Until(() => WindowsControl.Focused.Name, name => name.Length > 0 && name != "Document", "A control of the Font dialog with the keyboard");
+        output.WriteLine($"Font begins at {WindowsControl.Focused}\n" + font.Describe());
+        _writer.Picture("font");
+        _writer.Press("Escape");
+        _writer.UntilGone("Font");
         _writer.Focus("Document");
-        _writer.Press("F6", "F6", "F6");
-        _output.WriteLine("F6 went to " + string.Join(", ", _writer.Visited()));
-        WindowsWriter.Invoke(_writer.Find(_writer.Window, "Bold", ControlType.Button));
-        WindowsWriter.Until(() => _writer.Window.Current.Name, _ => true, "The window");
 
         // Save and reopen.
+        Save(file);
+        _writer.Press("Ctrl+N");
+        WindowsWriter.Until(() => _writer.Document.Text, text => text.Length == 0, "An empty document");
+        Open(file);
+        WindowsWriter.Until(() => _writer.Document.Text, text => text == "Plain and bold", "The text that was saved");
+        _writer.Focus("Document");
+    }
+
+    // --- Files (M1) --------------------------------------------------------------------------------------
+
+    [Fact]
+    public void A_Document_Is_Typed_Saved_Undone_And_Closed_With_The_Keyboard()
+    {
+        string file = Path.Combine(_writer.Folder, "typed.rtf");
+        _writer.Type("Typed on Windows.");
+        Assert.Equal("Typed on Windows.", _writer.Document.Text);
+        Assert.StartsWith("•", _writer.Title);
+
+        Save(file);
+        _writer.UntilTitle(title => title.StartsWith("typed.rtf", StringComparison.Ordinal), "The name of the file in the title");
+        Assert.Contains("Typed on Windows.", File.ReadAllText(file));
+
+        // Undone to what was saved, there is nothing to ask about.
+        _writer.Focus("Document");
+        _writer.Type("!");
+        _writer.UntilTitle(title => title.StartsWith('•'), "The mark of a change in the title");
+        _writer.Press("Ctrl+Z");
+        _writer.UntilTitle(title => !title.StartsWith('•'), "The title without the mark");
+        _writer.Press("Ctrl+Y", "Alt+F4");
+        output.WriteLine(_writer.Dialog("Unsaved changes").Describe());
+        _writer.Focus("Save");
+        _writer.Picture("unsaved-changes");
+        _writer.Press("Escape");
+        _writer.UntilGone("Unsaved changes");
+        _writer.Focus("Document");
+        _writer.Press("Ctrl+Z", "Alt+F4");
+        _writer.UntilEnded();
+    }
+
+    [Fact]
+    public void A_Save_That_Fails_Loses_Nothing_And_Can_Be_Done_Again()
+    {
+        string file = Path.Combine(_writer.Folder, "in-use.rtf");
+        _writer.Type("Mine");
+        using (new FileStream(file, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+        {
+            // On the way out, which is when it would be lost.
+            _writer.Press("Alt+F4");
+            _writer.Focus("Save");
+            _writer.Press("Enter");
+            _writer.Dialog("Save As");
+            _writer.Focus("File name");
+            _writer.Type(file);
+            _writer.Press("Enter");
+            WindowsWriter.Find(_writer.Dialog("Replace a file"), "Button", "Replace").Press();
+            _writer.UntilSaid("Save failed");
+        }
+
+        Assert.Equal("Mine", _writer.Document.Text);
+        Assert.StartsWith("•", _writer.Title);
+        _writer.Picture("save-failed");
+        _writer.Find("Button", "Try again").Press();
+        _writer.UntilTitle(title => title.StartsWith("in-use.rtf", StringComparison.Ordinal), "The name of the file in the title");
+        Assert.Contains("Mine", File.ReadAllText(file));
+    }
+
+    [Fact]
+    public void What_Has_Only_A_Name_Goes_To_The_Documents()
+    {
+        string name = "writer-check-" + Guid.NewGuid().ToString("N") + ".rtf";
+        string documents = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+        string file = Path.Combine(documents.Length > 0 ? documents : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), name);
+        try
+        {
+            _writer.Type("words");
+            Save(name);
+            WindowsWriter.Until(() => File.Exists(file), isThere => isThere, file);
+        }
+        finally
+        {
+            File.Delete(file);
+        }
+    }
+
+    [Fact]
+    public void Text_Goes_To_Other_Programs_And_Comes_From_Them()
+    {
+        _writer.Type("To the clipboard");
+        _writer.Press("Ctrl+A", "Ctrl+C");
+        WindowsWriter.Until(() => WindowsDesktop.Copied, text => text == "To the clipboard", "The text on the clipboard");
+
+        WindowsDesktop.Copied = "From elsewhere: äöü €\r\nA second line";
+        _writer.Press("Ctrl+V");
+        WindowsWriter.Until(() => _writer.Document.Text, text => text == "From elsewhere: äöü €\nA second line", "What was copied elsewhere");
+    }
+
+    // --- The window (M3, M4) -----------------------------------------------------------------------------
+
+    /// <summary>With real clicks: whoever clicks into the middle of the window hits the text that is around the caret.</summary>
+    [Theory]
+    [InlineData(100)]
+    [InlineData(200)]
+    [InlineData(400)]
+    public void The_Caret_Stays_In_View_When_The_Zoom_Changes(int percent)
+    {
+        WindowsInput.Place(_writer.Main, 651, 511);
+        string words = string.Join(" ", Enumerable.Range(100, 200));
+        _writer.Type(words);
+        _writer.Press("Ctrl+Home", "End");
+        int line = WindowsWriter.Until(() => _writer.Document.Caret, caret => caret is > 20 and < 200, "The caret at the end of the first line");
+
+        _writer.Choose("View", "Zoom: ", percent + "%");
+        _writer.Find("ComboBox", $"Zoom: {percent}%");
+        Assert.Equal(line, _writer.Document.Caret);
+        _writer.Picture("zoom-" + percent);
+
+        _writer.Click(_writer.Document);
+        int clicked = WindowsWriter.Until(() => _writer.Document.Caret, caret => caret != line, "The caret where the mouse was");
+        int below = clicked / line;
+        int across = clicked % line;
+        output.WriteLine($"{percent}%: a line has {line} characters, and the middle of the window is {below} lines below and {across} across.");
+        Assert.InRange(below, 0, percent == 100 ? 12 : 8);
+        if (percent > 100)
+            Assert.InRange(across, line / 3, line);
+
+        _writer.Press("Ctrl+0");
+        _writer.Find("ComboBox", "Zoom: 100%");
+    }
+
+    /// <summary>The sizes the roadmap names, with everything open that takes room.</summary>
+    [Theory]
+    [InlineData(1136, 819)]
+    [InlineData(651, 511)]
+    [InlineData(0, 0)]
+    public void Nothing_Lies_On_Anything_Else(int width, int height)
+    {
+        Size(width, height);
+        string name = width == 0 ? "maximized" : width + "x" + height;
+        _writer.Type("One two three");
+        _writer.Press("Ctrl+Shift+Left");
+        _writer.Picture("window-" + name);
+        AssertLaidOut(_writer.Window);
+
+        _writer.Press("Ctrl+Shift+F3", "Escape", "Ctrl+H");
+        _writer.Focus("Replace with");
+        _writer.Picture("everything-" + name);
+        AssertLaidOut(_writer.Window);
+        _writer.Press("Escape");
+
+        // The dialog whose buttons ran into each other at the smaller one.
+        _writer.Choose("File", "Page Layout");
+        WindowsControl layout = _writer.Dialog("Page Layout");
+        WindowsWriter.Find(layout, "Button", "Close");
+        _writer.Picture("page-layout-" + name);
+        AssertLaidOut(layout);
+    }
+
+    [Fact]
+    public void The_Workspace_Is_Found_As_It_Was_Left()
+    {
+        _writer.Press("Ctrl+Shift+F3");
+        WindowsControl splitter = WindowsWriter.Until(Splitter, found => found is not null, "The edge of the codes")!;
+        string before = splitter.Name;
+        Rectangle place = splitter.Place;
+        int middle = place.Left + (place.Width / 2);
+        _writer.Drag(new Point(middle, place.Top + (place.Height / 2)), new Point(middle, place.Top - 90));
+        string after = WindowsWriter.Until(() => Splitter()!.Name, name => name != before, "The edge somewhere else");
+        output.WriteLine($"'{before}' and then '{after}'.");
+        Assert.DoesNotContain("•", _writer.Title);
+
+        // A window that is small for a while changes nothing about it.
+        Size restored = WindowsInput.PlaceOf(_writer.Main).Size;
+        WindowsInput.Place(_writer.Main, 651, 511);
+        Thread.Sleep(300);
+        WindowsInput.Place(_writer.Main, restored.Width, restored.Height);
+        WindowsWriter.Until(() => Splitter()!.Name, name => name == after, "The edge where it was");
+
+        _writer.Press("Alt+F4");
+        _writer.UntilEnded();
+        _writer.Start();
+        WindowsWriter.Until(() => Splitter()?.Name, name => name == after, "The edge where it was left");
+
+        WindowsControl? Splitter() => _writer.Window.All.FirstOrDefault(control => control.Name.StartsWith("Resize panes", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void The_Sample_Asks_Before_It_Replaces_A_Draft()
+    {
+        _writer.Type("A draft");
+        _writer.Choose("Help", "Open sample document");
+        _writer.Dialog("Unsaved changes");
+        _writer.Focus("Save");
+        _writer.Press("Escape");
+        _writer.UntilGone("Unsaved changes");
+        Assert.Equal("A draft", _writer.Document.Text);
+
+        _writer.Press("Ctrl+Z");
+        while (_writer.Title.StartsWith('•'))
+            _writer.Press("Ctrl+Z");
+        _writer.Choose("Help", "Open sample document");
+        WindowsWriter.Until(() => _writer.Document.Text, text => text.Length > 300, "The sample");
+        _writer.Picture("sample");
+    }
+
+    // --- Find and replace (M5) -----------------------------------------------------------------------------
+
+    [Fact]
+    public void A_Word_Is_Found_On_Every_Page_And_Replaced()
+    {
+        string file = Path.Combine(_writer.Folder, "apples.rtf");
+        File.WriteAllText(file, Apples);
+        Open(file);
+        string text = WindowsWriter.Until(() => _writer.Document.Text, all => all.Contains("apple", StringComparison.Ordinal), "The text with the apples");
+        _writer.Find("Text", "Page 1 of 2");
+
+        _writer.Press("Ctrl+F");
+        _writer.Focus("Find");
+        _writer.Said();
+        _writer.Type("apple");
+        _writer.UntilSaid("1 of 4");
+        Assert.Equal("apple", _writer.Document.SelectedText);
+        _writer.Press("Enter", "Enter");
+        _writer.UntilSaid("3 of 4");
+        _writer.Find("Text", "Page 2 of 2");
+        _writer.Picture("find");
+        Assert.DoesNotContain("•", _writer.Title);
+
+        _writer.Press("Ctrl+H");
+        _writer.Focus("Replace with");
+        _writer.Type("pear");
+        _writer.Press("Enter");
+        WindowsWriter.Until(() => Count("pear"), count => count == 1, "One pear");
+        _writer.Find("Button", "Replace all").Press();
+        _writer.UntilSaid("Replaced 3");
+        Assert.Equal((0, 4), (Count("apple"), Count("pear")));
+
+        // One Undo takes the batch back, and one Redo does it again.
+        _writer.Press("Escape");
+        _writer.Focus("Document");
+        _writer.Press("Ctrl+Z");
+        WindowsWriter.Until(() => Count("pear"), count => count == 1, "One pear after one Undo");
+        _writer.Press("Ctrl+Y");
+        WindowsWriter.Until(() => Count("pear"), count => count == 4, "Four pears after one Redo");
         _writer.Press("Ctrl+S");
+        _writer.UntilTitle(title => !title.StartsWith('•'), "The title without the mark");
+        string saved = File.ReadAllText(file);
+        output.WriteLine(saved);
+        Assert.DoesNotContain("apple", saved);
+
+        int Count(string word) => _writer.Document.Text.Split(word).Length - 1;
+    }
+
+    // --- Formatting (M6) -----------------------------------------------------------------------------------
+
+    [Fact]
+    public void Font_And_Size_Are_Changed_With_The_Keyboard_In_A_Small_Window()
+    {
+        string file = Path.Combine(_writer.Folder, "fonts.rtf");
+        WindowsInput.Place(_writer.Main, 651, 511);
+        _writer.Type("One two three");
+        _writer.Press("Ctrl+Shift+Left");
+        Assert.Contains("1 of 3 words", _writer.Find("Group", "Status").Description);
+
+        _writer.Press("Ctrl+Shift+F");
+        _writer.Focus("Font");
+        _writer.Type("Georgia");
+        _writer.Press("Enter");
+        _writer.Focus("Document");
+        _writer.Press("Ctrl+Shift+P");
+        _writer.Focus("Font size");
+        _writer.Type("20");
+        _writer.Press("Enter");
+        _writer.Focus("Document");
+        _writer.Find("ComboBox", "Font: Georgia");
+        _writer.Find("ComboBox", "Font size: 20");
+        Assert.Equal("three", _writer.Document.SelectedText);
+        _writer.Picture("font-and-size");
+
+        // The dialog and the file say the same.
+        _writer.Choose("Format", "Font");
+        WindowsWriter.Find(_writer.Dialog("Font"), "Spinner", "Size in points: 20");
+        _writer.Press("Escape");
+        _writer.UntilGone("Font");
+        Save(file);
+        string saved = File.ReadAllText(file);
+        Assert.Contains("Georgia", saved);
+        Assert.Contains(@"\fs40", saved);
+
+        // Only some of it is that large.
+        _writer.Press("Ctrl+A");
+        WindowsControl size = WindowsWriter.Until(() => _writer.Window.All.FirstOrDefault(control => control.Kind == "ComboBox" && control.Name.StartsWith("Font size", StringComparison.Ordinal)),
+            control => control is not null && control.Name != "Font size: 20", "Another size for all of it")!;
+        output.WriteLine($"All of it: '{size.Name}'.");
+    }
+
+    // --- The desktop around it -----------------------------------------------------------------------------
+
+    /// <summary>At another scale of the display, set while the Writer runs and set before it starts.</summary>
+    [Theory]
+    [InlineData(150)]
+    [InlineData(200)]
+    public void Everything_Is_In_Its_Place_When_Windows_Makes_It_Larger(int percent)
+    {
+        Assert.SkipUnless(Environment.GetEnvironmentVariable("CI") is "true", "Changes the display, which is left to the machines of the continuous integration.");
+        using IDisposable pixels = WindowsDesktop.Largest(output.WriteLine);
+        using IDisposable? scale = WindowsDesktop.Scale(percent, output.WriteLine);
+        Assert.SkipWhen(scale is null, $"The screen is too small for {percent}%.");
+        uint dots = (uint)(96 * percent / 100);
+
+        WindowsWriter.Until(() => WindowsInput.DotsOf(_writer.Main), dpi => dpi == dots, $"A window at {dots} dots per inch");
+        Check("while-running");
+        _writer.Restart();
+        Assert.Equal(dots, WindowsInput.DotsOf(_writer.Main));
+        Check("from-the-start");
+
+        void Check(string when)
+        {
+            string name = percent.ToString(CultureInfo.InvariantCulture) + "-" + when;
+            _writer.Focus("Document");
+            _writer.Type("One two three four");
+            _writer.Press("Ctrl+Shift+Left");
+            _writer.Picture("scale-" + name);
+            AssertLaidOut(_writer.Window);
+
+            // The mouse hits what it points at.
+            _writer.Click(_writer.Find("Button", "Bold"));
+            WindowsWriter.Until(() => _writer.Find("Button", "Bold").IsOn, isOn => isOn == true, "'Bold' after a click on it");
+            _writer.Choose("Format", "Font");
+            WindowsControl font = _writer.Dialog("Font");
+            _writer.Picture("scale-" + name + "-font");
+            AssertLaidOut(font);
+            _writer.Click(WindowsWriter.Find(font, "Button", "Cancel"));
+            _writer.UntilGone("Font");
+        }
+    }
+
+    [Fact]
+    public void A_Theme_With_High_Contrast_Takes_Nothing_Away()
+    {
+        Assert.SkipUnless(Environment.GetEnvironmentVariable("CI") is "true", "Changes the colors of the desktop, which is left to the machines of the continuous integration.");
+        using IDisposable theme = WindowsDesktop.HighContrast();
+        _writer.Restart();
+        _writer.Type("One two three");
+        _writer.Press("Ctrl+Shift+Left");
+        WindowsWriter.Until(() => _writer.Document.SelectedText, text => text == "three", "'three' selected");
+        _writer.Picture("high-contrast");
+        _writer.Choose("Format", "Font");
+        _writer.Dialog("Font");
+        _writer.Picture("high-contrast-font");
+        AssertLaidOut(_writer.Window);
+    }
+
+    // --- Helpers -----------------------------------------------------------------------------------------------
+
+    private void Save(string file)
+    {
+        _writer.Press("Ctrl+S");
+        _writer.Dialog("Save As");
         _writer.Focus("File name");
         _writer.Type(file);
         _writer.Press("Enter");
         _writer.UntilGone("Save As");
-        _writer.Press("Ctrl+N");
-        WindowsWriter.Until(() => _writer.Read(_writer.Document), text => text.Length == 0, "An empty document");
+    }
+
+    private void Open(string file)
+    {
         _writer.Press("Ctrl+O");
         _writer.Dialog("Open");
         _writer.Focus("File name");
         _writer.Type(file);
         _writer.Press("Enter");
         _writer.UntilGone("Open");
-        WindowsWriter.Until(() => _writer.Read(_writer.Document), text => text == "Plain and bold", "The text that was saved");
-        _writer.Focus("Document");
     }
 
-    private static Func<string[]> Gather(WindowsWriter _writer)
+    private void Size(int width, int height)
     {
-        var all = new List<string>();
-        return () =>
+        if (width == 0)
+            WindowsInput.Maximize(_writer.Main);
+        else
+            WindowsInput.Place(_writer.Main, width, height);
+        Thread.Sleep(300);
+    }
+
+    /// <summary>Everything is inside the window, and nothing beside something else reaches into it.</summary>
+    private static void AssertLaidOut(WindowsControl window)
+    {
+        Rectangle whole = window.Place;
+        var wrong = new List<string>();
+        Check(window);
+        Assert.Empty(wrong);
+
+        void Check(WindowsControl parent)
         {
-            all.AddRange(_writer.Visited());
-            return [.. all];
-        };
+            (WindowsControl Control, Rectangle Place)[] children = [.. parent.Children
+                .Select(child => (Control: child, child.Place)).Where(child => child.Place is { Width: > 0, Height: > 0 })];
+            foreach ((WindowsControl control, Rectangle place) in children)
+            {
+                if (!Rectangle.Inflate(whole, 1, 1).Contains(place))
+                    wrong.Add($"{control} at {place} reaches out of {whole}");
+                foreach ((WindowsControl other, Rectangle beside) in children.TakeWhile(one => one.Control != control))
+                {
+                    Rectangle both = Rectangle.Intersect(place, beside);
+                    if (both is { Width: > 1, Height: > 1 })
+                        wrong.Add($"{control} at {place} lies on {other} at {beside}");
+                }
+
+                Check(control);
+            }
+        }
     }
 }

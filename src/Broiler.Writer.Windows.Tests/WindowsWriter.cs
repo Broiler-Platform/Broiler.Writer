@@ -1,9 +1,11 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Drawing;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text;
-using System.Windows.Automation;
-using System.Windows.Automation.Text;
+using global::Windows.Win32.Foundation;
+using global::Windows.Win32.UI.Accessibility;
 
 namespace Broiler.Writer.Windows.Tests;
 
@@ -19,13 +21,12 @@ internal sealed class WindowsWriter : IDisposable
 {
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(15);
 
-    private readonly Process _process;
     private readonly string _settings;
     private readonly byte[]? _ownSettings;
-    private readonly ConcurrentQueue<string> _focused = new();
-    private readonly AutomationFocusChangedEventHandler _focusChanged;
+    private readonly Listener _listener = new();
+    private Process _process;
 
-    private WindowsWriter()
+    public WindowsWriter()
     {
         // Somebody's own settings are put back when the check is over.
         _settings = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Broiler", "writer.settings.json");
@@ -33,16 +34,8 @@ internal sealed class WindowsWriter : IDisposable
         ForgetSettings();
 
         Folder = Directory.CreateTempSubdirectory("writer-check-").FullName;
-        _process = Process.Start(new ProcessStartInfo(Executable) { UseShellExecute = false, WorkingDirectory = Folder })
-            ?? throw new InvalidOperationException("The Writer did not start.");
-        Main = Until(() => WindowsInput.WindowsOf(_process.Id).FirstOrDefault(window => window.Title.Contains("Broiler Writer", StringComparison.Ordinal)).Handle,
-            handle => handle != IntPtr.Zero, "The window of the Writer");
-        Window = AutomationElement.FromHandle(Main);
-
-        _focusChanged = (sender, _) => Note(sender as AutomationElement);
-        Automation.AddAutomationFocusChangedEventHandler(_focusChanged);
-        WindowsInput.Place(Main, 0, 0, 1000, 720);
-        Front();
+        WindowsControl.Automation.AddFocusChangedEventHandler(null!, _listener);
+        Start();
     }
 
     /// <summary>The Writer that was built with these checks, or another one, such as the published, that is named for them.</summary>
@@ -50,69 +43,109 @@ internal sealed class WindowsWriter : IDisposable
         Environment.GetEnvironmentVariable("BROILER_WRITER_EXE") is { Length: > 0 } other ? other
             : Path.GetFullPath(typeof(WindowsWriter).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>().Single(one => one.Key == "Writer").Value!);
 
-    public IntPtr Main { get; }
+    public HWND Main { get; private set; }
 
-    public AutomationElement Window { get; }
+    public WindowsControl Window { get; private set; } = null!;
 
     /// <summary>A folder for what is saved. It goes when the check is over.</summary>
     public string Folder { get; }
 
     public string Title => WindowsInput.TitleOf(Main);
 
-    public bool IsRunning => !_process.HasExited;
+    public WindowsControl Document => Find("Edit", "Document");
 
-    public AutomationElement Document => Find(Window, "Document", ControlType.Edit, ControlType.Document);
+    public IReadOnlyList<string> Titles => [.. WindowsInput.WindowsOf(_process.Id).Select(window => window.Title)];
 
-    public static WindowsWriter Start() => new();
+    /// <summary>Starts the Writer, which finds the settings that one before it has left.</summary>
+    [System.Diagnostics.CodeAnalysis.MemberNotNull(nameof(_process))]
+    public void Start(params string[] arguments)
+    {
+        _process = Process.Start(new ProcessStartInfo(Executable, arguments) { UseShellExecute = false, WorkingDirectory = Folder })
+            ?? throw new InvalidOperationException("The Writer did not start.");
+        _listener.Process = _process.Id;
+        Main = Until(() => WindowsInput.WindowsOf(_process.Id).FirstOrDefault(window => window.Title.Contains("Broiler Writer", StringComparison.Ordinal)).Handle,
+            handle => !handle.IsNull, "The window of the Writer");
+        Window = WindowsControl.Of(Main);
+        WindowsControl.Automation.AddNotificationEventHandler(WindowsControl.Automation.ElementFromHandle(Main), TreeScope.TreeScope_Subtree, null!, _listener);
+        Until(() =>
+        {
+            if (WindowsInput.Foreground().Process != _process.Id)
+                WindowsInput.BringToFront(Main);
+            return WindowsInput.Foreground();
+        }, front => front.Process == _process.Id, "The Writer in front of everything else");
+    }
+
+    /// <summary>Ends the Writer without asking it, and starts it again.</summary>
+    public void Restart()
+    {
+        End();
+        Start();
+    }
 
     // --- What is there ---------------------------------------------------------------
 
-    /// <summary>The control of that name and of one of these kinds, which may take a moment to come.</summary>
-    public AutomationElement Find(AutomationElement within, string name, params ControlType[] kinds) =>
-        Until(() => within.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.NameProperty, name)).Cast<AutomationElement>()
-            .FirstOrDefault(element => kinds.Contains(element.Current.ControlType)),
-            element => element is not null, () => $"{string.Join(" or ", kinds.Select(Kind))} '{name}' in\n{Describe(within)}\n")!;
+    /// <summary>The control of a kind and a name, which may take a moment to come.</summary>
+    public WindowsControl Find(string kind, string name) => Find(Window, kind, name);
+
+    public static WindowsControl Find(WindowsControl within, string kind, string name) =>
+        Until(() => within.Named(name).FirstOrDefault(control => control.Kind == kind), control => control is not null,
+            () => $"{kind} '{name}' in\n{within.Describe()}\n")!;
 
     /// <summary>The window of a dialog, by its title.</summary>
-    public AutomationElement Dialog(string title) =>
-        AutomationElement.FromHandle(Until(() => WindowsInput.WindowsOf(_process.Id).FirstOrDefault(window => window.Title == title).Handle,
-            handle => handle != IntPtr.Zero, () => $"A window called '{title}' beside {string.Join(", ", Titles)}"));
-
-    public IReadOnlyList<string> Titles => [.. WindowsInput.WindowsOf(_process.Id).Select(window => window.Title)];
+    public WindowsControl Dialog(string title) =>
+        WindowsControl.Of(Until(() => WindowsInput.WindowsOf(_process.Id).FirstOrDefault(window => window.Title == title).Handle,
+            handle => !handle.IsNull, () => $"A window called '{title}' beside {string.Join(", ", Titles)}"));
 
     public void UntilGone(string title) => Until(() => !Titles.Contains(title), isGone => isGone, "That '" + title + "' goes");
 
     public void UntilEnded() => Until(() => _process.HasExited, hasEnded => hasEnded, "That the Writer ends");
 
-    /// <summary>What has the keyboard, as a screen reader asks for it.</summary>
-    public AutomationElement Focus(string name)
+    public void UntilTitle(Func<string, bool> isRight, string what) => Until(() => Title, isRight, what);
+
+    /// <summary>What has the keyboard, once it is what it has to be.</summary>
+    public WindowsControl Focus(string name)
     {
-        AutomationElement? last = null;
-        return Until(() => last = AutomationElement.FocusedElement, element => Name(element) == name, () => $"The keyboard at '{name}' and not at '{Name(last)}'")!;
+        string last = string.Empty;
+        return Until(() => WindowsControl.Focused, control => (last = control.Name) == name, () => $"The keyboard at '{name}' and not at '{last}'");
     }
 
-    /// <summary>The names of what the keyboard went to since the last time this was asked, as they were announced.</summary>
-    public string[] Visited()
+    /// <summary>What the keyboard went to since this was asked last, as Windows told everybody who listens.</summary>
+    public string[] Visited() => Take(_listener.Visited);
+
+    /// <summary>What was announced since this was asked last.</summary>
+    public string[] Said() => Take(_listener.Said);
+
+    public void UntilSaid(string text)
     {
-        var names = new List<string>();
-        while (_focused.TryDequeue(out string? name))
+        var all = new List<string>();
+        Until(() =>
         {
-            if (names.LastOrDefault() != name)
-                names.Add(name);
-        }
-
-        return [.. names];
+            all.AddRange(Said());
+            return string.Join(" | ", all);
+        }, said => said.Contains(text, StringComparison.Ordinal), $"Hearing '{text}'");
     }
 
-    public string Read(AutomationElement text) => Text(text).DocumentRange.GetText(-1).Replace("\r\n", "\n").Replace('\r', '\n').TrimEnd('\n');
+    /// <summary>
+    /// Keeps a picture of the window for somebody to look at, where BROILER_WRITER_PICTURES names a folder for
+    /// them. It is taken from the screen, and so it shows what there is to see.
+    /// </summary>
+    public void Picture(string name)
+    {
+        if (Environment.GetEnvironmentVariable("BROILER_WRITER_PICTURES") is not { Length: > 0 } folder)
+            return;
 
-    public string Selected(AutomationElement text) => string.Concat(Text(text).GetSelection().Select(range => range.GetText(-1)));
-
-    public static TextPattern Text(AutomationElement element) => (TextPattern)element.GetCurrentPattern(TextPattern.Pattern);
-
-    public static void Invoke(AutomationElement button) => ((InvokePattern)button.GetCurrentPattern(InvokePattern.Pattern)).Invoke();
-
-    public static ToggleState State(AutomationElement button) => ((TogglePattern)button.GetCurrentPattern(TogglePattern.Pattern)).Current.ToggleState;
+        // What was done last is drawn by then, and the caret as well.
+        Thread.Sleep(300);
+        Rectangle place = WindowsInput.PlaceOf(WindowsInput.Foreground().Window);
+        foreach ((HWND window, _) in WindowsInput.WindowsOf(_process.Id))
+            place = Rectangle.Union(place, WindowsInput.PlaceOf(window));
+        place.Intersect(WindowsDesktop.Screen);
+        using var picture = new Bitmap(place.Width, place.Height);
+        using (Graphics graphics = Graphics.FromImage(picture))
+            graphics.CopyFromScreen(place.Location, Point.Empty, place.Size);
+        Directory.CreateDirectory(folder);
+        picture.Save(Path.Combine(folder, name + ".png"), System.Drawing.Imaging.ImageFormat.Png);
+    }
 
     // --- What is done ----------------------------------------------------------------
 
@@ -133,12 +166,68 @@ internal sealed class WindowsWriter : IDisposable
         Thread.Sleep(60);
     }
 
-    /// <summary>Presses the middle of a control with the mouse.</summary>
-    public void Click(AutomationElement element)
+    /// <summary>Chooses an entry of a menu with the keys alone.</summary>
+    public void Choose(string menu, params string[] entries)
     {
-        System.Windows.Rect place = element.Current.BoundingRectangle;
+        Reach(menu, entries);
+        Press("Enter");
+    }
+
+    /// <summary>
+    /// Goes to an entry of a menu, or of one that opens from it, by what is said on the way and nothing else. An
+    /// entry is known by how it begins.
+    /// </summary>
+    public WindowsControl Reach(string menu, params string[] entries)
+    {
+        // The codes come before the menu where they are open.
+        Until(() =>
+        {
+            if (WindowsControl.Focused.Name != "Menu bar")
+                Press("F6");
+            return WindowsControl.Focused.Name;
+        }, name => name == "Menu bar", "The menu bar after F6");
+        int place = Find("Menu", "Menu bar").Children.Select(title => title.Name).ToList().IndexOf(menu);
+        Step("Down");
+        for (int index = 0; index < place; index++)
+            Step("Right");
+        foreach (string entry in entries)
+        {
+            if (entry != entries[0])
+                Step("Right");
+            var passed = new List<string> { WindowsControl.Focused.Name };
+            while (!passed[^1].StartsWith(entry, StringComparison.Ordinal))
+            {
+                passed.Add(Step("Down"));
+                if (passed.Count > 40)
+                    throw new InvalidOperationException($"There is no '{entry}' among {string.Join("; ", passed.Distinct())}.");
+            }
+        }
+
+        return WindowsControl.Focused;
+    }
+
+    /// <summary>Presses a key and waits until the keyboard is somewhere else.</summary>
+    public string Step(string key)
+    {
+        string before = WindowsControl.Focused.Name;
+        Press(key);
+        return Until(() => WindowsControl.Focused.Name, name => name != before, $"That {key} leads away from '{before}'");
+    }
+
+    /// <summary>Presses the middle of a control with the mouse.</summary>
+    public void Click(WindowsControl control)
+    {
+        Rectangle place = control.Place;
         Guard();
         WindowsInput.Click(place.Left + (place.Width / 2), place.Top + (place.Height / 2));
+        Thread.Sleep(60);
+    }
+
+    /// <summary>Draws something from one place to another with the mouse.</summary>
+    public void Drag(Point from, Point to)
+    {
+        Guard();
+        WindowsInput.Drag(from, to);
         Thread.Sleep(60);
     }
 
@@ -156,8 +245,9 @@ internal sealed class WindowsWriter : IDisposable
             {
                 if (isRight(last = read()))
                     return last;
+                error = null;
             }
-            catch (Exception exception) when (exception is ElementNotAvailableException or InvalidOperationException or System.Runtime.InteropServices.COMException)
+            catch (COMException exception)
             {
                 // It went while it was read, as a window does that closes.
                 error = exception;
@@ -171,52 +261,29 @@ internal sealed class WindowsWriter : IDisposable
     }
 
     /// <summary>Everything there is to see of the Writer from here, for a check that did not pass.</summary>
-    public string DescribeAll()
+    public string Describe()
     {
         var text = new StringBuilder();
-        text.AppendLine($"{Executable} on {Environment.OSVersion}, {(IsRunning ? "running" : "ended with " + _process.ExitCode)}");
-        text.AppendLine($"In front: '{WindowsInput.TitleOf(WindowsInput.Foreground().Window)}'. The keyboard: '{Name(AutomationElement.FocusedElement)}'. It was at: {string.Join(", ", Visited())}");
-        foreach ((IntPtr handle, string title) in IsRunning ? WindowsInput.WindowsOf(_process.Id) : [])
-            text.AppendLine("== " + title).AppendLine(Describe(AutomationElement.FromHandle(handle)));
+        text.AppendLine($"{Executable} on {Environment.OSVersion}, {(_process.HasExited ? "ended with " + _process.ExitCode : "running")}");
+        text.AppendLine($"In front: '{WindowsInput.TitleOf(WindowsInput.Foreground().Window)}'. The keyboard was at: {string.Join(", ", Visited())}. Said: {string.Join(" | ", Said())}");
+        foreach ((HWND handle, string title) in _process.HasExited ? [] : WindowsInput.WindowsOf(_process.Id))
+            text.AppendLine($"== {title} at {WindowsInput.PlaceOf(handle)}").AppendLine(WindowsControl.Of(handle).Describe());
         return text.ToString();
     }
-
-    /// <summary>A part of the window as a client reads it, a line for each element.</summary>
-    public static string Describe(AutomationElement root)
-    {
-        var text = new StringBuilder();
-        Add(root, 0);
-        return text.ToString();
-
-        void Add(AutomationElement element, int depth)
-        {
-            try
-            {
-                AutomationElement.AutomationElementInformation now = element.Current;
-                text.Append(' ', depth * 2).Append(Kind(now.ControlType)).Append(" '").Append(now.Name).Append('\'');
-                if (now.HelpText.Length > 0)
-                    text.Append(" (").Append(now.HelpText).Append(')');
-                if (!now.IsEnabled)
-                    text.Append(" disabled");
-                if (now.HasKeyboardFocus)
-                    text.Append(" HAS THE KEYBOARD");
-                string patterns = string.Join(" ", element.GetSupportedPatterns().Select(pattern => pattern.ProgrammaticName.Replace("PatternIdentifiers.Pattern", "")));
-                text.Append(patterns.Length == 0 ? "" : " [" + patterns + "]").AppendLine();
-                for (AutomationElement? child = TreeWalker.ControlViewWalker.GetFirstChild(element); child is not null; child = TreeWalker.ControlViewWalker.GetNextSibling(child))
-                    Add(child, depth + 1);
-            }
-            catch (ElementNotAvailableException)
-            {
-                text.Append(' ', depth * 2).AppendLine("(gone)");
-            }
-        }
-    }
-
-    public static string Kind(ControlType kind) => kind.ProgrammaticName.Replace("ControlType.", "");
 
     public void Dispose()
     {
-        Automation.RemoveAutomationFocusChangedEventHandler(_focusChanged);
+        WindowsControl.Automation.RemoveAllEventHandlers();
+        End();
+        if (_ownSettings is not null)
+            File.WriteAllBytes(_settings, _ownSettings);
+        else
+            ForgetSettings();
+        Directory.Delete(Folder, recursive: true);
+    }
+
+    private void End()
+    {
         if (!_process.HasExited)
         {
             _process.Kill();
@@ -224,11 +291,6 @@ internal sealed class WindowsWriter : IDisposable
         }
 
         _process.Dispose();
-        if (_ownSettings is not null)
-            File.WriteAllBytes(_settings, _ownSettings);
-        else
-            ForgetSettings();
-        Directory.Delete(Folder, recursive: true);
     }
 
     private void ForgetSettings()
@@ -237,42 +299,50 @@ internal sealed class WindowsWriter : IDisposable
             File.Delete(_settings);
     }
 
-    private void Front() => Until(() =>
-    {
-        if (WindowsInput.Foreground().Process != _process.Id)
-            WindowsInput.BringToFront(Main);
-        return WindowsInput.Foreground();
-    }, front => front.Process == _process.Id, "The Writer in front of everything else");
-
     /// <summary>Keeps the keys of a check out of the windows of other programs.</summary>
     private void Guard()
     {
-        (IntPtr window, int process) = WindowsInput.Foreground();
+        (HWND window, int process) = WindowsInput.Foreground();
         if (process != _process.Id)
             throw new InvalidOperationException($"'{WindowsInput.TitleOf(window)}' of another program is in front, so no key is pressed.");
     }
 
-    private void Note(AutomationElement? element)
+    private static string[] Take(ConcurrentQueue<string> queue)
     {
-        try
+        var all = new List<string>();
+        while (queue.TryDequeue(out string? one))
         {
-            if (element is not null && element.Current.ProcessId == _process.Id)
-                _focused.Enqueue(element.Current.Name);
+            if (all.LastOrDefault() != one)
+                all.Add(one);
         }
-        catch (ElementNotAvailableException)
-        {
-        }
+
+        return [.. all];
     }
 
-    private static string? Name(AutomationElement? element)
+    /// <summary>Hears what Windows tells a screen reader without being asked.</summary>
+    private sealed class Listener : IUIAutomationFocusChangedEventHandler, IUIAutomationNotificationEventHandler
     {
-        try
+        public int Process { get; set; }
+
+        public ConcurrentQueue<string> Visited { get; } = new();
+
+        public ConcurrentQueue<string> Said { get; } = new();
+
+        public void HandleFocusChangedEvent(IUIAutomationElement sender)
         {
-            return element?.Current.Name;
+            try
+            {
+                var control = new WindowsControl(sender);
+                if (control.Process == Process)
+                    Visited.Enqueue(control.Name);
+            }
+            catch (COMException)
+            {
+                // It is gone again.
+            }
         }
-        catch (ElementNotAvailableException)
-        {
-            return null;
-        }
+
+        public void HandleNotificationEvent(IUIAutomationElement sender, NotificationKind notificationKind, NotificationProcessing notificationProcessing, BSTR displayString, BSTR activityId) =>
+            Said.Enqueue(displayString.ToString() ?? string.Empty);
     }
 }

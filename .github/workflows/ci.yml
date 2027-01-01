@@ -68,7 +68,21 @@ jobs:
 
       - name: Test
         if: matrix.test
+        env:
+          BROILER_WRITER_PICTURES: ${{ runner.temp }}/pictures
         run: dotnet test ${{ matrix.solution }} -c Release --no-build
+
+      # What the Writer looked like on Windows while it was checked, for somebody to look at.
+      - name: Keep the pictures
+        if: always() && matrix.name == 'Windows head from outside'
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-pictures
+          path: ${{ runner.temp }}/pictures
+
+      - name: Print the pictures
+        if: always() && matrix.name == 'Windows head from outside'
+        run: for f in "$RUNNER_TEMP"/pictures/*.png; do echo "PICTURE $(basename "$f")"; base64 -w 3000 "$f"; echo "PICTURE END"; done
 
   android:
     name: Android head

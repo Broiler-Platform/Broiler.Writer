@@ -10,9 +10,10 @@
     <OutputType>Exe</OutputType>
     <IsTestingPlatformApplication>false</IsTestingPlatformApplication>
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
-
-    <!-- For its UI Automation client and nothing else. -->
-    <UseWPF>true</UseWPF>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!-- That a call needs Windows 10. The target says Windows 7, as it does for the Writer, which
+         runs on nothing older than 10 either. -->
+    <NoWarn>$(NoWarn);CA1416</NoWarn>
 
     <!-- What the client read is worth seeing when the checks pass, too. -->
     <VSTestLogger>console%3Bverbosity=detailed</VSTestLogger>
@@ -22,6 +23,15 @@
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
     <PackageReference Include="xunit.v3" />
     <PackageReference Include="xunit.runner.visualstudio" PrivateAssets="all" />
+    <!-- Makes the interfaces named in NativeMethods.txt from Microsoft's description of Windows. UI
+         Automation is the one that Narrator and NVDA use; the client that comes with WPF is older
+         and knows neither descriptions nor announcements. -->
+    <PackageReference Include="Microsoft.Windows.CsWin32" PrivateAssets="all" />
+  </ItemGroup>
+
+  <!-- For its pictures. -->
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.WindowsDesktop.App.WindowsForms" />
   </ItemGroup>
 
   <!--
@@ -35,8 +45,6 @@
 
   <ItemGroup>
     <Using Include="Xunit" />
-    <!-- WPF takes it out of the usual ones, for a Path of its own. -->
-    <Using Include="System.IO" />
   </ItemGroup>
 
 </Project>
