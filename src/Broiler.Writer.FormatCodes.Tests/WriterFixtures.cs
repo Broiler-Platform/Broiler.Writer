@@ -91,6 +91,9 @@ internal static class WriterFixtures
         /// <summary>Clears the way for a save that <see cref="BlockedFile"/> refused.</summary>
         public void Unblock() => System.IO.File.Delete(File("not-a-folder"));
 
+        /// <summary>The same path as <see cref="BlockedFile"/>, without putting the obstacle back.</summary>
+        public string BlockedFileAfterUnblocking(string name) => System.IO.Path.Combine(File("not-a-folder"), name);
+
         public void Dispose() => Directory.Delete(Path, recursive: true);
     }
 

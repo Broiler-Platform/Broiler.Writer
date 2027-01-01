@@ -47,7 +47,45 @@ internal static class WriterNotes
         CreateDialog("Review import of " + fileName,
             "The import omits some document content.\n\n" + Describe(diagnostics), reviewSave: false, reviewImport: true);
 
-    private static StandardDialog CreateDialog(string title, string description, bool reviewSave, bool reviewImport = false)
+    /// <summary>
+    /// All of a problem's text, which the bar under the toolbar has one line for, with the same
+    /// things to do about it. What was chosen runs once the dialog is out of the way, because it
+    /// may open one of its own.
+    /// </summary>
+    internal static StandardDialog CreateProblemDialog(WriterProblem problem)
+    {
+        Action? chosen = null;
+        StandardDialog dialog = CreateDialog("What went wrong", problem.Describe(), opened =>
+        {
+            var buttons = new List<StandardButton>();
+            if (problem.Retry is { } retry)
+                buttons.Add(CreateButton("Try again", () => Choose(retry)));
+            if (problem.ChooseAnother is { } another)
+                buttons.Add(CreateButton(problem.ChooseAnotherLabel, () => Choose(another)));
+            buttons.Add(CreateButton("Close", () => opened.Accept()));
+            return [.. buttons];
+
+            void Choose(Action action)
+            {
+                chosen = action;
+                opened.Accept();
+            }
+        });
+        dialog.ResultCompleted += (_, _) => chosen?.Invoke();
+        return dialog;
+    }
+
+    private static StandardDialog CreateDialog(string title, string description, bool reviewSave, bool reviewImport = false) =>
+        CreateDialog(title, description, dialog => reviewSave
+            ? [CreateButton("Save anyway", () => dialog.Accept()),
+               CreateButton("Save as...", () => dialog.Reject()),
+               CreateButton("Cancel", () => dialog.Cancel())]
+            : reviewImport
+                ? [CreateButton("Open anyway", () => dialog.Accept()),
+                   CreateButton("Cancel", () => dialog.Cancel())]
+                : [CreateButton("Close", () => dialog.Accept())]);
+
+    private static StandardDialog CreateDialog(string title, string description, Func<StandardDialog, StandardButton[]> createButtons)
     {
         var dialog = new StandardDialog
         {
@@ -65,23 +103,7 @@ internal static class WriterNotes
             Font = new BFontStyle("Segoe UI", 13),
         };
         text.SetPlainText(description);
-        if (reviewSave)
-        {
-            dialog.AddChild(new NotesContent(text,
-                [CreateButton("Save anyway", () => dialog.Accept()),
-                 CreateButton("Save as...", () => dialog.Reject()),
-                 CreateButton("Cancel", () => dialog.Cancel())]));
-        }
-        else if (reviewImport)
-        {
-            dialog.AddChild(new NotesContent(text,
-                [CreateButton("Open anyway", () => dialog.Accept()),
-                 CreateButton("Cancel", () => dialog.Cancel())]));
-        }
-        else
-        {
-            dialog.AddChild(new NotesContent(text, [CreateButton("Close", () => dialog.Accept())]));
-        }
+        dialog.AddChild(new NotesContent(text, createButtons(dialog)));
         return dialog;
     }
 
@@ -131,6 +153,7 @@ internal static class WriterNotes
 
         private readonly StandardRichEdit _text;
         private readonly StandardButton[] _buttons;
+        private double _buttonWidth = ButtonWidth;
 
         public NotesContent(StandardRichEdit text, StandardButton[] buttons)
         {
@@ -144,8 +167,9 @@ internal static class WriterNotes
         protected override BSize MeasureCore(BSize availableSize)
         {
             _text.Measure(new BSize(availableSize.Width, Math.Max(0, availableSize.Height - ButtonHeight - Gap)));
+            _buttonWidth = ButtonWidth;
             foreach (StandardButton button in _buttons)
-                button.Measure(new BSize(ButtonWidth, ButtonHeight));
+                _buttonWidth = Math.Max(_buttonWidth, button.Measure(new BSize(double.PositiveInfinity, ButtonHeight)).Width);
             return availableSize;
         }
 
@@ -154,7 +178,7 @@ internal static class WriterNotes
             double textHeight = Math.Max(0, finalRect.Height - ButtonHeight - Gap);
             _text.Arrange(new BRect(finalRect.Left, finalRect.Top, finalRect.Width, textHeight));
             double gap = Math.Min(Gap, finalRect.Width / _buttons.Length);
-            double width = Math.Min(ButtonWidth, (finalRect.Width - gap * (_buttons.Length - 1)) / _buttons.Length);
+            double width = Math.Min(_buttonWidth, (finalRect.Width - gap * (_buttons.Length - 1)) / _buttons.Length);
             double left = finalRect.Right - width * _buttons.Length - gap * (_buttons.Length - 1);
             foreach (StandardButton button in _buttons)
             {

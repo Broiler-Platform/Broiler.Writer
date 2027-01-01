@@ -127,6 +127,14 @@ public static class WriterIcons
         pen.Triangle(tip - 2.2, 9.8, tip + 2.2, 9.8, tip, 13.6);
     }
 
+    /// <summary>The cross that takes something away: a message, a pane.</summary>
+    public static void Close(BRenderList list, BRect box, BColor color)
+    {
+        var pen = new Pen(list, box, color);
+        pen.Line(3, 3, 13, 13, Stroke);
+        pen.Line(13, 3, 3, 13, Stroke);
+    }
+
     public static void ClearFormatting(BRenderList list, BRect box, BColor color)
     {
         var pen = new Pen(list, box, color);

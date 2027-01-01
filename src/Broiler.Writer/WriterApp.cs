@@ -153,13 +153,19 @@ internal sealed class WriterApp : IDisposable
     private string _lastAction = "Ready";
 
     /// <summary>
-    /// The last thing that went wrong, or null. Kept apart from <see cref="_lastAction"/> because
-    /// the status line shows one and not the other: "Bold" is not worth a permanent place on it,
-    /// and "Could not open report.docx" is. Deciding that by looking for words like "failed" in
-    /// the action text was the first attempt, and it missed "Could not" - which is exactly the
-    /// kind of thing sniffing prose gets wrong.
+    /// Shows the last thing that went wrong, until it is put right or dismissed. Kept apart from
+    /// <see cref="_lastAction"/> because one is worth showing and the other is not: "Bold" is not
+    /// worth a place on screen, and "Could not open report.docx" is. Deciding that by looking for
+    /// words like "failed" in the action text was the first attempt, and it missed "Could not" -
+    /// which is exactly the kind of thing sniffing prose gets wrong.
     /// </summary>
-    private string? _problem;
+    private readonly WriterProblemBar _problemBar;
+
+    /// <summary>
+    /// What the last save, print or open came to, shown on the status line for as long as it is
+    /// true: the next edit makes "Saved report.docx" yesterday's news.
+    /// </summary>
+    private string? _confirmation;
     private IReadOnlyList<DocumentDiagnostic> _lastReadDiagnostics = Array.Empty<DocumentDiagnostic>();
     private (string Name, IReadOnlyList<DocumentDiagnostic> Notes)? _lastSaveNotes;
 
@@ -346,9 +352,11 @@ internal sealed class WriterApp : IDisposable
             BorderColor = WriterPalette.EditorBorder,
         };
         _tooltips = new StandardTooltipController(_tooltip);
+        _problemBar = new WriterProblemBar(compactMode, ShowProblemDetails, () => ShowProblem(null), FocusEditor);
         _content = new WriterContent(
             _menu,
             _toolbar,
+            _problemBar,
             _pageEditor,
             _formatCodesSplitter,
             _paneHeader,
@@ -378,6 +386,7 @@ internal sealed class WriterApp : IDisposable
         _editor.SelectionChanged += (_, _) => RefreshUi();
         _editor.DocumentChanged += (_, _) =>
         {
+            _confirmation = null;
             RefreshModifiedMark();
             RefreshUi();
         };
@@ -436,8 +445,11 @@ internal sealed class WriterApp : IDisposable
     /// <summary>The most recent status-bar line, which is where a refused open is reported.</summary>
     internal string LastAction => _lastAction;
 
-    /// <summary>The last thing that went wrong, or null.</summary>
-    internal string? Problem => _problem;
+    /// <summary>What went wrong and is still shown, or null.</summary>
+    internal string? Problem => _problemBar.Problem?.Text;
+
+    /// <summary>Where it is shown, so a test can press what the user would.</summary>
+    internal WriterProblemBar ProblemBar => _problemBar;
 
     /// <summary>The size the document is being read at, which nothing but the view depends on.</summary>
     internal double Zoom => _zoom;
@@ -565,7 +577,7 @@ internal sealed class WriterApp : IDisposable
                 if (PasswordNeed(selection) is { } need && CopyForRetry(stream, start) is { } reopen)
                     AskForPassword(displayName, selection.Match!, need.Support, need.Reason, reopen, CommitOpened);
                 else
-                    _problem = _lastAction = DescribeRefusedOpen(Path.GetFileName(displayName), selection);
+                    FailOpen(DescribeRefusedOpen(Path.GetFileName(displayName), selection));
 
                 RefreshUi();
                 return false;
@@ -579,7 +591,7 @@ internal sealed class WriterApp : IDisposable
         }
         catch (Exception ex) when (IsFileOperationException(ex))
         {
-            _problem = _lastAction = "Open failed: " + ex.Message;
+            FailOpen("Open failed: " + ex.Message);
             RefreshUi();
             return false;
         }
@@ -606,8 +618,7 @@ internal sealed class WriterApp : IDisposable
         }
         catch (Exception ex) when (IsFileOperationException(ex))
         {
-            _problem = _lastAction = "Save failed: " + ex.Message;
-            RefreshUi();
+            FailSave(ex.Message, path: null, retry: null, ShowSaveDialog);
             return false;
         }
     }
@@ -649,6 +660,7 @@ internal sealed class WriterApp : IDisposable
         // The checkpoint is the Writer's own, so nothing the user saved holds this draft yet.
         _savedDocument = null;
         SetDocumentName(_lastReadFileName);
+        ShowProblem(null);
         _lastAction = "Recovered draft";
         FocusEditor();
         RefreshUi();
@@ -665,14 +677,69 @@ internal sealed class WriterApp : IDisposable
     {
         _savedDocument = null;
         RefreshModifiedMark();
-        FailSave(message);
+        FailSave(message, _currentDocumentPath, SaveDocument, ShowSaveDialog);
     }
 
-    private void FailSave(string message)
+    private void FailSave(string message, string? path, Action? retry, Action chooseAnother) =>
+        ShowProblem(new WriterProblem(WriterTask.Save, "Save failed: " + message)
+        {
+            Path = path,
+            Retry = retry,
+            ChooseAnother = chooseAnother,
+        });
+
+    private void FailOpen(string text, string? path = null, Action? retry = null) =>
+        ShowProblem(new WriterProblem(WriterTask.Open, text)
+        {
+            Path = path,
+            Retry = retry,
+            ChooseAnother = ShowOpenDialog,
+        });
+
+    /// <summary>
+    /// Shows a problem, or takes away the one being shown. It is said aloud here and nowhere else,
+    /// so a screen reader hears it once however often the window is drawn.
+    /// </summary>
+    private void ShowProblem(WriterProblem? problem)
     {
-        _problem = _lastAction = "Save failed: " + message;
+        _problemBar.Problem = problem;
+        if (problem is not null)
+        {
+            _confirmation = null;
+            _lastAction = problem.Text;
+            _session.AnnounceStatus(_problemBar, problem.Text);
+        }
+
         RefreshUi();
     }
+
+    /// <summary>Takes a problem away because what it was about has now worked.</summary>
+    private void Resolve(WriterTask task)
+    {
+        if (_problemBar.Problem?.Task == task)
+            ShowProblem(null);
+    }
+
+    private void ShowProblemDetails(WriterProblem problem)
+    {
+        WriterNotes.CreateProblemDialog(problem).ShowModal(_rootWindow, GetFontDialogPlacement());
+        RefreshUi();
+    }
+
+    /// <summary>Says on the status line that something worked, and says it aloud.</summary>
+    private void Confirm(string text)
+    {
+        _lastAction = _confirmation = text;
+        RefreshUi();
+        _session.AnnounceStatus(_statusState, text);
+    }
+
+    /// <summary>
+    /// <paramref name="retry"/> when trying again could go differently. A disk makes room and a
+    /// drive comes back; a name nobody can write stays one.
+    /// </summary>
+    private static Action? RetryAfter(Exception error, Action retry) =>
+        error is IOException or UnauthorizedAccessException ? retry : null;
 
     public void Dispose()
     {
@@ -1302,6 +1369,7 @@ internal sealed class WriterApp : IDisposable
         _currentDocumentPath = null;
         ReplaceDocument(() => _editor.SetPlainText(string.Empty));
         SetDocumentName(UntitledDocumentName);
+        ShowProblem(null);
         _lastAction = "New document";
         FocusEditor();
         RefreshUi();
@@ -1360,7 +1428,10 @@ internal sealed class WriterApp : IDisposable
 
     private void ShowSaveDialog() => ShowSaveDialog(static _ => { });
 
-    private void ShowSaveDialog(Action<bool> completed)
+    /// <param name="completed">Told whether the document was saved in the end.</param>
+    /// <param name="name">The name to suggest, for a save that got as far as having one. Null suggests the document's own.</param>
+    /// <param name="extension">The format to start with. Null starts with the document's own.</param>
+    private void ShowSaveDialog(Action<bool> completed, string? name = null, string? extension = null)
     {
         if (_requestSaveDocument is not null)
         {
@@ -1370,9 +1441,7 @@ internal sealed class WriterApp : IDisposable
             return;
         }
 
-        string fileName = _currentDocumentPath is null
-            ? "Untitled"
-            : Path.GetFileNameWithoutExtension(_currentDocumentPath);
+        string? fileName = Path.GetFileNameWithoutExtension(name ?? _currentDocumentPath);
         if (string.IsNullOrWhiteSpace(fileName))
             fileName = "Untitled";
 
@@ -1385,7 +1454,7 @@ internal sealed class WriterApp : IDisposable
         };
         dialog.SetFileTypeFilters(
             _saveDocumentFileFilters,
-            GetFileTypeFilterIndex(_saveDocumentFileFilters, _currentDocumentPath));
+            GetFileTypeFilterIndex(_saveDocumentFileFilters, extension ?? _currentDocumentPath));
         dialog.ResultCompleted += (_, e) =>
         {
             if (e.Result.Kind == UiDialogResultKind.Accepted && !string.IsNullOrWhiteSpace(e.Result.Value))
@@ -1428,7 +1497,7 @@ internal sealed class WriterApp : IDisposable
                 }
                 else
                 {
-                    _problem = _lastAction = DescribeRefusedOpen(Path.GetFileName(fullPath), selection);
+                    FailOpen(DescribeRefusedOpen(Path.GetFileName(fullPath), selection), fullPath);
                 }
 
                 RefreshUi();
@@ -1440,7 +1509,9 @@ internal sealed class WriterApp : IDisposable
         }
         catch (Exception ex) when (IsFileOperationException(ex))
         {
-            _problem = _lastAction = "Open failed: " + ex.Message;
+            // The document may have been edited since, so a second try asks about it again.
+            FailOpen("Open failed: " + ex.Message, path,
+                RetryAfter(ex, () => _documentChanges.Run(() => OpenDocument(path))));
         }
 
         RefreshUi();
@@ -1448,7 +1519,7 @@ internal sealed class WriterApp : IDisposable
 
     private void SaveDocumentAs(string path, Action<bool> completed)
     {
-        ReviewSave(path, Commit, () => ShowSaveDialog(completed), () => completed(false), resolvePath: true);
+        ReviewSave(path, Commit, () => ShowSaveDialog(completed, path), () => completed(false), resolvePath: true);
 
         void Commit(WriterPreparedSave save)
         {
@@ -1465,7 +1536,9 @@ internal sealed class WriterApp : IDisposable
             {
                 // The file is replaced in one step or not at all, so whatever it held it still
                 // holds, and undoing back to that is still undoing back to a saved document.
-                FailSave(ex.Message);
+                FailSave(ex.Message, save.Name,
+                    RetryAfter(ex, () => SaveDocumentAs(save.Name, static _ => { })),
+                    () => ShowSaveDialog(static _ => { }, save.Name, Path.GetExtension(save.Name)));
             }
             completed(saved);
         }
@@ -1488,9 +1561,8 @@ internal sealed class WriterApp : IDisposable
         }
         catch (Exception ex) when (IsFileOperationException(ex))
         {
-            _problem = _lastAction = "Save failed: " + ex.Message;
+            FailSave(ex.Message, name, retry: null, chooseAnother);
             FocusEditor();
-            RefreshUi();
             cancel();
             return;
         }
@@ -1544,11 +1616,11 @@ internal sealed class WriterApp : IDisposable
             _savedDocument = save.Document;
             SetDocumentName(fileName);
         }
-        _lastAction = save.RequiresReview
-            ? "Saved " + fileName + " with format changes. Editing copy kept."
-            : "Saved " + fileName;
+        Resolve(WriterTask.Save);
         FocusEditor();
-        RefreshUi();
+        Confirm(save.RequiresReview
+            ? "Saved " + fileName + " with format changes. Editing copy kept."
+            : "Saved " + fileName);
     }
 
     private void ShowInsertPictureDialog()
@@ -1586,8 +1658,7 @@ internal sealed class WriterApp : IDisposable
             string? contentType = WriterImageFormats.ContentTypeFor(fullPath, bytes);
             if (contentType is null)
             {
-                _lastAction = "Insert picture failed: unsupported image format";
-                RefreshUi();
+                FailPicture("Insert picture failed: unsupported image format", fullPath);
                 return false;
             }
 
@@ -1614,22 +1685,33 @@ internal sealed class WriterApp : IDisposable
                     InlineImage.PlaceholderText,
                     _editor.CaretInlineStyle with { Image = image }),
             ]));
-            if (inserted)
-                _folders.PictureUsed(fullPath);
-            _lastAction = inserted
-                ? "Inserted picture " + Path.GetFileName(fullPath)
-                : "Insert picture unavailable";
+            if (!inserted)
+            {
+                FailPicture("Insert picture failed: this document cannot be edited", fullPath);
+                return false;
+            }
+
+            _folders.PictureUsed(fullPath);
+            Resolve(WriterTask.InsertPicture);
+            _lastAction = "Inserted picture " + Path.GetFileName(fullPath);
             FocusEditor();
             RefreshUi();
-            return inserted;
+            return true;
         }
         catch (Exception ex) when (IsFileOperationException(ex))
         {
-            _lastAction = "Insert picture failed: " + ex.Message;
-            RefreshUi();
+            FailPicture("Insert picture failed: " + ex.Message, path, RetryAfter(ex, () => InsertPicture(path)));
             return false;
         }
     }
+
+    private void FailPicture(string text, string path, Action? retry = null) =>
+        ShowProblem(new WriterProblem(WriterTask.InsertPicture, text)
+        {
+            Path = path,
+            Retry = retry,
+            ChooseAnother = ShowInsertPictureDialog,
+        });
 
     private void RefreshAdvancedCharacterFormatting()
     {
@@ -1774,8 +1856,7 @@ internal sealed class WriterApp : IDisposable
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            _problem = "Could not print: " + exception.Message;
-            RefreshUi();
+            FailPrint(exception.Message);
             return;
         }
 
@@ -1807,8 +1888,7 @@ internal sealed class WriterApp : IDisposable
         _printing = false;
         if (finished.IsFaulted)
         {
-            _problem = "Could not print: " + (finished.Exception?.GetBaseException().Message ?? "the job failed");
-            RefreshUi();
+            FailPrint(finished.Exception?.GetBaseException().Message ?? "the job failed");
             return;
         }
 
@@ -1816,20 +1896,24 @@ internal sealed class WriterApp : IDisposable
         switch (result.Outcome)
         {
             case UiPrintOutcome.Printed:
-                _lastAction = result.PagesPrinted == 1
+                Resolve(WriterTask.Print);
+                Confirm(result.PagesPrinted == 1
                     ? "Printed 1 page"
-                    : "Printed " + result.PagesPrinted.ToString(CultureInfo.CurrentCulture) + " pages";
+                    : "Printed " + result.PagesPrinted.ToString(CultureInfo.CurrentCulture) + " pages");
                 break;
             case UiPrintOutcome.Cancelled:
                 _lastAction = "Printing cancelled";
+                RefreshUi();
                 break;
             default:
-                _problem = "Could not print: " + (result.Message ?? "the printer refused the job");
+                FailPrint(result.Message ?? "the printer refused the job");
                 break;
         }
-
-        RefreshUi();
     }
+
+    /// <summary>The print dialog is where another printer is chosen, so trying again is all there is to offer.</summary>
+    private void FailPrint(string message) =>
+        ShowProblem(new WriterProblem(WriterTask.Print, "Could not print: " + message) { Retry = ShowPrintDialog });
 
     private BRect GetPrintDialogPlacement()
     {
@@ -2058,7 +2142,13 @@ internal sealed class WriterApp : IDisposable
             _editor.Selection = RichTextRange.Caret(RichTextDocument.Start);
         });
         SetDocumentName(Path.GetFileName(documentPath));
+        ShowProblem(null);
         FocusEditor();
+
+        // The caption already says what was opened. What it cannot say is that the reader left
+        // something out, and that used to be written down where nobody could see it.
+        if (!string.Equals(_lastAction, "Opened " + _documentName, StringComparison.Ordinal))
+            Confirm(_lastAction);
     }
 
     /// <summary>
@@ -2108,7 +2198,8 @@ internal sealed class WriterApp : IDisposable
             fileName,
             reason,
             password => ReadWithPassword(documentPath, match, support, password, reopen, commit),
-            () => DeclinePassword(fileName, reason));
+            () => DeclinePassword(fileName, reason,
+                () => AskForPassword(documentPath, match, support, reason, reopen, commit)));
 
         _passwordPrompt = prompt;
         _lastAction = "Password needed to open " + fileName;
@@ -2136,22 +2227,21 @@ internal sealed class WriterApp : IDisposable
             else if (support.ReasonFor(selection.Result) is var again && again != WriterPasswordReason.None)
                 AskForPassword(documentPath, match, support, again, reopen, commit);
             else
-                _problem = _lastAction = DescribeRefusedOpen(Path.GetFileName(documentPath), selection);
+                FailOpen(DescribeRefusedOpen(Path.GetFileName(documentPath), selection));
         }
         catch (Exception ex) when (IsFileOperationException(ex))
         {
-            _problem = _lastAction = "Open failed: " + ex.Message;
+            FailOpen("Open failed: " + ex.Message);
         }
 
         RefreshUi();
     }
 
-    private void DeclinePassword(string fileName, WriterPasswordReason reason)
+    private void DeclinePassword(string fileName, WriterPasswordReason reason, Action askAgain)
     {
         _passwordPrompt = null;
-        _problem = _lastAction = DescribeDeclinedPassword(fileName, reason);
+        FailOpen(DescribeDeclinedPassword(fileName, reason), path: null, () => _documentChanges.Run(askAgain));
         FocusEditor();
-        RefreshUi();
     }
 
     /// <summary>The status line after the user cancels a password prompt.</summary>
@@ -2428,19 +2518,29 @@ internal sealed class WriterApp : IDisposable
         _pageEditor.FocusEditor();
     }
 
+    /// <summary>
+    /// Moves between the parts of the window with F6: the document, the codes below it, then back
+    /// round to the menu at the top and a problem shown under it. What is hidden is not a stop, and
+    /// from anywhere else the first press comes back to the document.
+    /// </summary>
     private void CycleFormattingCodesFocus(bool reverse)
     {
-        UiElement? focused = _session.FocusedElement;
-        if (!_content.IsFormatCodesVisible)
-        {
-            _session.SetFocus(focused == _menu ? EditorSurface : _menu);
-            return;
-        }
+        var stops = new List<UiElement> { EditorSurface };
+        if (_content.IsFormatCodesVisible)
+            stops.Add(_formatCodesView);
+        stops.Add(_menu);
+        if (_problemBar.Problem is not null)
+            stops.Add(_problemBar);
 
-        UiElement next = reverse
-            ? focused == EditorSurface ? _menu : focused == _menu ? _formatCodesView : EditorSurface
-            : focused == EditorSurface ? _formatCodesView : focused == _formatCodesView ? _menu : EditorSurface;
-        _session.SetFocus(next);
+        UiElement? focused = _session.FocusedElement;
+        int current = stops.FindIndex(stop => stop == focused || focused?.IsDescendantOf(stop) == true);
+        UiElement next = current < 0
+            ? EditorSurface
+            : stops[(current + (reverse ? stops.Count - 1 : 1)) % stops.Count];
+        if (next != _problemBar)
+            _session.SetFocus(next);
+        else
+            _problemBar.FocusActions();
         _lastAction = "Focus moved with F6";
         RefreshUi();
     }
@@ -2511,13 +2611,13 @@ internal sealed class WriterApp : IDisposable
     /// already on screen - whether the Formatting Codes pane was shown, which the pane itself
     /// answers by being there, and the last command run, which was often just "Open document" and
     /// is not a status at all. What is left is the formatting under the caret and the zoom, both
-    /// of which are things you cannot otherwise see. A refused open or a failed save still needs
-    /// saying, so an action that reports a problem takes the slot until the next one replaces it.
+    /// of which are things you cannot otherwise see, and what the last save or print came to for as
+    /// long as that holds. What went wrong has a row of its own, the <see cref="WriterProblemBar"/>.
     /// </remarks>
     private string BuildStatusState()
     {
         string state = CurrentStyleText() + " · " + WriterZoom.Describe(_zoom);
-        return _problem is null ? state : _problem + " · " + state;
+        return _confirmation is null ? state : _confirmation + " · " + state;
     }
 
     /// <summary>
@@ -2525,8 +2625,6 @@ internal sealed class WriterApp : IDisposable
     /// </summary>
     private void SetDocumentName(string? name)
     {
-        // Naming a document means an open or a save just succeeded, which retires the last problem.
-        _problem = null;
         _documentName = string.IsNullOrWhiteSpace(name) ? UntitledDocumentName : name;
         UpdateWindowTitle();
     }
@@ -2653,6 +2751,7 @@ internal sealed class WriterApp : IDisposable
 
         private readonly StandardMenu _menu;
         private readonly StandardToolbar _toolbar;
+        private readonly WriterProblemBar _problemBar;
         private readonly UiElement _editor;
         private readonly StandardSplitter _formatCodesSplitter;
         private readonly StandardLabel _paneHeader;
@@ -2665,6 +2764,7 @@ internal sealed class WriterApp : IDisposable
         public WriterContent(
             StandardMenu menu,
             StandardToolbar toolbar,
+            WriterProblemBar problemBar,
             UiElement editor,
             StandardSplitter formatCodesSplitter,
             StandardLabel paneHeader,
@@ -2674,6 +2774,7 @@ internal sealed class WriterApp : IDisposable
         {
             _menu = menu;
             _toolbar = toolbar;
+            _problemBar = problemBar;
             _editor = editor;
             _pageNavigation = (editor as WriterPageLayout.PageLayoutContent)?.StatusNavigation;
             if (_pageNavigation is not null)
@@ -2690,6 +2791,7 @@ internal sealed class WriterApp : IDisposable
             AddChild(_formatCodesView);
             AddChild(_status);
             AddChild(_statusState);
+            AddChild(_problemBar);
 
             // Children paint in order. Keep command popups above the document.
             AddChild(_toolbar);
@@ -2724,6 +2826,7 @@ internal sealed class WriterApp : IDisposable
 
             _menu.Measure(new BSize(width, _menu.MenuBarHeight));
             _toolbar.Measure(new BSize(width, _toolbar.PreferredSize.Height));
+            _problemBar.Measure(new BSize(width, height));
             _editor.Measure(new BSize(contentWidth, Math.Max(240, height - ChromeHeight())));
             if (_isFormatCodesVisible)
             {
@@ -2744,7 +2847,8 @@ internal sealed class WriterApp : IDisposable
         /// the number 182.
         /// </summary>
         private double ChromeHeight() =>
-            _menu.MenuBarHeight + _toolbar.PreferredSize.Height + WorkspaceTop + StatusGap + StatusHeight + (Margin * 2);
+            _menu.MenuBarHeight + _toolbar.PreferredSize.Height + _problemBar.DesiredSize.Height +
+            WorkspaceTop + StatusGap + StatusHeight + (Margin * 2);
 
         protected override void ArrangeCore(BRect finalRect)
         {
@@ -2752,9 +2856,14 @@ internal sealed class WriterApp : IDisposable
             _menu.Arrange(new BRect(finalRect.Left, finalRect.Top, finalRect.Width, _menu.MenuBarHeight));
             _toolbar.Arrange(new BRect(finalRect.Left, finalRect.Top + _menu.MenuBarHeight, finalRect.Width, toolbarHeight));
 
+            // Empty when nothing is wrong, and then it takes no room either.
+            double problemTop = finalRect.Top + _menu.MenuBarHeight + toolbarHeight;
+            double problemHeight = _problemBar.DesiredSize.Height;
+            _problemBar.Arrange(new BRect(finalRect.Left, problemTop, finalRect.Width, problemHeight));
+
             double margin = finalRect.Width < 600 ? 12 : Margin;
             double x = finalRect.Left + margin;
-            double y = finalRect.Top + _menu.MenuBarHeight + toolbarHeight + WorkspaceTop;
+            double y = problemTop + problemHeight + WorkspaceTop;
             double width = Math.Max(0, finalRect.Width - (margin * 2));
 
             double statusTop = finalRect.Bottom - margin - StatusHeight;

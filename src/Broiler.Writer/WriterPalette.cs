@@ -29,6 +29,11 @@ internal static class WriterPalette
     public static readonly BColor ToolbarButtonPressed = BColor.FromArgb(0xFF, 0xD8, 0xE8, 0xFC);
     public static readonly BColor ToolbarButtonActive = BColor.FromArgb(0xFF, 0xDF, 0xEC, 0xFA);
     public static readonly BColor ToolbarButtonBorder = BColor.FromArgb(0xFF, 0xC4, 0xD2, 0xE0);
+    // A problem is the one thing in the window allowed to be red, and only its edge is: the words
+    // have to stay as readable as the rest, and they say what the colour can only hint at.
+    public static readonly BColor ProblemSurface = BColor.FromArgb(0xFF, 0xFD, 0xF2, 0xF1);
+    public static readonly BColor ProblemRule = BColor.FromArgb(0xFF, 0xE4, 0xBF, 0xBB);
+    public static readonly BColor ProblemMark = BColor.FromArgb(0xFF, 0xB4, 0x23, 0x18);
     public static readonly BColor FormatCodesSurface = BColor.FromArgb(0xFF, 0xF8, 0xF7, 0xFC);
     public static readonly BColor FormatCodesInline = BColor.FromArgb(0xFF, 0x69, 0x3A, 0xA8);
     public static readonly BColor FormatCodesParagraph = BColor.FromArgb(0xFF, 0x0D, 0x72, 0x74);
