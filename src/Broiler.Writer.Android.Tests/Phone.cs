@@ -119,8 +119,12 @@ internal sealed class Phone
     public static void End()
     {
         Leave();
-        Shell("am kill " + Writer);
-        Until(() => Shell($"pidof {Writer} || true").Trim().Length == 0, "That it has ended");
+        Until(() =>
+        {
+            // Nothing happens as long as Android does not count it among what nobody looks at.
+            Shell("am kill " + Writer);
+            return Shell($"pidof {Writer} || true").Trim().Length == 0;
+        }, "That it has ended", 60);
     }
 
     /// <summary>What is in the document. To find out, the Writer is left for a moment.</summary>
