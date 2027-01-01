@@ -210,7 +210,16 @@ from the document — font sizes, indents, tab stops, picture sizes, the page an
 and nothing it takes from the control, so the text grows inside chrome that stays where it is
 and wraps to the column the window actually has. Nothing scaled is written back: a document
 saves at the size it was authored at whatever it is being read at. `WriterZoom` holds the
-ladder and the key policy, shared by the desktop and browser heads.
+ladder and the key policy, and `WriterZoomControls` the menu entries and the picker, shared by the
+desktop and browser heads.
+
+**View → Fit page**, **Fit width** and **Fit selection** zoom to the largest whole percentage that
+shows all of it. The first two go on fitting when the window, the Formatting Codes or the page change
+size. The selection is fitted once, and one that is too long for any zoom shows the end the caret is
+at. Choosing a percentage or a step ends a fit, and **Ctrl+0** goes back to 100%. The continuous view
+has no page to fit; its width is the sheet of a document that states one, and otherwise as much text
+as a line has on paper. The View menu, the picker and the status line all say what is being fitted
+and the percentage that came to.
 
 Zooming, resizing the window and opening the Formatting Codes keep your place. A caret that was in
 view stays in view, and someone who had scrolled away from it stays on the lines they were reading.

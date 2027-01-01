@@ -90,9 +90,9 @@ internal sealed class WriterApp : IDisposable
     private readonly List<(UiMenuItem Item, RichEditCommand Command)> _richEditMenuItems = [];
     private readonly List<(StandardButton Button, RichEditCommand Command)> _toolbarActionButtons = [];
     private readonly List<(StandardToggleButton Button, RichEditCommand Command)> _toolbarToggleButtons = [];
-    private readonly List<(UiMenuItem Item, double Zoom)> _zoomMenuItems = [];
-    private StandardComboBox? _zoomCombo;
-    private double _zoom = WriterZoom.Default;
+
+    /// <summary>The View menu's and the toolbar's zoom. The page surface has the number itself.</summary>
+    private WriterZoomControls? _zoomControls;
 
     /// <summary>
     /// The shortcut whose key went down and has not come up yet. No head tells the Writer which
@@ -288,6 +288,17 @@ internal sealed class WriterApp : IDisposable
             _formatCodesController?.RefreshSelection();
             RefreshUi();
         };
+        _pageEditor.ZoomFollowed += (_, _) =>
+        {
+            // In the middle of a layout, so only what shows the zoom. The status line comes after the
+            // page and says it in the same frame.
+            _zoomControls!.Refresh();
+            _statusBar!.Status = _statusBar.Status with
+            {
+                Zoom = WriterZoom.Describe(_pageEditor.Zoom),
+                Fit = _zoomControls.FitName,
+            };
+        };
         _formatCodesView = new StandardFormatCodeView
         {
             ToolTipText = "Format codes inspector",
@@ -459,7 +470,10 @@ internal sealed class WriterApp : IDisposable
     internal WriterFormatCodesController FormatCodesController => _formatCodesController;
 
     /// <summary>The size the document is being read at, which nothing but the view depends on.</summary>
-    internal double Zoom => _zoom;
+    internal double Zoom => _pageEditor.Zoom;
+
+    /// <summary>What that size follows, if it is not a percentage that was chosen.</summary>
+    internal WriterZoomFit ZoomFit => _pageEditor.Fit;
 
     /// <summary>The menu bar, so a test can reach a command surface the user reaches by opening a menu.</summary>
     internal StandardMenu Menu => _menu;
@@ -822,10 +836,6 @@ internal sealed class WriterApp : IDisposable
         dispatcher.Add(new StandardCommand("file.exit", AfterMenu(RequestClose)));
         dispatcher.Add(new StandardCommand("insert.picture", AfterMenu(ShowInsertPictureDialog)));
         dispatcher.Add(new StandardCommand("view.formatting-codes", ToggleFormattingCodes));
-        dispatcher.Add(new StandardCommand("view.zoom.in", () => StepZoom(WriterZoomStep.In)));
-        dispatcher.Add(new StandardCommand("view.zoom.out", () => StepZoom(WriterZoomStep.Out)));
-        dispatcher.Add(new StandardCommand("view.zoom.reset", () => StepZoom(WriterZoomStep.Reset)));
-        AddZoomLevelCommands(dispatcher);
         AddFormatCodeCommands(dispatcher);
         dispatcher.Add(new StandardCommand("format.text-color", AfterMenu(() => ShowCharacterColor(RichEditCommand.SetForeground)),
             () => _editor.GetCommandState(RichEditCommand.SetForeground).IsEnabled));
@@ -966,10 +976,12 @@ internal sealed class WriterApp : IDisposable
         WriterAdvancedCharacterFormatting.AddViewItem(dispatcher, view, _editor, RefreshUi);
         dispatcher.Add(new StandardCommand("view.notes", AfterMenu(ShowEditingViewNotes)));
         view.Children.Add(new UiMenuItem("zoom-separator", "") { IsSeparator = true });
-        view.Children.Add(new UiMenuItem("zoom-in", "Zoom in") { CommandName = "view.zoom.in", AccessKey = 'I' });
-        view.Children.Add(new UiMenuItem("zoom-out", "Zoom out") { CommandName = "view.zoom.out", AccessKey = 'O' });
-        view.Children.Add(new UiMenuItem("zoom-reset", "Actual size") { CommandName = "view.zoom.reset", AccessKey = 'A' });
-        view.Children.Add(CreateZoomMenu());
+        _zoomControls = new WriterZoomControls(_pageEditor, dispatcher, said =>
+        {
+            _lastAction = said;
+            RefreshUi();
+        });
+        _zoomControls.AddTo(view);
 
         view.Children.Add(new UiMenuItem("notes-separator", "") { IsSeparator = true });
         view.Children.Add(new UiMenuItem("view-notes", "Editing view notes...") { CommandName = "view.notes" });
@@ -1012,114 +1024,6 @@ internal sealed class WriterApp : IDisposable
         menu.SetItems([file, edit, format, view, table, graphics, help]);
         return menu;
     }
-
-    /// <summary>
-    /// One command per level on the ladder, named after the percentage it
-    /// selects. The menu and the toolbar both go through these rather than
-    /// setting the zoom themselves, so every way of choosing 150% is the same
-    /// way.
-    /// </summary>
-    private void AddZoomLevelCommands(StandardCommandDispatcher dispatcher)
-    {
-        foreach (double level in WriterZoom.Levels)
-        {
-            double zoom = level;
-            dispatcher.Add(new StandardCommand(ZoomCommandName(zoom), () => ApplyZoom(zoom)));
-        }
-    }
-
-    private static string ZoomCommandName(double zoom) =>
-        "view.zoom." + Math.Round(zoom * 100).ToString("0", CultureInfo.InvariantCulture);
-
-    /// <summary>
-    /// The ladder as a checkable submenu. It offers the levels and says which one
-    /// the document is being read at, which is the half of it a menu can do that
-    /// Zoom in and Zoom out cannot.
-    /// </summary>
-    private UiMenuItem CreateZoomMenu()
-    {
-        var zoom = new UiMenuItem("zoom", "Zoom") { AccessKey = 'Z' };
-        foreach (double level in WriterZoom.Levels)
-        {
-            var item = new UiMenuItem(
-                "zoom-" + Math.Round(level * 100).ToString("0", CultureInfo.InvariantCulture),
-                WriterZoom.Describe(level))
-            {
-                CommandName = ZoomCommandName(level),
-                IsCheckable = true,
-                IsChecked = WriterZoom.Same(level, _zoom),
-            };
-            _zoomMenuItems.Add((item, level));
-            zoom.Children.Add(item);
-        }
-
-        return zoom;
-    }
-
-    /// <summary>
-    /// The toolbar's zoom picker. It shows the level the document is being read
-    /// at and drops down the whole ladder, which is the one control that answers
-    /// "what am I looking at" without opening a menu.
-    /// </summary>
-    private StandardComboBox CreateZoomCombo()
-    {
-        var combo = new StandardComboBox
-        {
-            ToolTipText = "Zoom level",
-            PreferredSize = new BSize(74, _compactMode ? 40 : 30),
-            MaxDropDownItems = WriterZoom.Levels.Count,
-            ItemHeight = _compactMode ? 40 : 26,
-            Font = new BFontStyle("Segoe UI", 13),
-            Background = WriterPalette.ToolbarButton,
-            Foreground = WriterPalette.Title,
-            BorderColor = WriterPalette.ToolbarButtonBorder,
-            PopupBackground = WriterPalette.MenuPopup,
-            SelectedBackground = WriterPalette.MenuSelected,
-            FocusRing = WriterPalette.Accent,
-            CornerRadius = 5,
-        };
-
-        var items = new List<UiComboBoxItem>(WriterZoom.Levels.Count);
-        foreach (double level in WriterZoom.Levels)
-            items.Add(new UiComboBoxItem(ZoomCommandName(level), WriterZoom.Describe(level)));
-        combo.SetItems(items);
-        combo.SelectIndex(Math.Max(0, WriterZoom.IndexOf(_zoom)));
-
-        // Only a choice that differs is acted on: RefreshUi drives the selection
-        // back from the zoom, and answering that would report a zoom the user
-        // never asked for.
-        combo.SelectionChanged += (_, e) =>
-        {
-            if ((uint)e.NewIndex >= (uint)WriterZoom.Levels.Count)
-                return;
-
-            double level = WriterZoom.Levels[e.NewIndex];
-            if (!WriterZoom.Same(level, _zoom))
-                ApplyZoom(level);
-        };
-        WriterAccessibleNames.NameWithValue(combo, "Zoom");
-        return combo;
-    }
-
-    /// <summary>
-    /// Reads the document at <paramref name="zoom"/>. The editor is where the
-    /// number lives; the menu, the picker and the status line are told from here,
-    /// so none of them can disagree with what is on screen.
-    /// </summary>
-    private void ApplyZoom(double zoom)
-    {
-        double resolved = WriterZoom.Normalize(zoom);
-        bool changed = !WriterZoom.Same(resolved, _zoom);
-        _zoom = resolved;
-        _editor.Zoom = resolved;
-        _pageEditor.SetZoom(resolved);
-        _lastAction = changed
-            ? "Zoom " + WriterZoom.Describe(resolved)
-            : "Zoom already " + WriterZoom.Describe(resolved);
-        RefreshUi();
-    }
-
-    private void StepZoom(WriterZoomStep step) => ApplyZoom(WriterZoom.Apply(_zoom, step));
 
     private void AddFormatCodeCommands(StandardCommandDispatcher dispatcher)
     {
@@ -1235,10 +1139,9 @@ internal sealed class WriterApp : IDisposable
         // already wider than the window it opens in, and a control at the end is
         // one the user never sees. The compact toolbar drops the group entirely
         // and reaches zoom through the View menu, as it does alignment and lists.
-        StandardButton zoomOutButton = ToolbarText("-", "Zoom out (Ctrl+minus)", IconButtonExtent, () => StepZoom(WriterZoomStep.Out));
-        StandardButton zoomInButton = ToolbarText("+", "Zoom in (Ctrl+plus)", IconButtonExtent, () => StepZoom(WriterZoomStep.In));
-        StandardComboBox zoomCombo = CreateZoomCombo();
-        _zoomCombo = zoomCombo;
+        StandardButton zoomOutButton = ToolbarText("-", "Zoom out (Ctrl+minus)", IconButtonExtent, () => _zoomControls!.Step(WriterZoomStep.Out));
+        StandardButton zoomInButton = ToolbarText("+", "Zoom in (Ctrl+plus)", IconButtonExtent, () => _zoomControls!.Step(WriterZoomStep.In));
+        StandardComboBox zoomPicker = _zoomControls!.CreatePicker(_compactMode);
 
         toolbar.AddChild(newButton);
         toolbar.AddChild(openButton);
@@ -1250,7 +1153,7 @@ internal sealed class WriterApp : IDisposable
         {
             toolbar.AddChild(redoButton);
             toolbar.AddChild(zoomOutButton);
-            toolbar.AddChild(zoomCombo);
+            toolbar.AddChild(zoomPicker);
             toolbar.AddChild(zoomInButton);
             toolbar.AddChild(fontButton);
         }
@@ -2509,7 +2412,7 @@ internal sealed class WriterApp : IDisposable
         if (step == WriterZoomStep.None)
             return false;
 
-        StepZoom(step);
+        _zoomControls!.Step(step);
         return true;
     }
 
@@ -2653,13 +2556,7 @@ internal sealed class WriterApp : IDisposable
         if (_formatCodesMenuItem is not null)
             _formatCodesMenuItem.IsChecked = _content.IsFormatCodesVisible;
 
-        foreach ((UiMenuItem item, double level) in _zoomMenuItems)
-            item.IsChecked = WriterZoom.Same(level, _zoom);
-
-        int zoomIndex = WriterZoom.IndexOf(_zoom);
-        if (_zoomCombo is not null && zoomIndex >= 0)
-            _zoomCombo.SelectIndex(zoomIndex);
-
+        _zoomControls!.Refresh();
         _statusBar.Status = BuildStatus();
         _host.RequestInvalidate();
     }
@@ -2679,7 +2576,7 @@ internal sealed class WriterApp : IDisposable
     /// </remarks>
     private WriterStatus BuildStatus() => new(
         _editor.Document.ParagraphCount, _editor.GetPlainText().Length, !_editor.Selection.IsEmpty,
-        CurrentStyleText(), WriterZoom.Describe(_zoom), _confirmation);
+        CurrentStyleText(), WriterZoom.Describe(_pageEditor.Zoom), _confirmation, _zoomControls!.FitName);
 
     /// <summary>
     /// Names the document. Everything the user sees of a document's identity comes through here.

@@ -122,9 +122,7 @@ internal sealed partial class BrowserWriterDemo : IDisposable
     private readonly List<(UiMenuItem Item, RichEditCommand Command)> _richEditMenuItems = [];
     private readonly List<(StandardButton Button, RichEditCommand Command)> _toolbarActionButtons = [];
     private readonly List<(StandardToggleButton Button, RichEditCommand Command)> _toolbarToggleButtons = [];
-    private readonly List<(UiMenuItem Item, double Zoom)> _zoomMenuItems = [];
-    private StandardComboBox? _zoomCombo;
-    private double _zoom = WriterZoom.Default;
+    private WriterZoomControls? _zoomControls;
     private UiMenuItem? _fontMenuItem;
     private UiMenuItem? _formatCodesMenuItem;
     private StandardButton? _fontToolbarButton;
@@ -190,6 +188,16 @@ internal sealed partial class BrowserWriterDemo : IDisposable
         };
         _pageEditor = WriterPageLayout.CreateEditor(_editor);
         _pageEditor.PictureSelectionChanged += (_, _) => RefreshUi();
+        _pageEditor.ZoomFollowed += (_, _) =>
+        {
+            // In the middle of a layout, so only what shows the zoom.
+            _zoomControls!.Refresh();
+            _statusBar!.Status = _statusBar.Status with
+            {
+                Zoom = WriterZoom.Describe(_pageEditor.Zoom),
+                Fit = _zoomControls.FitName,
+            };
+        };
         _formatCodesView = new StandardFormatCodeView
         {
             PreferredSize = new BSize(760, 160),
@@ -377,7 +385,7 @@ internal sealed partial class BrowserWriterDemo : IDisposable
                 : WriterZoom.StepForWheel(controlHeld, deltaNotches);
             if (wheelStep != WriterZoomStep.None)
             {
-                StepZoom(wheelStep);
+                _zoomControls!.Step(wheelStep);
                 return;
             }
 
@@ -401,7 +409,7 @@ internal sealed partial class BrowserWriterDemo : IDisposable
             WriterZoomStep zoomStep = WriterZoom.StepFor(keyName, nativeKeyCode, modifierState, down);
             if (!isDialogOpen && zoomStep != WriterZoomStep.None)
             {
-                StepZoom(zoomStep);
+                _zoomControls!.Step(zoomStep);
                 return;
             }
 
@@ -555,10 +563,6 @@ internal sealed partial class BrowserWriterDemo : IDisposable
         dispatcher.Add(new StandardCommand("file.save", SaveDocument));
         dispatcher.Add(new StandardCommand("file.save-as", SaveDocumentAs));
         dispatcher.Add(new StandardCommand("view.formatting-codes", ToggleFormattingCodes));
-        dispatcher.Add(new StandardCommand("view.zoom.in", () => StepZoom(WriterZoomStep.In)));
-        dispatcher.Add(new StandardCommand("view.zoom.out", () => StepZoom(WriterZoomStep.Out)));
-        dispatcher.Add(new StandardCommand("view.zoom.reset", () => StepZoom(WriterZoomStep.Reset)));
-        AddZoomLevelCommands(dispatcher);
         AddFormatCodeCommands(dispatcher);
         dispatcher.Add(new StandardCommand("format.text-color", () => ShowCharacterColor(RichEditCommand.SetForeground),
             () => _editor.GetCommandState(RichEditCommand.SetForeground).IsEnabled));
@@ -664,10 +668,12 @@ internal sealed partial class BrowserWriterDemo : IDisposable
         dispatcher.Add(new StandardCommand("view.page-layout", () => _dispatcher.Post(() => WriterPageLayout.Show(
             _rootWindow, _host.ViewportSize, _editor, _editor.Font.FamilyName, BrowserInterop.SetRenderedPageText))));
         WriterAdvancedCharacterFormatting.AddViewItem(dispatcher, view, _editor, RefreshUi);
-        view.Children.Add(new UiMenuItem("zoom-in", "Zoom in") { CommandName = "view.zoom.in", AccessKey = 'I' });
-        view.Children.Add(new UiMenuItem("zoom-out", "Zoom out") { CommandName = "view.zoom.out", AccessKey = 'O' });
-        view.Children.Add(new UiMenuItem("zoom-reset", "Actual size") { CommandName = "view.zoom.reset", AccessKey = 'A' });
-        view.Children.Add(CreateZoomMenu());
+        _zoomControls = new WriterZoomControls(_pageEditor, dispatcher, said =>
+        {
+            _lastAction = said;
+            RefreshUi();
+        });
+        _zoomControls.AddTo(view);
 
         var help = new UiMenuItem("help", "Help") { AccessKey = 'H' };
         help.Children.Add(new UiMenuItem("about", "About Broiler Writer") { CommandName = "help.about", AccessKey = 'A' });
@@ -703,103 +709,6 @@ internal sealed partial class BrowserWriterDemo : IDisposable
         menu.SetItems([file, edit, format, view, table, graphics, office, help]);
         return menu;
     }
-
-    /// <summary>
-    /// One command per level on the ladder, named after the percentage it
-    /// selects, so the menu and the toolbar reach the zoom the same way the
-    /// desktop head does.
-    /// </summary>
-    private void AddZoomLevelCommands(StandardCommandDispatcher dispatcher)
-    {
-        foreach (double level in WriterZoom.Levels)
-        {
-            double zoom = level;
-            dispatcher.Add(new StandardCommand(ZoomCommandName(zoom), () => ApplyZoom(zoom)));
-        }
-    }
-
-    private static string ZoomCommandName(double zoom) =>
-        "view.zoom." + Math.Round(zoom * 100).ToString("0", CultureInfo.InvariantCulture);
-
-    /// <summary>The ladder as a checkable submenu, which is also where the current level is stated.</summary>
-    private UiMenuItem CreateZoomMenu()
-    {
-        var zoom = new UiMenuItem("zoom", "Zoom") { AccessKey = 'Z' };
-        foreach (double level in WriterZoom.Levels)
-        {
-            var item = new UiMenuItem(
-                "zoom-" + Math.Round(level * 100).ToString("0", CultureInfo.InvariantCulture),
-                WriterZoom.Describe(level))
-            {
-                CommandName = ZoomCommandName(level),
-                IsCheckable = true,
-                IsChecked = WriterZoom.Same(level, _zoom),
-            };
-            _zoomMenuItems.Add((item, level));
-            zoom.Children.Add(item);
-        }
-
-        return zoom;
-    }
-
-    /// <summary>The toolbar's zoom picker: it shows the level and drops down the whole ladder.</summary>
-    private StandardComboBox CreateZoomCombo()
-    {
-        var combo = new StandardComboBox
-        {
-            PreferredSize = new BSize(74, 30),
-            MaxDropDownItems = WriterZoom.Levels.Count,
-            ItemHeight = 26,
-            Font = new BFontStyle("Segoe UI", 13),
-            Background = WriterPalette.ToolbarButton,
-            Foreground = WriterPalette.Title,
-            BorderColor = WriterPalette.ToolbarButtonBorder,
-            PopupBackground = WriterPalette.MenuPopup,
-            SelectedBackground = WriterPalette.MenuSelected,
-            FocusRing = WriterPalette.Accent,
-            CornerRadius = 5,
-        };
-
-        var items = new List<UiComboBoxItem>(WriterZoom.Levels.Count);
-        foreach (double level in WriterZoom.Levels)
-            items.Add(new UiComboBoxItem(ZoomCommandName(level), WriterZoom.Describe(level)));
-        combo.SetItems(items);
-        combo.SelectIndex(Math.Max(0, WriterZoom.IndexOf(_zoom)));
-
-        // Only a choice that differs is acted on: RefreshUi drives the selection
-        // back from the zoom, and answering that would report a zoom the user
-        // never asked for.
-        combo.SelectionChanged += (_, e) =>
-        {
-            if ((uint)e.NewIndex >= (uint)WriterZoom.Levels.Count)
-                return;
-
-            double level = WriterZoom.Levels[e.NewIndex];
-            if (!WriterZoom.Same(level, _zoom))
-                ApplyZoom(level);
-        };
-        WriterAccessibleNames.NameWithValue(combo, "Zoom");
-        return combo;
-    }
-
-    /// <summary>
-    /// Reads the document at <paramref name="zoom"/>. The editor is where the
-    /// number lives; the menu, the picker and the status line are told from here.
-    /// </summary>
-    private void ApplyZoom(double zoom)
-    {
-        double resolved = WriterZoom.Normalize(zoom);
-        bool changed = !WriterZoom.Same(resolved, _zoom);
-        _zoom = resolved;
-        _editor.Zoom = resolved;
-        _pageEditor.SetZoom(resolved);
-        _lastAction = changed
-            ? "Zoom " + WriterZoom.Describe(resolved)
-            : "Zoom already " + WriterZoom.Describe(resolved);
-        RefreshUi();
-    }
-
-    private void StepZoom(WriterZoomStep step) => ApplyZoom(WriterZoom.Apply(_zoom, step));
 
     private void AddFormatCodeCommands(StandardCommandDispatcher dispatcher)
     {
@@ -893,10 +802,9 @@ internal sealed partial class BrowserWriterDemo : IDisposable
         // Ahead of the formatting groups rather than after them: this toolbar is
         // already wider than the window it opens in, and a control at the end is
         // one the user never sees.
-        StandardButton zoomOutButton = ToolbarText("-", "Zoom out (Ctrl+minus)", IconButtonExtent, () => StepZoom(WriterZoomStep.Out));
-        StandardButton zoomInButton = ToolbarText("+", "Zoom in (Ctrl+plus)", IconButtonExtent, () => StepZoom(WriterZoomStep.In));
-        StandardComboBox zoomCombo = CreateZoomCombo();
-        _zoomCombo = zoomCombo;
+        StandardButton zoomOutButton = ToolbarText("-", "Zoom out (Ctrl+minus)", IconButtonExtent, () => _zoomControls!.Step(WriterZoomStep.Out));
+        StandardButton zoomInButton = ToolbarText("+", "Zoom in (Ctrl+plus)", IconButtonExtent, () => _zoomControls!.Step(WriterZoomStep.In));
+        StandardComboBox zoomPicker = _zoomControls!.CreatePicker(compactMode: false);
 
         toolbar.AddChild(newButton);
         toolbar.AddChild(openButton);
@@ -905,7 +813,7 @@ internal sealed partial class BrowserWriterDemo : IDisposable
         toolbar.AddChild(undoButton);
         toolbar.AddChild(redoButton);
         toolbar.AddChild(zoomOutButton);
-        toolbar.AddChild(zoomCombo);
+        toolbar.AddChild(zoomPicker);
         toolbar.AddChild(zoomInButton);
         toolbar.AddChild(fontButton);
         toolbar.AddChild(boldButton);
@@ -1619,13 +1527,7 @@ internal sealed partial class BrowserWriterDemo : IDisposable
         if (_formatCodesMenuItem is not null)
             _formatCodesMenuItem.IsChecked = _content.IsFormatCodesVisible;
 
-        foreach ((UiMenuItem item, double level) in _zoomMenuItems)
-            item.IsChecked = WriterZoom.Same(level, _zoom);
-
-        int zoomIndex = WriterZoom.IndexOf(_zoom);
-        if (_zoomCombo is not null && zoomIndex >= 0)
-            _zoomCombo.SelectIndex(zoomIndex);
-
+        _zoomControls!.Refresh();
         _statusBar.Status = BuildStatus();
         BrowserInterop.ScheduleFrame();
     }
@@ -1636,7 +1538,7 @@ internal sealed partial class BrowserWriterDemo : IDisposable
     /// </summary>
     private WriterStatus BuildStatus() => new(
         _editor.Document.ParagraphCount, _editor.GetPlainText().Length, !_editor.Selection.IsEmpty,
-        CurrentStyleText(), WriterZoom.Describe(_zoom), _problem);
+        CurrentStyleText(), WriterZoom.Describe(_pageEditor.Zoom), _problem, _zoomControls!.FitName);
 
     /// <summary>What a document with no file behind it is called.</summary>
     private const string UntitledDocumentName = "Untitled document";

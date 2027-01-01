@@ -1,7 +1,6 @@
 using System;
 using Broiler.Graphics.Geometry;
 using Broiler.UI;
-using Broiler.UI.PrintPreview;
 using Broiler.UI.RichEdit;
 using Broiler.UI.RichEdit.Standard;
 
@@ -46,18 +45,6 @@ internal static partial class WriterPageLayout
         /// <param name="IsCaret">Whether it is the caret, which has to end up in view and not only near it.</param>
         private readonly record struct ReadingPlace(int Page, BPoint Point, BPoint Offset, bool IsCaret);
 
-        internal void SetZoom(double zoom)
-        {
-            ReadingPlace? place = CaptureReadingPlace(Bounds.Size);
-            _preview.ZoomMode = UiPrintPreviewZoom.Custom;
-            _preview.Zoom = zoom * 96 / 72;
-            if (place is { } kept)
-                RestoreReadingPlace(kept);
-            if (!IsPaginationEnabled && _continuousCaretInView)
-                RevealContinuousCaret();
-            Invalidate(UiInvalidationKind.Arrange | UiInvalidationKind.Render);
-        }
-
         /// <summary>
         /// Called while the surface is being arranged in a window of another size, or beside a pane
         /// that has come or gone. The scroll offset still means the same place on the page, so only
@@ -67,7 +54,7 @@ internal static partial class WriterPageLayout
         {
             BSize? previous = _viewport;
             _viewport = viewport;
-            if (previous is not { } old || old == viewport)
+            if (FitAgain(previous, viewport) || previous is not { } old || old == viewport)
                 return;
 
             if (!IsPaginationEnabled)

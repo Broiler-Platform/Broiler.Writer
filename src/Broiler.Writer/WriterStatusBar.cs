@@ -16,8 +16,9 @@ namespace Broiler.Writer;
 /// <param name="Style">The formatting under the caret.</param>
 /// <param name="Zoom">The size the document is read at.</param>
 /// <param name="Outcome">What the last thing done came to, for as long as that holds, or null.</param>
+/// <param name="Fit">What the zoom follows, or null for a percentage that was chosen.</param>
 internal sealed record WriterStatus(
-    int Paragraphs, int Characters, bool HasSelection, string Style, string Zoom, string? Outcome)
+    int Paragraphs, int Characters, bool HasSelection, string Style, string Zoom, string? Outcome, string? Fit = null)
 {
     private const string Separator = " · ";
 
@@ -31,7 +32,10 @@ internal sealed record WriterStatus(
     public string Length => Count(Characters, "character");
 
     /// <summary>The state it is being worked on in.</summary>
-    public string State => Style + Separator + Zoom;
+    public string State => Style + Separator + ShortState;
+
+    /// <summary>The same without the formatting under the caret.</summary>
+    public string ShortState => Fit is null ? Zoom : Fit + Separator + Zoom;
 
     /// <summary>All of it, for where there is always room: a tooltip and a screen reader.</summary>
     public string Everything => Facts + Separator + (Outcome is null ? State : Outcome + Separator + State);
@@ -48,8 +52,8 @@ internal sealed record WriterStatus(
 /// These used to be given their places first and cut to fit them afterwards, so at 651 pixels the
 /// counts ran out of room beside two buttons that had no page to turn to, and on a phone the zoom
 /// did. The line says less before it cuts anything: it gives up the page buttons where there is one
-/// page, then their words, the paragraph count and the style. What it leaves out is still in its
-/// tooltip and in what it tells a screen reader.
+/// page, then their words, the paragraph count, the style and what the zoom follows. What it leaves
+/// out is still in its tooltip and in what it tells a screen reader.
 /// </remarks>
 internal sealed class WriterStatusBar : UiElement
 {
@@ -157,6 +161,7 @@ internal sealed class WriterStatusBar : UiElement
             new(_status.Facts, words, _status.State),
             new(_status.Facts, arrows, _status.State),
             new(_status.ShortFacts, arrows, _status.State),
+            new(_status.ShortFacts, arrows, _status.ShortState),
             new(_status.ShortFacts, arrows, _status.Zoom),
             new(_status.Length, arrows, _status.Zoom),
             // What a save came to is the news of the moment, and it can be as long as a file's name.

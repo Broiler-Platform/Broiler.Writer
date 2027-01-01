@@ -47,6 +47,17 @@ public sealed class WriterZoomTests
     public void A_Zoom_That_Is_Not_A_Number_Reads_As_The_Stated_Size(double requested) =>
         Assert.Equal(WriterZoom.Default, WriterZoom.Normalize(requested));
 
+    [Theory]
+    [InlineData(0.8749, 0.87)]
+    [InlineData(0.87, 0.87)]
+    [InlineData(1.999999, 1.99)]
+    [InlineData(0.1, 0.25)]
+    [InlineData(-3, 0.25)]
+    [InlineData(9, 4)]
+    [InlineData(double.NaN, 1)]
+    public void A_Fitted_Zoom_Is_A_Whole_Percentage_That_Still_Fits(double largest, double expected) =>
+        Assert.Equal(expected, WriterZoom.Within(largest), 9);
+
     [Fact]
     public void Stepping_In_And_Out_Walks_The_Ladder()
     {

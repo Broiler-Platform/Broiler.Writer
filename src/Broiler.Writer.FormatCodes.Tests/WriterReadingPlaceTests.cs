@@ -56,7 +56,7 @@ public sealed class WriterReadingPlaceTests
         using WriterSession session = Open(651, 511, paginated, Place.EndOfFirstLine);
 
         session.ClickText("View");
-        session.ClickText("Zoom >");
+        session.ClickText("Zoom: 100% >");
         session.ClickText("  200%");
 
         Assert.Equal(2, session.App.Zoom);

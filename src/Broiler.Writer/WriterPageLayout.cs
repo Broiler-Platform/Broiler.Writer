@@ -153,6 +153,11 @@ internal static partial class WriterPageLayout
             Session?.ReleaseInputCapture(this);
             IsPaginationEnabled = enabled;
             Focusable = enabled;
+
+            // Each view has a width of its own to fit, one has no page, and a selection was fitted in the other.
+            if (!CanFit(_fit) || _fit == WriterZoomFit.Selection)
+                _fit = WriterZoomFit.None;
+            _fittedDocument = null;
             _engineHost!.ShowEditor = !enabled;
             var visibility = enabled ? UiVisibility.Visible : UiVisibility.Collapsed;
             _preview.Visibility = visibility;
@@ -1251,6 +1256,7 @@ internal static partial class WriterPageLayout
             {
                 _body.DocumentChanged -= BodyChanged;
                 _body.SelectionChanged -= BodyChanged;
+                _flow?.Dispose();
             }
             base.Dispose(disposing);
             if (disposing)
