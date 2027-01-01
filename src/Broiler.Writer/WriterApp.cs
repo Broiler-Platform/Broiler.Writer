@@ -167,6 +167,7 @@ internal sealed class WriterApp : IDisposable
     /// which is exactly the kind of thing sniffing prose gets wrong.
     /// </summary>
     private readonly WriterProblemBar _problemBar;
+    private readonly WriterSearchControls _searching;
 
     /// <summary>
     /// What the last save, print or open came to, shown on the status line for as long as it is
@@ -229,6 +230,7 @@ internal sealed class WriterApp : IDisposable
     /// Where this head keeps how the window was set up. Null where there is nowhere to, and then it
     /// starts the same way every time.
     /// </param>
+    /// <param name="searchScheduler">Runs the searches of long documents. Null for another thread.</param>
     public WriterApp(
         WriterUiHost host,
         Action requestClose,
@@ -241,7 +243,8 @@ internal sealed class WriterApp : IDisposable
         IUiPrintHost? printHost = null,
         Action<Uri>? openUrl = null,
         Action? wakeUiThread = null,
-        IWriterSettings? settings = null)
+        IWriterSettings? settings = null,
+        IWriterSearchScheduler? searchScheduler = null)
     {
         _host = host ?? throw new ArgumentNullException(nameof(host));
         _printHost = printHost;
@@ -335,6 +338,12 @@ internal sealed class WriterApp : IDisposable
 
         _workspace = new WriterWorkspaceKeeper(settings, _session, _formatCodesSplitter, () => _content?.SplitHeight ?? 0);
 
+        _searching = new WriterSearchControls(_session, _editor, _pageEditor, _formatCodesView, compactMode, () =>
+        {
+            if (_content is { IsFormatCodesVisible: false })
+                ToggleFormattingCodes();
+        }, () => _textFocus!.Return(), searchScheduler);
+
         _menu = CreateMenu();
         _toolbar = CreateToolbar();
         // The document's name used to be a heading inside the window. It is in the title bar now,
@@ -369,6 +378,7 @@ internal sealed class WriterApp : IDisposable
             _menu,
             _toolbar,
             _problemBar,
+            _searching.Bar,
             _pageEditor,
             _formatCodesSplitter,
             _paneHeader,
@@ -419,11 +429,8 @@ internal sealed class WriterApp : IDisposable
             RefreshUi();
         };
         _formatCodesView.ExitRequested += (_, _) => FocusEditor();
-        _formatCodesView.SearchRequested += (_, _) =>
-        {
-            _lastAction = "Formatting Codes search (Ctrl+F)";
-            RefreshUi();
-        };
+        _formatCodesController.ProjectionChanged += (_, _) => _searching.Search.CodesChanged();
+        _searching.Search.Changed += (_, _) => _statusBar.Status = BuildStatus();
         _formatCodesSplitter.ValueChanged += (_, _) =>
         {
             _content.Invalidate(UiInvalidationKind.Arrange | UiInvalidationKind.Render);
@@ -465,6 +472,11 @@ internal sealed class WriterApp : IDisposable
 
     /// <summary>The line along the bottom.</summary>
     internal WriterStatusBar StatusBar => _statusBar;
+
+    /// <summary>The search, and the strip it is worked from.</summary>
+    internal WriterSearch Search => _searching.Search;
+
+    internal WriterSearchBar SearchBar => _searching.Bar;
 
     /// <summary>What keeps the Formatting Codes pane in step with the document.</summary>
     internal WriterFormatCodesController FormatCodesController => _formatCodesController;
@@ -518,7 +530,7 @@ internal sealed class WriterApp : IDisposable
             return;
         }
 
-        if (HandleShortcut(input))
+        if (HandleShortcut(input) || AcceptsShortcuts && _searching.HandleKey(input))
         {
             UpdateTooltip(input);
             _host.RequestInvalidate();
@@ -832,6 +844,7 @@ internal sealed class WriterApp : IDisposable
 
     public void Dispose()
     {
+        _searching.Dispose();
         _formatCodesController.Dispose();
         _session.Dispose();
     }
@@ -902,6 +915,7 @@ internal sealed class WriterApp : IDisposable
         edit.Children.Add(RichEditItem("paste", "Paste", "edit.paste", RichEditCommand.Paste, 'P', accelerator: "Ctrl+V"));
         edit.Children.Add(new UiMenuItem("selection-separator", "") { IsSeparator = true });
         edit.Children.Add(RichEditItem("select-all", "Select all", "edit.select-all", RichEditCommand.SelectAll, 'A', accelerator: "Ctrl+A"));
+        _searching.AddTo(dispatcher, edit, RunAfterMenu);
 
         var format = new UiMenuItem("format", "Format") { AccessKey = 'O' };
         _fontMenuItem = new UiMenuItem("font", "Font...") { CommandName = "format.font", AccessKey = 'F' };
@@ -2384,6 +2398,8 @@ internal sealed class WriterApp : IDisposable
     {
         _content.IsFormatCodesVisible = shown;
         _statusBar.OffersCodes = !shown;
+        if (!shown)
+            _searching.Search.LeaveCodes();
     }
 
     private void ToggleFormattingCodes()
@@ -2448,7 +2464,7 @@ internal sealed class WriterApp : IDisposable
     /// </summary>
     private bool AcceptsShortcuts =>
         !IsDialogOpen && !_menu.IsOpen &&
-        _editor.CompositionText.Length == 0 && _formatCodesView.CompositionText.Length == 0;
+        _editor.CompositionText.Length == 0 && _formatCodesView.CompositionText.Length == 0 && !_searching.Bar.IsComposing;
 
     /// <summary>
     /// Runs the command a shortcut names, through the dispatcher the menu uses, once for each time
@@ -2469,7 +2485,9 @@ internal sealed class WriterApp : IDisposable
             return false;
         }
 
-        if (WriterShortcuts.PressedBy(input) is not { } shortcut || !AcceptsShortcuts)
+        // What the keys would do to a paragraph is not meant for it while somebody types what to find.
+        if (WriterShortcuts.PressedBy(input) is not { } shortcut || !AcceptsShortcuts ||
+            _searching.Bar.HasFocus && shortcut.CommandName.StartsWith("paragraph.", StringComparison.Ordinal))
         {
             _heldShortcut = null;
             return false;
@@ -2533,16 +2551,20 @@ internal sealed class WriterApp : IDisposable
         stops.Add(_menu);
         if (_problemBar.Problem is not null)
             stops.Add(_problemBar);
+        if (_searching.Bar.IsOpen)
+            stops.Add(_searching.Bar);
 
         UiElement? focused = _session.FocusedElement;
         int current = stops.FindIndex(stop => stop == focused || focused?.IsDescendantOf(stop) == true);
         UiElement next = current < 0
             ? EditorSurface
             : stops[(current + (reverse ? stops.Count - 1 : 1)) % stops.Count];
-        if (next != _problemBar)
-            _session.SetFocus(next);
-        else
+        if (next == _problemBar)
             _problemBar.FocusActions();
+        else if (next == _searching.Bar)
+            _searching.Bar.FocusLastField();
+        else
+            _session.SetFocus(next);
         _lastAction = "Focus moved with F6";
         RefreshUi();
     }
@@ -2577,6 +2599,7 @@ internal sealed class WriterApp : IDisposable
             _formatCodesMenuItem.IsChecked = _content.IsFormatCodesVisible;
 
         _zoomControls!.Refresh();
+        _searching.Search.ViewChanged();
         _statusBar.Status = BuildStatus();
         _host.RequestInvalidate();
     }
@@ -2596,7 +2619,7 @@ internal sealed class WriterApp : IDisposable
     /// </remarks>
     private WriterStatus BuildStatus() => new(
         _editor.Document.ParagraphCount, _editor.GetPlainText().Length, !_editor.Selection.IsEmpty,
-        CurrentStyleText(), WriterZoom.Describe(_pageEditor.Zoom), _confirmation, _zoomControls!.FitName);
+        CurrentStyleText(), WriterZoom.Describe(_pageEditor.Zoom), _searching.Outcome ?? _confirmation, _zoomControls!.FitName);
 
     /// <summary>
     /// Names the document. Everything the user sees of a document's identity comes through here.
@@ -2727,6 +2750,7 @@ internal sealed class WriterApp : IDisposable
         private readonly StandardMenu _menu;
         private readonly StandardToolbar _toolbar;
         private readonly WriterProblemBar _problemBar;
+        private readonly WriterSearchBar _searchBar;
         private readonly UiElement _editor;
         private readonly StandardSplitter _formatCodesSplitter;
         private readonly WriterFormatCodesHeader _paneHeader;
@@ -2738,6 +2762,7 @@ internal sealed class WriterApp : IDisposable
             StandardMenu menu,
             StandardToolbar toolbar,
             WriterProblemBar problemBar,
+            WriterSearchBar searchBar,
             UiElement editor,
             StandardSplitter formatCodesSplitter,
             WriterFormatCodesHeader paneHeader,
@@ -2747,6 +2772,7 @@ internal sealed class WriterApp : IDisposable
             _menu = menu;
             _toolbar = toolbar;
             _problemBar = problemBar;
+            _searchBar = searchBar;
             _editor = editor;
             _formatCodesSplitter = formatCodesSplitter;
             _paneHeader = paneHeader;
@@ -2759,6 +2785,7 @@ internal sealed class WriterApp : IDisposable
             AddChild(_formatCodesView);
             AddChild(_statusBar);
             AddChild(_problemBar);
+            AddChild(_searchBar);
 
             // Children paint in order. Keep command popups above the document.
             AddChild(_toolbar);
@@ -2797,6 +2824,7 @@ internal sealed class WriterApp : IDisposable
             _menu.Measure(new BSize(width, _menu.MenuBarHeight));
             _toolbar.Measure(new BSize(width, _toolbar.PreferredSize.Height));
             _problemBar.Measure(new BSize(width, height));
+            _searchBar.Measure(new BSize(width, height));
             _editor.Measure(new BSize(contentWidth, Math.Max(240, height - ChromeHeight())));
             if (_isFormatCodesVisible)
             {
@@ -2815,7 +2843,7 @@ internal sealed class WriterApp : IDisposable
         /// the number 182.
         /// </summary>
         private double ChromeHeight() =>
-            _menu.MenuBarHeight + _toolbar.PreferredSize.Height + _problemBar.DesiredSize.Height +
+            _menu.MenuBarHeight + _toolbar.PreferredSize.Height + _problemBar.DesiredSize.Height + _searchBar.DesiredSize.Height +
             WorkspaceTop + StatusGap + _statusBar.LineHeight + (Margin * 2);
 
         protected override void ArrangeCore(BRect finalRect)
@@ -2828,10 +2856,13 @@ internal sealed class WriterApp : IDisposable
             double problemTop = finalRect.Top + _menu.MenuBarHeight + toolbarHeight;
             double problemHeight = _problemBar.DesiredSize.Height;
             _problemBar.Arrange(new BRect(finalRect.Left, problemTop, finalRect.Width, problemHeight));
+            double searchTop = problemTop + problemHeight;
+            double searchHeight = _searchBar.DesiredSize.Height;
+            _searchBar.Arrange(new BRect(finalRect.Left, searchTop, finalRect.Width, searchHeight));
 
             double margin = finalRect.Width < 600 ? 12 : Margin;
             double x = finalRect.Left + margin;
-            double y = problemTop + problemHeight + WorkspaceTop;
+            double y = searchTop + searchHeight + WorkspaceTop;
             double width = Math.Max(0, finalRect.Width - (margin * 2));
 
             double statusTop = finalRect.Bottom - margin - _statusBar.LineHeight;

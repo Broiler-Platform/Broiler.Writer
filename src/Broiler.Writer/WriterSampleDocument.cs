@@ -71,6 +71,7 @@ internal static class WriterSampleDocument
             yield return (string.Join(", ", alignment.Select(shortcut => shortcut.Gesture)), "Align left, centre, right, justify");
         }
 
+        yield return ($"{WriterShortcuts.Find.Gesture}, {WriterShortcuts.Replace.Gesture}, F3", "Find, replace, find the next");
         yield return ("Ctrl+plus, Ctrl+minus, Ctrl+0", "Larger, smaller, actual size");
         yield return ("Ctrl+Shift+F3", "Show or hide the Formatting Codes");
         yield return ("F6", "From the page to the codes, the menu and back");

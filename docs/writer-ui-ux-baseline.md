@@ -45,9 +45,9 @@ Every finding could be reproduced.
 | At 651 × 511 Page Layout's labels ran together | Eight slots of 75 pixels for labels of up to 109 | [WriterDialogActionTests](../src/Broiler.Writer.FormatCodes.Tests/WriterDialogActionTests.cs) | Fixed (3.4) |
 | Status text was cut off | The counts ended in an ellipsis beside two disabled page buttons | [WriterStatusBarTests](../src/Broiler.Writer.FormatCodes.Tests/WriterStatusBarTests.cs) | Fixed (3.5) |
 | 200% zoom left the editing area blank | The caret was at 313 in an editor that ends at 305, and at 400% at 545 | [WriterReadingPlaceTests](../src/Broiler.Writer.FormatCodes.Tests/WriterReadingPlaceTests.cs) | Fixed (3.1) |
-| Startup placed the caret after 307 characters of sample text | 307 characters | The status line of a fresh start | Open (M4) |
-| Formatting Codes took a quarter of the window without a close button | 190 of 780 pixels | A fresh start at 1120 × 780 | Open (M4) |
-| Ctrl+F produced no search | No command by that name | The Edit menu | Open (M5) |
+| Startup placed the caret after 307 characters of sample text | 307 characters | [WriterStartTests](../src/Broiler.Writer.FormatCodes.Tests/WriterStartTests.cs) | Fixed (4.1) |
+| Formatting Codes took a quarter of the window without a close button | 190 of 780 pixels | [WriterWorkspaceTests](../src/Broiler.Writer.FormatCodes.Tests/WriterWorkspaceTests.cs) | Fixed (4.3) |
+| Ctrl+F produced no search | No command by that name | [WriterSearchTests](../src/Broiler.Writer.FormatCodes.Tests/WriterSearchTests.cs) | Fixed (5.1) |
 | Font family and size need a dialog, the selection has no count, menus show no shortcuts | As described | A fresh start | Open (M6) |
 
 ## What else turned up

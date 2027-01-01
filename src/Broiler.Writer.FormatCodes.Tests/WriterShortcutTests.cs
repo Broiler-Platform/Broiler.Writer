@@ -275,7 +275,10 @@ public sealed class WriterShortcutTests
         foreach (WriterShortcut shortcut in WriterShortcuts.All)
         {
             Assert.Equal(shortcut.Gesture, Assert.Single(items, item => item.CommandName == shortcut.CommandName).Accelerator);
-            Assert.Single(tips, tip => tip.EndsWith("(" + shortcut.Gesture + ")", StringComparison.Ordinal));
+
+            // The search has a strip of its own and no button on the bar.
+            if (shortcut != WriterShortcuts.Find && shortcut != WriterShortcuts.Replace)
+                Assert.Single(tips, tip => tip.EndsWith("(" + shortcut.Gesture + ")", StringComparison.Ordinal));
         }
     }
 
@@ -291,11 +294,12 @@ public sealed class WriterShortcutTests
         }
 
         (string Tip, string Key, KeyboardModifierState Modifiers)[] advertised = [.. tips
-            .Select(tip => (Tip: tip, Match: Regex.Match(tip, @"\(Ctrl\+(Shift\+)?(\w+)\)$")))
+            .Select(tip => (Tip: tip, Match: Regex.Match(tip, @"\((Ctrl\+)?(Shift\+)?(?(1)(\w+)|(F\d+))\)$")))
             .Where(tip => tip.Match.Success)
-            .Select(tip => (tip.Tip, tip.Match.Groups[2].Value switch { "plus" => "+", "minus" => "-", var key => key },
-                tip.Match.Groups[1].Success ? CtrlShift : Ctrl))];
+            .Select(tip => (tip.Tip, (tip.Match.Groups[3].Value + tip.Match.Groups[4].Value) switch { "plus" => "+", "minus" => "-", var key => key },
+                (tip.Match.Groups[1].Success ? Ctrl : 0) | (tip.Match.Groups[2].Success ? KeyboardModifierState.Shift : 0)))];
         Assert.True(advertised.Length >= 30, "The window stopped naming its keys: " + string.Join(", ", tips));
+        Assert.Contains(advertised, key => key.Key == "F3" && key.Modifiers == KeyboardModifierState.Shift);
 
         foreach ((string tip, string key, KeyboardModifierState modifiers) in advertised)
         {
@@ -309,11 +313,12 @@ public sealed class WriterShortcutTests
             session.App.Editor.Selection = new RichTextRange(document.PositionAt(0, 1), document.PositionAt(0, 2));
             session.Command("edit.copy");
             session.Command("view.zoom.150");
-            (string, RichTextRange) before = (session.App.LastAction, session.App.Editor.Selection);
+            (string, RichTextRange, UiElement?) before = (session.App.LastAction, session.App.Editor.Selection, session.App.Session.FocusedElement);
 
             session.Press(key, modifiers);
 
-            Assert.True(session.Modal is not null || (session.App.LastAction, session.App.Editor.Selection) != before,
+            Assert.True(session.Modal is not null ||
+                (session.App.LastAction, session.App.Editor.Selection, session.App.Session.FocusedElement) != before,
                 "Nothing answered the key in \"" + tip + "\".");
         }
     }

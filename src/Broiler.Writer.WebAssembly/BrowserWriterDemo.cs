@@ -91,6 +91,7 @@ internal sealed partial class BrowserWriterDemo : IDisposable
     private readonly StandardToolbar _toolbar;
     private readonly WriterFormatCodesHeader _paneHeader;
     private readonly WriterWorkspaceKeeper _workspace;
+    private readonly WriterSearchControls _searching;
     private readonly WriterStatusBar _statusBar;
     private readonly WriterTextFocus _textFocus;
     private string _documentName = UntitledDocumentName;
@@ -230,6 +231,12 @@ internal sealed partial class BrowserWriterDemo : IDisposable
         _workspace = new WriterWorkspaceKeeper(new BrowserWriterSettings(), _session, _formatCodesSplitter,
             () => _content?.SplitHeight ?? 0);
 
+        _searching = new WriterSearchControls(_session, _editor, _pageEditor, _formatCodesView, compactMode: false, () =>
+        {
+            if (_content is { IsFormatCodesVisible: false })
+                ToggleFormattingCodes();
+        }, () => _textFocus!.Return());
+
         _menu = CreateMenu();
         _toolbar = CreateToolbar();
         // The document's name is the page title now, where a browser expects to find it, so the
@@ -265,6 +272,7 @@ internal sealed partial class BrowserWriterDemo : IDisposable
         _content = new WriterContent(
             _menu,
             _toolbar,
+            _searching.Bar,
             _pageEditor,
             _formatCodesSplitter,
             _paneHeader,
@@ -302,11 +310,8 @@ internal sealed partial class BrowserWriterDemo : IDisposable
         };
         _formatCodesController.StatusChanged += (_, _) => RefreshUi();
         _formatCodesView.ExitRequested += (_, _) => FocusEditor();
-        _formatCodesView.SearchRequested += (_, _) =>
-        {
-            _lastAction = "Formatting Codes search (Ctrl+F)";
-            RefreshUi();
-        };
+        _formatCodesController.ProjectionChanged += (_, _) => _searching.Search.CodesChanged();
+        _searching.Search.Changed += (_, _) => _statusBar.Status = BuildStatus();
         _formatCodesSplitter.ValueChanged += (_, _) =>
         {
             _content.Invalidate(UiInvalidationKind.Arrange | UiInvalidationKind.Render);
@@ -436,6 +441,8 @@ internal sealed partial class BrowserWriterDemo : IDisposable
                 if (StringComparer.OrdinalIgnoreCase.Equals(keyName, "S")) { if ((modifierState & KeyboardModifierState.Shift) != 0) SaveDocumentAs(); else SaveDocument(); return; }
                 if (StringComparer.OrdinalIgnoreCase.Equals(keyName, "O")) { RequestOpenDocument(); return; }
                 if (StringComparer.OrdinalIgnoreCase.Equals(keyName, "N")) { NewDocument(); return; }
+                if (StringComparer.OrdinalIgnoreCase.Equals(keyName, "F")) { _searching.Open(replace: false); return; }
+                if (StringComparer.OrdinalIgnoreCase.Equals(keyName, "H")) { _searching.Open(replace: true); return; }
             }
 
             var input = new KeyboardKeyEvent(
@@ -450,6 +457,8 @@ internal sealed partial class BrowserWriterDemo : IDisposable
                 WasDown: repeat,
                 Location: Enum.IsDefined((KeyboardKeyLocation)location) ? (KeyboardKeyLocation)location : KeyboardKeyLocation.Standard);
             var key = UiInputEvent.FromKeyboardKey(input);
+            if (!isDialogOpen && !_menu.IsOpen && _searching.HandleKey(key))
+                return;
             if (_session.FocusedElement == _editor && WriterTables.HandleTab(_editor, key))
                 return;
             _textFocus.Note(key);
@@ -552,6 +561,7 @@ internal sealed partial class BrowserWriterDemo : IDisposable
 
         _disposed = true;
         CleanupPointer(0);
+        _searching.Dispose();
         _formatCodesController.Dispose();
         _session.Dispose();
         _host.Dispose();
@@ -609,6 +619,7 @@ internal sealed partial class BrowserWriterDemo : IDisposable
         edit.Children.Add(RichEditItem("copy", "Copy", "edit.copy", RichEditCommand.Copy, 'C'));
         edit.Children.Add(RichEditItem("paste", "Paste", "edit.paste", RichEditCommand.Paste, 'P'));
         edit.Children.Add(RichEditItem("select-all", "Select all", "edit.select-all", RichEditCommand.SelectAll, 'A'));
+        _searching.AddTo(dispatcher, edit, _dispatcher.Post);
 
         var format = new UiMenuItem("format", "Format") { AccessKey = 'O' };
         _fontMenuItem = new UiMenuItem("font", "Font...") { CommandName = "format.font", AccessKey = 'F' };
@@ -1460,6 +1471,8 @@ internal sealed partial class BrowserWriterDemo : IDisposable
     {
         _content.IsFormatCodesVisible = shown;
         _statusBar.OffersCodes = !shown;
+        if (!shown)
+            _searching.Search.LeaveCodes();
     }
 
     private void ToggleFormattingCodes()
@@ -1494,17 +1507,22 @@ internal sealed partial class BrowserWriterDemo : IDisposable
 
     private void CycleFormattingCodesFocus(bool reverse)
     {
-        UiElement? focused = _session.FocusedElement;
-        if (!_content.IsFormatCodesVisible)
-        {
-            _session.SetFocus(focused == _menu ? EditorSurface : _menu);
-            return;
-        }
+        // The document, the codes under it, the menu at the top and the strip over the document, as far
+        // as they are there. From anywhere else the first press comes back to the document.
+        var stops = new List<UiElement> { EditorSurface };
+        if (_content.IsFormatCodesVisible)
+            stops.Add(_formatCodesView);
+        stops.Add(_menu);
+        if (_searching.Bar.IsOpen)
+            stops.Add(_searching.Bar);
 
-        UiElement next = reverse
-            ? focused == EditorSurface ? _menu : focused == _menu ? _formatCodesView : EditorSurface
-            : focused == EditorSurface ? _formatCodesView : focused == _formatCodesView ? _menu : EditorSurface;
-        _session.SetFocus(next);
+        UiElement? focused = _session.FocusedElement;
+        int current = stops.FindIndex(stop => stop == focused || focused?.IsDescendantOf(stop) == true);
+        UiElement next = current < 0 ? EditorSurface : stops[(current + (reverse ? stops.Count - 1 : 1)) % stops.Count];
+        if (next == _searching.Bar)
+            _searching.Bar.FocusLastField();
+        else
+            _session.SetFocus(next);
         _lastAction = "Focus moved with F6";
         RefreshUi();
     }
@@ -1540,6 +1558,7 @@ internal sealed partial class BrowserWriterDemo : IDisposable
             _formatCodesMenuItem.IsChecked = _content.IsFormatCodesVisible;
 
         _zoomControls!.Refresh();
+        _searching.Search.ViewChanged();
         _statusBar.Status = BuildStatus();
         BrowserInterop.ScheduleFrame();
     }
@@ -1550,7 +1569,7 @@ internal sealed partial class BrowserWriterDemo : IDisposable
     /// </summary>
     private WriterStatus BuildStatus() => new(
         _editor.Document.ParagraphCount, _editor.GetPlainText().Length, !_editor.Selection.IsEmpty,
-        CurrentStyleText(), WriterZoom.Describe(_pageEditor.Zoom), _problem, _zoomControls!.FitName);
+        CurrentStyleText(), WriterZoom.Describe(_pageEditor.Zoom), _searching.Outcome ?? _problem, _zoomControls!.FitName);
 
     /// <summary>What a document with no file behind it is called.</summary>
     private const string UntitledDocumentName = "Untitled document";
@@ -1682,6 +1701,7 @@ internal sealed partial class BrowserWriterDemo : IDisposable
 
         private readonly StandardMenu _menu;
         private readonly StandardToolbar _toolbar;
+        private readonly WriterSearchBar _searchBar;
         private readonly UiElement _editor;
         private readonly StandardSplitter _formatCodesSplitter;
         private readonly WriterFormatCodesHeader _paneHeader;
@@ -1692,6 +1712,7 @@ internal sealed partial class BrowserWriterDemo : IDisposable
         public WriterContent(
             StandardMenu menu,
             StandardToolbar toolbar,
+            WriterSearchBar searchBar,
             UiElement editor,
             StandardSplitter formatCodesSplitter,
             WriterFormatCodesHeader paneHeader,
@@ -1700,6 +1721,7 @@ internal sealed partial class BrowserWriterDemo : IDisposable
         {
             _menu = menu;
             _toolbar = toolbar;
+            _searchBar = searchBar;
             _editor = editor;
             _formatCodesSplitter = formatCodesSplitter;
             _paneHeader = paneHeader;
@@ -1711,6 +1733,7 @@ internal sealed partial class BrowserWriterDemo : IDisposable
             AddChild(_paneHeader);
             AddChild(_formatCodesView);
             AddChild(_statusBar);
+            AddChild(_searchBar);
 
             // Children paint in order. Keep command popups above the document.
             AddChild(_toolbar);
@@ -1748,6 +1771,7 @@ internal sealed partial class BrowserWriterDemo : IDisposable
 
             _menu.Measure(new BSize(width, _menu.MenuBarHeight));
             _toolbar.Measure(new BSize(width, ToolbarHeight));
+            _searchBar.Measure(new BSize(width, height));
             _editor.Measure(new BSize(contentWidth, Math.Max(240, height - ChromeHeight())));
             if (_isFormatCodesVisible)
             {
@@ -1766,7 +1790,7 @@ internal sealed partial class BrowserWriterDemo : IDisposable
         /// the number 182.
         /// </summary>
         private double ChromeHeight() =>
-            _menu.MenuBarHeight + ToolbarHeight + WorkspaceTop + StatusGap + _statusBar.LineHeight + (Margin * 2);
+            _menu.MenuBarHeight + ToolbarHeight + _searchBar.DesiredSize.Height + WorkspaceTop + StatusGap + _statusBar.LineHeight + (Margin * 2);
 
         protected override void ArrangeCore(BRect finalRect)
         {
@@ -1774,9 +1798,13 @@ internal sealed partial class BrowserWriterDemo : IDisposable
             _menu.Arrange(new BRect(finalRect.Left, finalRect.Top, finalRect.Width, _menu.MenuBarHeight));
             _toolbar.Arrange(new BRect(finalRect.Left, finalRect.Top + _menu.MenuBarHeight, finalRect.Width, toolbarHeight));
 
+            double searchTop = finalRect.Top + _menu.MenuBarHeight + toolbarHeight;
+            double searchHeight = _searchBar.DesiredSize.Height;
+            _searchBar.Arrange(new BRect(finalRect.Left, searchTop, finalRect.Width, searchHeight));
+
             double margin = Margin;
             double x = finalRect.Left + margin;
-            double y = finalRect.Top + _menu.MenuBarHeight + toolbarHeight + WorkspaceTop;
+            double y = searchTop + searchHeight + WorkspaceTop;
             double width = Math.Max(0, finalRect.Width - (margin * 2));
 
             double statusTop = finalRect.Bottom - margin - _statusBar.LineHeight;

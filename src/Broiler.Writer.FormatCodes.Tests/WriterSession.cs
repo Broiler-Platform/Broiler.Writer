@@ -51,7 +51,8 @@ internal sealed class WriterSession : IDisposable
         IUiPrintHost? printHost = null,
         bool dialogWindows = false,
         bool codes = true,
-        IWriterSettings? settings = null)
+        IWriterSettings? settings = null,
+        IWriterSearchScheduler? searchScheduler = null)
     {
         _size = new BSize(width, height);
         Host = dialogWindows
@@ -59,7 +60,8 @@ internal sealed class WriterSession : IDisposable
             : new WriterUiHost(() => _size, () => 1, () => { }, _ => { },
                 () => _clipboard, text => _clipboard = text, getRenderer: () => _renderer);
         App = new WriterApp(Host, requestClose ?? (() => { }), requestOpenDocument, requestSaveDocument,
-            compactMode, printHost: printHost, settings: settings ?? (codes ? new WriterFixtures.Settings(ShownCodes) : null));
+            compactMode, printHost: printHost, settings: settings ?? (codes ? new WriterFixtures.Settings(ShownCodes) : null),
+            searchScheduler: searchScheduler);
         App.RenderFrame();
     }
 
@@ -219,7 +221,9 @@ internal sealed class WriterSession : IDisposable
     private InputEventHeader Header() =>
         new(InputDeviceId.FromOpaqueValue("writer-session"), new InputTimestamp(++_sequence, 1_000, "test"), _sequence);
 
-    private UiInputEvent Key(string name, KeyboardModifierState modifiers, KeyboardKeyTransition transition) =>
+    /// <summary>A key going down or up, for handing to something directly.</summary>
+    public UiInputEvent Key(string name, KeyboardModifierState modifiers = KeyboardModifierState.None,
+        KeyboardKeyTransition transition = KeyboardKeyTransition.Down) =>
         UiInputEvent.FromKeyboardKey(new KeyboardKeyEvent(Header(), KeyboardKey.FromName(name), transition, modifiers,
             NativeKeyCode: 0, ScanCode: 0, RepeatCount: 1, IsExtended: false, WasDown: false));
 

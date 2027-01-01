@@ -48,13 +48,15 @@ internal static class WriterShortcuts
     public static readonly WriterShortcut Open = new("file.open", "Ctrl+O", 'O');
     public static readonly WriterShortcut Save = new("file.save", "Ctrl+S", 'S');
     public static readonly WriterShortcut SaveAs = new("file.save-as", "Ctrl+Shift+S", 'S', Shift: true);
+    public static readonly WriterShortcut Find = new("edit.find", "Ctrl+F", 'F');
+    public static readonly WriterShortcut Replace = new("edit.replace", "Ctrl+H", 'H');
     public static readonly WriterShortcut AlignLeft = new("paragraph.left", "Ctrl+L", 'L');
     public static readonly WriterShortcut AlignCenter = new("paragraph.center", "Ctrl+E", 'E');
     public static readonly WriterShortcut AlignRight = new("paragraph.right", "Ctrl+R", 'R');
     public static readonly WriterShortcut Justify = new("paragraph.justify", "Ctrl+J", 'J');
 
     public static IReadOnlyList<WriterShortcut> All { get; } =
-        [New, Open, Save, SaveAs, AlignLeft, AlignCenter, AlignRight, Justify];
+        [New, Open, Save, SaveAs, Find, Replace, AlignLeft, AlignCenter, AlignRight, Justify];
 
     /// <summary>The shortcut <paramref name="input"/> presses, or null.</summary>
     public static WriterShortcut? PressedBy(UiInputEvent input)

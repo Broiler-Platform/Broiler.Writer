@@ -116,6 +116,33 @@ internal sealed class WriterPageLineIndex : IRichEditGeometry
         }
     }
 
+    /// <summary>Where each of <paramref name="matches"/> is on a page, with which of them it is. They are in reading order.</summary>
+    internal IEnumerable<(int Match, BRect Box)> GetMatchBounds(int page, IReadOnlyList<WriterMatch> matches)
+    {
+        foreach (IGrouping<int, Line> lines in _byPage[page].GroupBy(line => line.Paragraph))
+        {
+            // A long paragraph has only some of its places on this page.
+            (int Paragraph, int Offset) from = (lines.Key, lines.Min(line => line.Start));
+            int to = lines.Max(line => line.End);
+            int low = 0;
+            int high = matches.Count;
+            while (low < high)
+            {
+                int middle = low + ((high - low) / 2);
+                if ((matches[middle].Paragraph, matches[middle].End).CompareTo(from) <= 0)
+                    low = middle + 1;
+                else
+                    high = middle;
+            }
+
+            for (int match = low; match < matches.Count && matches[match].Paragraph == lines.Key && matches[match].Start < to; match++)
+            {
+                foreach (BRect box in WriterPageOccurrences.SelectionBoxes(_pages.Layout.Pages[page], _document, matches[match].RangeIn(_document)))
+                    yield return (match, box);
+            }
+        }
+    }
+
     private RichEditLineId Id(Line line) => new(_revision, line.PageIndex, line.Order);
 
     private RichEditLineGeometry Describe(Line line) => new(Id(line),

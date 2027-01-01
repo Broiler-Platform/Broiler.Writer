@@ -237,6 +237,30 @@ are remembered for the next start, in `writer.settings.json` beside the launcher
 local storage in the browser. Where nothing can be kept, the Writer starts the same way every time. A
 window too low for the share that was chosen shows what it can, and does not change the choice.
 
+## Find and replace
+
+**Ctrl+F** opens a strip over the document, and **Ctrl+H** adds a second row to it for what to put
+instead. It starts with what is selected, if that is part of one paragraph. Every result is marked while
+the strip is open, the one being shown has a frame as well, and the strip counts them. **Enter** and
+**Shift+Enter** go to the next and the one before, and say so when they go round the end. **F3** and
+**Shift+F3** do the same from anywhere, also after **Escape** has closed the strip; the status line then
+says what came of it. A search selects what it shows and does nothing else to a document.
+
+It looks for exactly what is typed, in the text and the tables of the document, across changes of
+formatting and with or without **Match case** and **Whole words**. What the view does not show is not
+found either, such as hidden text on a page. Headers, footers, notes and the text of shapes are not
+searched, which the strip says as well when it finds nothing. The box in the strip, or **Ctrl+F** in the
+pane, looks in the Formatting Codes, where `[Bold` can be found and gone to. Codes are not replaced.
+
+What is put in has the formatting of the first character it replaces, and everything around it keeps its
+own. **Replace all** is one step to undo, and never replaces again what it has just put in. A page
+number, a form's field and text marked as deleted are found, left as they are, and counted.
+
+`WriterTextSearch` finds, `WriterReplacement` replaces, and neither knows of a window. `WriterSearch` is
+a search while it goes on. A result belongs to one immutable document, so another document makes it out
+of date, and a document of more than some thirty pages is searched on another thread once the typing has
+paused.
+
 ## Keyboard
 
 | Keys | What they do |
@@ -244,10 +268,12 @@ window too low for the share that was chosen shows what it can, and does not cha
 | **Ctrl+N**, **Ctrl+O**, **Ctrl+S**, **Ctrl+Shift+S**, **Ctrl+P** | New, Open, Save, Save As, Print |
 | **Ctrl+Z**, **Ctrl+Y** | Undo, Redo |
 | **Ctrl+X**, **Ctrl+C**, **Ctrl+V**, **Ctrl+A** | Cut, Copy, Paste, Select all |
+| **Ctrl+F**, **Ctrl+H** | Find, Replace |
+| **F3**, **Shift+F3** | The next result, the one before |
 | **Ctrl+B**, **Ctrl+I**, **Ctrl+U** | Bold, Italic, Underline |
 | **Ctrl+L**, **Ctrl+E**, **Ctrl+R**, **Ctrl+J** | Align left, centre, right, justify |
 | **Ctrl+plus**, **Ctrl+minus**, **Ctrl+0** | Zoom in, out, back to 100% |
-| **F6**, **Shift+F6** | Move between the document, the Formatting Codes, the menu and a message |
+| **F6**, **Shift+F6** | Move between the document, the Formatting Codes, the menu, a message and the search |
 | **Ctrl+Shift+F3** | Show or hide the Formatting Codes |
 
 `WriterShortcuts` is the one table behind the menu, the tooltips and the key handler, so a key that

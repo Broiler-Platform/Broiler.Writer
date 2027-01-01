@@ -827,6 +827,7 @@ internal static partial class WriterPageLayout
             {
                 base.RenderCore(context);
                 ContinueSurround(context.RenderList);
+                PaintMatchesInFlow(context);
                 NoteContinuousCaret(context.Host);
                 return;
             }
@@ -849,6 +850,7 @@ internal static partial class WriterPageLayout
                     child.Render(context);
             }
             if (_embedded) context.RenderList.PopClip();
+            if (_embedded) PaintMatchesOnPages(context);
             if (_graphicsMode) context.Defer(PaintGraphics);
             if (!_graphicsMode && _draft is null && _pageSelection is { } range && _preview.PageCount > 0)
                 PaintSelection(context, range);
@@ -1283,6 +1285,7 @@ internal static partial class WriterPageLayout
                 _body.DocumentChanged -= BodyChanged;
                 _body.SelectionChanged -= BodyChanged;
                 _flow?.Dispose();
+                _flowMatches?.Dispose();
             }
             base.Dispose(disposing);
             if (disposing)

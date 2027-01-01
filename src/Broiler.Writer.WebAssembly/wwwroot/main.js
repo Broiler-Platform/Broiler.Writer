@@ -21,7 +21,7 @@ const CURSORS = {
 // Ctrl/Cmd chords the managed editor consumes; prevent the browser's own default so they reach it.
 // Copy/Cut/Paste (C/X/V) are deliberately excluded so the trusted clipboard events still fire.
 const SETTINGS_KEY = 'broiler.writer.settings.v1';
-const EDITOR_CTRL_KEYS = new Set(['b', 'i', 'u', 'z', 'y', 'a', 's', 'o', 'n']);
+const EDITOR_CTRL_KEYS = new Set(['b', 'i', 'u', 'z', 'y', 'a', 's', 'o', 'n', 'f', 'h']);
 
 let writerExports;
 let recovery, officeWebMenu;
@@ -119,6 +119,9 @@ function dispatchKey(event, down) {
     if ((event.ctrlKey || event.metaKey) && EDITOR_CTRL_KEYS.has(key.toLowerCase())) {
         // Keep the browser's Save-page / open / formatting defaults from firing; the managed editor
         // (and the app-level Ctrl+S / Ctrl+O accelerators) handle these instead.
+        event.preventDefault();
+    } else if (key === 'F3') {
+        // The browser would look in the page, which has no text of the document in it.
         event.preventDefault();
     } else if (!event.ctrlKey && !event.metaKey &&
         (key === 'Space' ? event.target !== textInput :

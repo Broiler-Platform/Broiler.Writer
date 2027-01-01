@@ -40,6 +40,9 @@ internal static class WriterPalette
     public static readonly BColor ProblemRule = BColor.FromArgb(0xFF, 0xE4, 0xBF, 0xBB);
     public static readonly BColor ProblemMark = BColor.FromArgb(0xFF, 0xB4, 0x23, 0x18);
 
+    // What a search found. Laid over the text, so it lets the letters through.
+    public static readonly BColor Match = BColor.FromArgb(0x55, 0xFF, 0xB4, 0x00);
+
     // The codes are beside the page and not another one: nearer to the canvas than the paper is, and
     // without a tint. The colour in the pane is that of the codes, which is the part that says something.
     public static readonly BColor FormatCodesSurface = BColor.FromArgb(0xFF, 0xF3, 0xF5, 0xF8);
