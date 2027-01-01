@@ -36,8 +36,9 @@ internal static class WriterTableFormatting
     internal static DocumentTable CopyTable(DocumentTable source, IReadOnlyList<TableRow>? rows = null,
         double? preferredWidth = null, double? widthPercent = null, bool setWidth = false,
         TableAlignment? alignment = null, bool? autoFit = null, double? leftIndent = null,
-        bool? keepTogether = null, IReadOnlyList<double>? widths = null) =>
-        new(source.ParagraphIndex, source.ParagraphCount, rows ?? source.Rows, widths ?? source.ColumnWidths,
+        bool? keepTogether = null, IReadOnlyList<double>? widths = null, (int Index, int Count)? paragraphs = null) =>
+        new(paragraphs?.Index ?? source.ParagraphIndex, paragraphs?.Count ?? source.ParagraphCount,
+            rows ?? source.Rows, widths ?? source.ColumnWidths,
             source.CellPadding, source.Position, source.KeepWithNext,
             setWidth ? preferredWidth : source.PreferredWidth, setWidth ? widthPercent : source.WidthPercent,
             alignment ?? source.Alignment, leftIndent ?? source.LeftIndent,
@@ -56,8 +57,9 @@ internal static class WriterTableFormatting
 
     internal static TableCell CopyCell(TableCell cell, IReadOnlyList<DocumentTable>? nested = null,
         TableCellPadding? padding = null, bool setPadding = false, CellVerticalAlignment? alignment = null,
-        Broiler.Graphics.Color.BColor? shading = null, CellBorders? borders = null) =>
-        new(cell.ParagraphIndex, cell.ParagraphCount, cell.ColumnIndex, cell.ColumnSpan, cell.RowSpan,
+        Broiler.Graphics.Color.BColor? shading = null, CellBorders? borders = null, (int Index, int Count)? paragraphs = null) =>
+        new(paragraphs?.Index ?? cell.ParagraphIndex, paragraphs?.Count ?? cell.ParagraphCount,
+            cell.ColumnIndex, cell.ColumnSpan, cell.RowSpan,
             shading ?? cell.Shading, borders ?? cell.Borders, cell.IsRowSpanContinuation, nested ?? cell.Tables,
             setPadding ? padding : cell.Padding, alignment ?? cell.VerticalAlignment, cell.Formula, cell.NumberFormat,
             cell.Value, cell.WrapText, cell.Note, cell.Hyperlink);

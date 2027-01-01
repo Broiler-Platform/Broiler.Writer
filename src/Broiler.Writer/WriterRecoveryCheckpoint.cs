@@ -62,7 +62,7 @@ internal static class WriterRecoveryCheckpoint
         if (bytes.LongLength > options.Limits.MaxDocumentBytes)
             throw new InvalidDataException("The recovery file exceeds the size limit.");
         if (format == Rtf && bytes.AsSpan().StartsWith("{\\rtf"u8))
-            return RtfReader.Read(bytes, options);
+            return Normalize(RtfReader.Read(bytes, options));
         if (format != DocxV1 || !IsDocx(bytes))
             throw new InvalidDataException("The recovery file does not match its format.");
 
@@ -81,7 +81,14 @@ internal static class WriterRecoveryCheckpoint
             }
         }
         stream.Position = 0;
-        return new DocxDocumentCodec().Read(stream, options);
+        return Normalize(new DocxDocumentCodec().Read(stream, options));
+
+        static DocumentReadResult Normalize(DocumentReadResult result)
+        {
+            RichTextDocument document = WriterTables.NormalizeContinuationCells(result.Document);
+            return ReferenceEquals(document, result.Document) ? result
+                : new DocumentReadResult(document, result.Diagnostics, result.Status, result.Resources, result.Metadata);
+        }
     }
 
     internal static bool IsDocx(ReadOnlySpan<byte> bytes) => bytes.StartsWith("PK\u0003\u0004"u8);
@@ -100,7 +107,8 @@ internal static class WriterRecoveryCheckpoint
                 : "The codec could not produce a complete recovery checkpoint. " + diagnostic);
         }
 
-        RichTextDocument recovered = readBack.Document;
+        original = WriterTables.NormalizeContinuationCells(original);
+        RichTextDocument recovered = WriterTables.NormalizeContinuationCells(readBack.Document);
         if (recovered.PlainText != original.PlainText ||
             recovered.ParagraphCount != original.ParagraphCount)
             throw new InvalidDataException("Recovery changed the document text or paragraph structure.");

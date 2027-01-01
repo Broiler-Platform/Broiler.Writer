@@ -1,3 +1,4 @@
+using Broiler.Documents;
 using Broiler.Documents.Model;
 using Broiler.Documents.Model.Tables;
 using Broiler.Graphics.Geometry;
@@ -156,6 +157,117 @@ public sealed class WriterTableTests
         Assert.Equal("D", split.Paragraphs[Assert.Single(split.Shapes).ParagraphIndex].Text);
     }
 
+    [Theory]
+    [InlineData(".rtf", 2, 1, "cell1\ncell3\ncell2\n\ncell4")]
+    [InlineData(".docx", 2, 1, "cell1\ncell3\ncell2\n\ncell4")]
+    [InlineData(".odt", 2, 1, "cell1\ncell3\ncell2\n\ncell4")]
+    [InlineData(".rtf", 2, 2, "cell1\ncell2\ncell3\ncell4\n\n\n")]
+    [InlineData(".docx", 2, 2, "cell1\ncell2\ncell3\ncell4\n\n\n")]
+    [InlineData(".odt", 2, 2, "cell1\ncell2\ncell3\ncell4\n\n\n")]
+    public void Cells_Merged_Downwards_Reopen_Unchanged_And_Can_Be_Split(string extension, int rows, int columns, string split)
+    {
+        using var host = new WriterUiHost(() => new BSize(1200, 800), () => 1, () => { }, _ => { });
+        using var app = new WriterApp(host, () => { });
+        var merged = MergedDocument(rows, columns);
+
+        Assert.True(app.LoadDocument(Write(merged, extension), "merged" + extension));
+
+        Assert.Equal(merged.PlainText, app.Document.PlainText);
+        Assert.Null(WriterTables.DescribeFirstSaveChange(merged, app.Document));
+        Assert.True(Assert.Single(app.Document.Tables).ValidateParagraphInvariants(out string? error), error);
+        app.Editor.Selection = RichTextRange.Caret(app.Document.PositionAt(1, 0));
+        Assert.True(app.Menu.CommandDispatcher!.TryExecute("table.split"));
+        Assert.Equal("Before\n" + split + "\nAfter", app.Document.PlainText);
+        Assert.Equal(4, DocumentTableTopologyAdapter.FromTable(Assert.Single(app.Document.Tables)).CellCount);
+    }
+
+    [Theory]
+    [InlineData(".rtf", ".rtf")]
+    [InlineData(".rtf", ".docx")]
+    [InlineData(".docx", ".rtf")]
+    [InlineData(".docx", ".docx")]
+    public void Text_In_A_Continuation_Cell_Survives_Opening_And_Saving(string opened, string saved)
+    {
+        using var host = new WriterUiHost(() => new BSize(1200, 800), () => 1, () => { }, _ => { });
+        using var app = new WriterApp(host, () => { });
+        var source = RichTextDocument.FromParagraphs(new[] { "Top", "Right", "", "covered", "Low", "After" }.Select(RichTextParagraph.Plain))
+            .WithTables([new DocumentTable(0, 5, [
+                new TableRow([new TableCell(0, 1, 0, rowSpan: 2), new TableCell(1, 1, 1)]),
+                new TableRow([new TableCell(2, 2, 0, isRowSpanContinuation: true), new TableCell(4, 1, 1)]),
+            ], [60, 60])]);
+
+        Assert.True(app.LoadDocument(Write(source, opened), "covered" + opened));
+
+        Assert.Equal(source.PlainText, app.Document.PlainText);
+        Assert.False(app.Menu.CommandDispatcher!.TryExecute("table.split"));
+        using var output = new MemoryStream();
+        Assert.True(app.WriteDocument(output, "covered" + saved));
+        Assert.False(app.IsModified);
+        output.Position = 0;
+        Assert.Equal(source.PlainText, Codec(saved).Read(output).Document.PlainText);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Empty_Continuation_Paragraphs_Go_And_Everything_After_Them_Moves_Up(bool cellOwnsParagraph)
+    {
+        // DOCX reads the paragraph as the continuation cell's own, RTF only names it.
+        int owned = cellOwnsParagraph ? 1 : 0;
+        var paragraphs = new[] { "Top", "Right", "", "Low", "", "Last", "Between", "Later", "After" }.Select(RichTextParagraph.Plain).ToArray();
+        paragraphs[2] = paragraphs[2].WithParagraphStyle(ParagraphStyle.Default with { Alignment = TextAlignment.Center });
+        var source = RichTextDocument.FromParagraphs(paragraphs)
+            .WithTables([
+                new DocumentTable(0, 6, [
+                    new TableRow([new TableCell(0, 1, 0, rowSpan: 3), new TableCell(1, 1, 1)]),
+                    new TableRow([new TableCell(2, owned, 0, isRowSpanContinuation: true), new TableCell(3, 1, 1)]),
+                    new TableRow([new TableCell(4, owned, 0, isRowSpanContinuation: true), new TableCell(5, 1, 1)]),
+                ], [60, 60]),
+                new DocumentTable(7, 1, [new TableRow([new TableCell(7, 1, 0)])], [100]),
+            ])
+            .WithShapes([new DocumentShape(3, 0, 0, 20, 20), new DocumentShape(8, 0, 0, 20, 20)])
+            .WithSections([new DocumentSection(0, 6, 1, 0), new DocumentSection(6, 3, 2, 12)]);
+
+        var normal = WriterTables.NormalizeContinuationCells(source);
+
+        Assert.Equal("Top\nRight\nLow\nLast\nBetween\nLater\nAfter", normal.PlainText);
+        Assert.Equal((0, 4), (normal.Tables[0].ParagraphIndex, normal.Tables[0].ParagraphCount));
+        // The index of the merged cell: on any other, the RTF writer repeats the text of the next cell.
+        Assert.Equal(new[] { (0, 1), (1, 1), (0, 0), (2, 1), (0, 0), (3, 1) },
+            normal.Tables[0].Rows.SelectMany(row => row.Cells).Select(cell => (cell.ParagraphIndex, cell.ParagraphCount)));
+        Assert.Equal((5, 1), (normal.Tables[1].ParagraphIndex, normal.Tables[1].Rows[0].Cells[0].ParagraphCount));
+        Assert.Equal(new[] { 2, 6 }, normal.Shapes.Select(shape => shape.ParagraphIndex));
+        Assert.Equal(new[] { (0, 4), (4, 3) }, normal.Sections.Select(section => (section.ParagraphIndex, section.ParagraphCount)));
+        Assert.Same(normal, WriterTables.NormalizeContinuationCells(normal));
+    }
+
+    [Theory]
+    [InlineData("object")]
+    [InlineData("list number")]
+    [InlineData("keep with next")]
+    [InlineData("page break")]
+    public void A_Continuation_Paragraph_That_Matters_Outside_Its_Cell_Stays(string content)
+    {
+        var source = RichTextDocument.FromParagraphs(new[] { "Top", "Right", "", "Low", "After" }.Select(RichTextParagraph.Plain))
+            .WithTables([new DocumentTable(0, 4, [
+                new TableRow([new TableCell(0, 1, 0, rowSpan: 2), new TableCell(1, 1, 1)]),
+                new TableRow([new TableCell(2, 0, 0, isRowSpanContinuation: true), new TableCell(3, 1, 1)]),
+            ], [60, 60])]);
+        source = content == "object" ? source.WithShapes([new DocumentShape(2, 0, 0, 20, 20)])
+            : source.ApplyParagraphStyle(RichTextRange.Caret(source.PositionAt(2, 0)), content switch
+            {
+                "list number" => ParagraphStyleDelta.WithListKind(ListKind.Numbered),
+                "keep with next" => new ParagraphStyleDelta { KeepWithNext = true },
+                _ => new ParagraphStyleDelta { PageBreakBefore = true },
+            });
+
+        var normal = WriterTables.NormalizeContinuationCells(source);
+
+        Assert.Equal(source.PlainText, normal.PlainText);
+        var covered = normal.Tables[0].Rows[1].Cells[0];
+        Assert.Equal((2, 1), (covered.ParagraphIndex, covered.ParagraphCount));
+    }
+
     [Fact]
     public void Touch_In_Rendered_Cell_Padding_Targets_The_Structural_Cell()
     {
@@ -181,5 +293,27 @@ public sealed class WriterTableTests
         app.Dispatch(UiInputEvent.FromTouchContact(new TouchContactEvent(header, 1, hit, TouchContactState.Released)));
         Assert.Single(content.Children.OfType<StandardButton>(), button => button.Text == "Go to body").Click();
         Assert.Equal(app.Document.PositionAt(1, 0), app.Editor.Selection.Focus);
+    }
+
+    /// <summary>A 2 x 2 table of cell1 to cell4, merged from its first cell, between Before and After.</summary>
+    internal static RichTextDocument MergedDocument(int rows, int columns)
+    {
+        var source = RichTextDocument.FromParagraphs(new[] { "Before", "cell1", "cell2", "cell3", "cell4", "After" }.Select(RichTextParagraph.Plain))
+            .WithTables([new DocumentTable(1, 4, [
+                new TableRow([new TableCell(1, 1, 0), new TableCell(2, 1, 1)]),
+                new TableRow([new TableCell(3, 1, 0), new TableCell(4, 1, 1)]),
+            ], [60, 60])]);
+        var at = WriterTables.At(source, source.PositionAt(1, 0))!;
+        return WriterTables.Modify(source, at, "merge", endpoint: at with { Row = rows - 1, Column = columns - 1 }).Document;
+    }
+
+    internal static DocumentCodec Codec(string extension) => WriterDocumentFormats.CreateDefault().FindForSave(extension)!.Codec;
+
+    private static MemoryStream Write(RichTextDocument document, string extension)
+    {
+        var stream = new MemoryStream();
+        Codec(extension).Write(document, stream);
+        stream.Position = 0;
+        return stream;
     }
 }

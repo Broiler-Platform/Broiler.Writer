@@ -513,7 +513,7 @@ internal sealed partial class BrowserWriterDemo : IDisposable
                 }
                 ReplaceDocument(() =>
                 {
-                    _editor.Document = result.Document;
+                    _editor.Document = WriterTables.NormalizeContinuationCells(result.Document);
                     _editor.Selection = RichTextRange.Caret(RichTextDocument.Start);
                 });
                 _resources = result.Resources;
