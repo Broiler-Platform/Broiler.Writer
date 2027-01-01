@@ -23,7 +23,9 @@ public sealed class WriterWorkspaceTests
     [Theory]
     [InlineData(1120, 780, false)]
     [InlineData(651, 511, false)]
+    [InlineData(399, 640, true)]
     [InlineData(360, 640, true)]
+    [InlineData(240, 640, true)]
     public void A_First_Start_Shows_The_Page_And_Where_The_Codes_Are(double width, double height, bool compact)
     {
         using var session = new WriterSession(width, height, compactMode: compact, codes: false);
@@ -33,8 +35,12 @@ public sealed class WriterWorkspaceTests
         Assert.Contains("Ctrl+Shift+F3", show.ToolTipText);
         AssertInside(show.Bounds, session.App.StatusBar.Bounds);
 
-        // Words where there is room for them, and the picture of a code where there is not.
-        Assert.Equal(width > 400, session.DrawnText().Contains("Show codes") || show.IconPainter is null);
+        // Words where there is room for them, and the picture of a code where there is not. On a phone that
+        // depends on the font: in Segoe UI the words fit into 360, and in wider letters they do not.
+        bool hasWords = show.IconPainter is null;
+        Assert.Equal(hasWords, session.DrawnText().Contains("Show codes"));
+        if (width is > 400 or < 300)
+            Assert.Equal(width > 400, hasWords);
 
         session.Click(show);
         AssertPane(session, shown: true);

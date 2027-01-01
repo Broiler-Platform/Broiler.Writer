@@ -147,22 +147,30 @@ public sealed class WriterFontControlsTests
         Assert.Same(before, session.App.Document);
     }
 
-    [Fact]
-    public void A_Font_Is_Chosen_From_The_List_With_The_Mouse()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_Font_Is_Chosen_From_The_List_With_The_Mouse(bool isFarDown)
     {
         using WriterSession session = Open("one two", (0, 7, 20));
+        // The list opens where the font is that the text has, as Segoe UI is far down in it on Windows.
+        string? before = isFarDown ? WriterFonts.Families(null)[^3] : null;
+        if (before is not null)
+            session.App.Editor.Document = RichTextDocument.FromParagraphs([session.App.Document.Paragraphs[0].ApplyInlineStyle(0, 7, InlineStyleDelta.WithFontFamily(before))]);
         Select(session, 0, 0, 0, 3);
         WriterValueBox box = session.App.Fonts.Family;
         session.Click(box);
         Assert.True(box.IsOpen);
         session.App.RenderFrame();
+        BPoint secondRow = new(box.OverlayBounds.Left + 20, box.OverlayBounds.Top + 26 + 13);
+        session.Wheel(secondRow, notches: 1000);
         string second = box.Choices[1];
-        session.Click(new BPoint(box.OverlayBounds.Left + 20, box.OverlayBounds.Top + 26 + 13));
+        session.Click(secondRow);
 
         Assert.False(box.IsOpen);
         Assert.Equal(second, box.Value);
         Assert.Equal((second, 20f), (session.App.Document.Paragraphs[0].StyleAt(1).FontFamily, session.App.Document.Paragraphs[0].StyleAt(1).FontSize));
-        Assert.Null(session.App.Document.Paragraphs[0].StyleAt(5).FontFamily);
+        Assert.Equal(before, session.App.Document.Paragraphs[0].StyleAt(5).FontFamily);
         session.Type("1");
         Assert.Equal("1 two", session.App.Document.PlainText);
     }
