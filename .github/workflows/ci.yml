@@ -118,8 +118,11 @@ jobs:
       - name: Build
         run: dotnet build Broiler.Android.Writer.slnx -c Release
 
-  android-emulator:
-    name: Android head on an emulator
+  # The same for Android, on an emulator of a phone. What goes wrong there is between Android and the Writer: the
+  # keyboard of the screen, a phone that is turned, an application that is ended behind the home screen. None of
+  # that shows in a build.
+  android-from-outside:
+    name: Android head from outside
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -129,58 +132,45 @@ jobs:
       - name: Set up
         uses: ./.github/actions/setup-broiler
 
-      - name: Install the Android workload
-        run: dotnet workload install android
-
-      - name: Build an apk
-        run: dotnet build src/Broiler.Writer.Android/Broiler.Writer.Android.csproj -c Debug -p:BroilerAndroidAbis=android-x64
-
+      # Starts while the application is built. Only its group may use the processor for it as it comes.
       - name: Start an emulator
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
-          export ANDROID_USER_HOME="$HOME/.android" ANDROID_AVD_HOME="$HOME/.android/avd"; mkdir -p "$ANDROID_AVD_HOME"
+          export ANDROID_USER_HOME="$HOME/.android" ANDROID_AVD_HOME="$HOME/.android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
           tools="$ANDROID_HOME/cmdline-tools/latest/bin"
-          yes | "$tools/sdkmanager" emulator platform-tools 'system-images;android-34;google_apis;x86_64' > /dev/null
-          echo no | "$tools/avdmanager" create avd -n writer -k 'system-images;android-34;google_apis;x86_64' -d pixel_6
-          nohup "$ANDROID_HOME/emulator/emulator" -avd writer -no-window -gpu swiftshader_indirect -no-audio -no-boot-anim -no-snapshot > "$RUNNER_TEMP/emulator.log" 2>&1 &
-          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"; export PATH="$ANDROID_HOME/platform-tools:$PATH"
-          sleep 15; "$ANDROID_HOME/emulator/emulator" -accel-check; head -40 "$RUNNER_TEMP/emulator.log"; ls "$ANDROID_AVD_HOME"; df -h "$HOME" | tail -1
-          timeout 180 adb wait-for-device || { tail -40 "$RUNNER_TEMP/emulator.log"; exit 1; }
-          for i in $(seq 1 150); do [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && break; sleep 2; done
-          adb shell getprop ro.build.version.release; adb shell wm size; adb shell wm density
+          image='system-images;android-34;google_apis;x86_64'
+          (yes || true) | "$tools/sdkmanager" emulator platform-tools "$image" > /dev/null
+          echo no | "$tools/avdmanager" create avd -n writer -k "$image" -d pixel_6 > /dev/null
+          nohup "$ANDROID_HOME/emulator/emulator" -avd writer -no-window -gpu swiftshader_indirect -no-audio -no-boot-anim \
+            -no-snapshot -no-metrics > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
 
-      - name: Use the Writer on it
+      - name: Install the Android workload
+        run: dotnet workload install android
+
+      - name: Build an apk for it
+        run: dotnet build src/Broiler.Writer.Android/Broiler.Writer.Android.csproj -c Debug -p:BroilerAndroidAbis=android-x64
+
+      - name: Wait for the emulator
         run: |
-          set +e; mkdir -p "$RUNNER_TEMP/phone"; cd "$RUNNER_TEMP/phone"; n=0
-          shot() { n=$((n+1)); f=$(printf '%02d-%s' $n "$1"); adb exec-out screencap -p > full.png; convert full.png -resize 432x "$f.png" 2>/dev/null || cp full.png "$f.png"; rm -f full.png; }
-          keys() { adb shell dumpsys input_method | grep -oE 'mInputShown=(true|false)' | head -1; }
-          tapon() { adb shell uiautomator dump /sdcard/ui.xml > /dev/null; adb pull /sdcard/ui.xml ui.xml > /dev/null; python3 - "$1" <<'PY' > tap.txt
-          import re,sys
-          t=open('ui.xml',encoding='utf-8').read()
-          for m in re.finditer(r'<node [^>]*>',t):
-              n=m.group(0)
-              if re.search(r'(text|content-desc)="'+sys.argv[1]+'"',n,re.I):
-                  a=list(map(int,re.findall(r'\d+',re.search(r'bounds="([^"]*)"',n).group(1)))); print((a[0]+a[2])//2,(a[1]+a[3])//2); break
-          PY
-          [ -s tap.txt ] && adb shell input tap $(cat tap.txt) || echo "nothing called $1"; }
-          adb install -r "$(find "$GITHUB_WORKSPACE/src/Broiler.Writer.Android/bin/Debug" -name '*-Signed.apk' | head -1)"
-          adb shell settings put system accelerometer_rotation 0
-          adb logcat -c
-          activity=$(adb shell cmd package resolve-activity --brief org.broiler.writer | tail -1 | tr -d '\r'); echo "$activity"
-          adb shell am start -W -n "$activity"; sleep 8; shot start; echo "keyboard at the start: $(keys)"
-          adb shell input tap 540 900; sleep 3; shot touched; echo "keyboard after touching the page: $(keys)"
-          adb shell input text 'Typed%son%sa%sphone'; sleep 2; shot typed
-          adb shell input swipe 300 620 300 620 900; sleep 2; shot long-press
-          adb shell input keyevent BACK; sleep 1; echo "keyboard after Back: $(keys)"; shot back
-          adb shell settings put system user_rotation 1; sleep 4; shot turned; adb shell settings put system user_rotation 0; sleep 4; shot turned-back
-          adb shell input keyevent HOME; sleep 3; adb shell am kill org.broiler.writer; sleep 2; echo "running after it was ended: $(adb shell pidof org.broiler.writer)"
-          adb shell am start -W -n "$activity"; sleep 7; shot brought-back
-          adb shell input tap 540 900; sleep 2; adb shell input keycombination 113 47; sleep 4; shot save; adb shell input keyevent BACK; sleep 1; adb shell input keyevent BACK; sleep 2; shot save-cancelled
-          adb shell input keycombination 113 47; sleep 4; tapon SAVE; sleep 4; shot saved
-          adb shell 'ls -la /sdcard/Download /sdcard/Documents 2>/dev/null'; adb shell 'cat /sdcard/Download/*.rtf /sdcard/Documents/*.rtf 2>/dev/null' | head -5
-          adb logcat -d -b crash | head -40; adb logcat -d | grep -iE 'broiler|mono-rt|AndroidRuntime' | tail -30
-          for f in *.png; do echo "PICTURE $f"; base64 -w 3000 "$f"; echo "PICTURE END"; done
+          timeout 300 adb wait-for-device || { cat "$RUNNER_TEMP/emulator.log"; exit 1; }
+          timeout 300 sh -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 2; done'
+          adb install -r "$(find src/Broiler.Writer.Android/bin/Debug -name '*-Signed.apk' | head -1)"
+
+      - name: Test
+        run: dotnet test src/Broiler.Writer.Android.Tests/Broiler.Writer.Android.Tests.csproj -c Release
+        env:
+          BROILER_WRITER_PICTURES: ${{ runner.temp }}/pictures
+
+      - name: Keep the pictures
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-pictures
+          path: ${{ runner.temp }}/pictures
+          if-no-files-found: ignore
 
   # Disabled until WebAssembly head is migrated from submodules to NuGet packages:
   # webassembly:

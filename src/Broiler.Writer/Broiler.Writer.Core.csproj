@@ -22,6 +22,7 @@
     <InternalsVisibleTo Include="Broiler.Writer.Windows" />
     <InternalsVisibleTo Include="Broiler.Writer.Linux" />
     <InternalsVisibleTo Include="Broiler.Writer.Android" />
+    <InternalsVisibleTo Include="Broiler.Writer.Android.Tests" />
     <InternalsVisibleTo Include="Broiler.Writer.FormatCodes.Tests" />
     <InternalsVisibleTo Include="Broiler.Writer.WebAssembly" />
     <InternalsVisibleTo Include="Broiler.Office" />

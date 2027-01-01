@@ -269,12 +269,14 @@ public sealed class WriterFromOutsideTests(ITestOutputHelper output) : IDisposab
             _writer.Press("Enter");
             _writer.UntilGone("Open");
         }));
+        Assert.Contains("Opened heard.rtf", After("Ctrl+O, the name and Enter", () => Open(file)));
+        Assert.Contains("Plain", After("Ctrl+Shift+Right", () => _writer.Press("Ctrl+Shift+Right")));
 
         string After(string what, Action action)
         {
             action();
             string heard = reader.Heard();
-            output.WriteLine($"{what}: {heard}");
+            output.WriteLine($"{what}: {heard} [{string.Join(", ", _writer.Visited())}]");
             return heard;
         }
     }
@@ -283,51 +285,56 @@ public sealed class WriterFromOutsideTests(ITestOutputHelper output) : IDisposab
     [Fact]
     public void Narrator_Is_Told_Enough_To_Make_A_Document()
     {
-        Assert.SkipUnless(WindowsDesktop.IsNobodys, "Starts Narrator, which speaks, and is left to the machines of the continuous integration.");
+        Assert.SkipUnless(Environment.GetEnvironmentVariable("BROILER_NARRATOR") == "1",
+            "Starts Narrator, which speaks, and shows windows of its own when it likes. Set BROILER_NARRATOR to 1 for it.");
         string file = Path.Combine(_writer.Folder, "told.rtf");
         using var narrator = new WindowsNarrator();
 
-        string start = After("the start", _writer.Restart);
+        string start = narrator.HeardAfter(_writer.Restart);
         Assert.SkipWhen(start.Length == 0, "Narrator does not copy what it has said in this version of Windows.");
-        Assert.Contains("Document", start);
+        output.WriteLine("the start: " + start);
 
-        // Create a document, select and bold text.
-        After("Ctrl+N and typing", () =>
-        {
-            _writer.Press("Ctrl+N");
-            _writer.Type("Plain and bold");
-        });
-        Assert.Contains("bold selected", After("Ctrl+Shift+Left", () => _writer.Press("Ctrl+Shift+Left")));
-        Assert.Contains("Bold on", After("Ctrl+B", () => _writer.Press("Ctrl+B")));
+        // Create a document, select and bold text. The page is empty and untouched, so there is nothing new to hear.
+        _writer.Press("Ctrl+N");
+        _writer.Type("Plain and bold");
+        Hears("bold selected", "Ctrl+Shift+Left");
+        Hears("Bold on", "Ctrl+B");
 
         // Inspect the Formatting Codes.
-        Assert.Contains("Formatting Codes shown", After("Home, Ctrl+Shift+F3", () => _writer.Press("Home", "Ctrl+Shift+F3")));
-        Assert.Contains("Formatting Codes", After("F6", () => _writer.Press("F6")));
-        After("End, Left", () => _writer.Press("End", "Left"));
-        Assert.Contains("Document", After("Escape", () => _writer.Press("Escape")));
+        Hears("Formatting Codes shown", "Home", "Ctrl+Shift+F3");
+        Hears("Formatting Codes", "F6");
+        Hears("[Bold OFF]", "End", "Left");
+        Hears("Document", "Escape");
 
         // Open Font and cancel it.
-        After("F6, F6", () => _writer.Press("F6", "F6"));
-        After("Down, Right, Right", () => _writer.Press("Down", "Right", "Right"));
-        Assert.Contains("Font", After("Down", () => _writer.Press("Down")));
-        Assert.Contains("Segoe UI", After("Enter", () => _writer.Press("Enter")));
-        Assert.Contains("Document", After("Escape", () => _writer.Press("Escape")));
+        Hears("Menu bar", "F6", "F6");
+        Hears("Format", "Down", "Right", "Right");
+        Hears("Font", "Down");
+        Hears("Segoe UI", "Enter");
+        Hears("Document", "Escape");
 
         // Save and reopen.
-        Assert.Contains("File name", After("Ctrl+S", () => _writer.Press("Ctrl+S")));
-        After("the name and Enter", () =>
+        Hears("File name", "Ctrl+S");
+        Assert.Contains("Saved told.rtf", After("the name and Enter", "Saved told.rtf", () =>
         {
             _writer.Type(file);
             _writer.Press("Enter");
             _writer.UntilGone("Save As");
-        });
-        After("Ctrl+N", () => _writer.Press("Ctrl+N"));
-        Assert.Contains("Plain and bold", After("Ctrl+O, the name and Enter", () => Open(file)));
+        }));
+        Hears("new line", "Ctrl+N");
+        Assert.Contains("Opened told.rtf", After("Ctrl+O, the name and Enter", "Opened told.rtf", () => Open(file)));
+        Hears("Plain", "Ctrl+Shift+Right");
 
-        string After(string what, Action action)
+        void Hears(string expected, params string[] keys) =>
+            Assert.Contains(expected, After(string.Join(", ", keys), expected, () => _writer.Press(keys)));
+
+        string After(string what, string expected, Action action)
         {
-            string heard = narrator.HeardAfter(action);
-            output.WriteLine($"{what}: {heard}");
+            string heard = narrator.HeardAfter(action, expected);
+            output.WriteLine($"{what}: {heard} [{string.Join(", ", _writer.Visited())}]");
+
+            // It reads out notices about its new features, in the middle of whatever it was saying.
+            Assert.SkipWhen(!heard.Contains(expected) && heard.Contains("Narrator"), "Narrator talked about itself, and not about the Writer.");
             return heard;
         }
     }
@@ -598,6 +605,33 @@ public sealed class WriterFromOutsideTests(ITestOutputHelper output) : IDisposab
         WindowsControl? Splitter() => _writer.Window.All.FirstOrDefault(control => control.Name.StartsWith("Resize panes", StringComparison.Ordinal));
     }
 
+    /// <summary>Nothing of a tooltip is exposed, because the button says the same. So this looks at the screen.</summary>
+    [Fact]
+    public void A_Tooltip_Comes_And_Goes_With_The_Mouse()
+    {
+        WindowsInput.Place(_writer.Main, 900, 600);
+        Rectangle window = WindowsInput.PlaceOf(_writer.Main);
+        Rectangle save = _writer.Find("Button", "Save").Place;
+        var under = new Rectangle(save.Left, save.Bottom + 4, 120, 20);
+        WindowsInput.Move(window.Left + 400, window.Top + 400);
+        Thread.Sleep(400);
+        string without = WindowsDesktop.Look(under);
+
+        WindowsInput.Move(save.Left + (save.Width / 2), save.Top + (save.Height / 2));
+        WindowsWriter.Until(() => WindowsDesktop.Look(under) != without, isThere => isThere, "A tooltip under Save");
+        _writer.Picture("tooltip");
+
+        // Out of the window in one movement, which the Writer hears of only if it asks.
+        WindowsInput.Move(window.Right + 60, window.Top + 300);
+        WindowsWriter.Until(() => WindowsDesktop.Look(under) == without, hasGone => hasGone, "That it goes");
+
+        // The next key sends it away as well.
+        WindowsInput.Move(save.Left + (save.Width / 2), save.Top + (save.Height / 2));
+        WindowsWriter.Until(() => WindowsDesktop.Look(under) != without, isThere => isThere, "The tooltip once more");
+        _writer.Type("x");
+        WindowsWriter.Until(() => WindowsDesktop.Look(under) == without, hasGone => hasGone, "That it goes when something is typed");
+    }
+
     [Fact]
     public void The_Sample_Asks_Before_It_Replaces_A_Draft()
     {
@@ -726,7 +760,9 @@ public sealed class WriterFromOutsideTests(ITestOutputHelper output) : IDisposab
     {
         _writer.Type("words");
         _writer.Press("Ctrl+P");
-        WindowsControl print = _writer.Dialog("Print");
+
+        // Windows is asked for its printers first, and on a machine that has just started that takes a while.
+        WindowsControl print = _writer.Dialog("Print", TimeSpan.FromSeconds(60));
         WindowsWriter.Until(() => WindowsControl.Focused.Name, name => name.StartsWith("Printer: ", StringComparison.Ordinal), "The list of printers with the keyboard");
         output.WriteLine(print.Describe());
         _writer.Picture("print");

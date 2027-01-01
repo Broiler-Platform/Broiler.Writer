@@ -64,6 +64,38 @@ internal static class WriterWords
     private static bool IsEndOfLine(Rune character) => character.Value is >= 0x0A and <= 0x0D or 0x85 or 0x2028 or 0x2029;
 
     /// <summary>
+    /// The word at a place of a text, for somebody who points at it: also where that is the end of the word, and with
+    /// the apostrophe in it. Start and end are the same where there is none.
+    /// </summary>
+    public static (int Start, int End) At(string text, int index)
+    {
+        int end = index;
+        if (index < text.Length && IsPart(index))
+        {
+            end++;
+            while (end < text.Length && IsInside(end))
+                end++;
+        }
+
+        int start = index;
+        if (index > 0 && IsPart(index - 1) && (end == index || IsInside(index)))
+        {
+            start--;
+            while (start > 0 && IsInside(start))
+                start--;
+        }
+
+        return (start, end);
+
+        bool IsPart(int at) => char.IsLetterOrDigit(text, at) || char.IsSurrogate(text[at]) || text[at] == '_' || IsApostrophe(at);
+
+        bool IsInside(int at) => char.IsLowSurrogate(text[at]) || !IsEdge(text, at) || IsApostrophe(at) || IsApostrophe(at - 1);
+
+        bool IsApostrophe(int at) => text[at] is '\'' or '\u2019' && at > 0 && at + 1 < text.Length &&
+            char.IsLetter(text[at - 1]) && char.IsLetter(text[at + 1]);
+    }
+
+    /// <summary>
     /// Whether a word can begin or end between the two characters at <paramref name="index"/>. It can
     /// unless a letter, a digit, a mark or an underscore is on both sides. An apostrophe and a hyphen
     /// are edges, so that looking for "harbour" as a whole word finds "harbour's" as well.

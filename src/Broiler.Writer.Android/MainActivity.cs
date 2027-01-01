@@ -9,7 +9,10 @@ using Android.OS;
 using Android.Provider;
 using Android.Views;
 using Android.Widget;
+using Broiler.Graphics.Geometry;
+using Broiler.Graphics.RenderList;
 using Broiler.Hosting.Android;
+using Broiler.UI;
 
 namespace Broiler.Writer.Android;
 
@@ -30,6 +33,8 @@ public sealed class MainActivity : Activity
     private const string LegacyRecoveryFileName = "writer-recovery.rtf";
     private const string SettingsFileName = "writer.settings.json";
     private AndroidBroilerView? _view;
+    private WriterKeyboardView? _keyboard;
+    private BSize _drawnIn;
     private WriterUiHost? _host;
     private WriterApp? _app;
     private global::Android.Net.Uri? _currentDocumentUri;
@@ -57,7 +62,7 @@ public sealed class MainActivity : Activity
             _view.Present,
             _view.GetClipboardText,
             _view.SetClipboardText,
-            _view.NotifyCaretChanged,
+            caret => _keyboard?.Follow(caret),
             getRenderer: () => _view.Renderer);
         _app = new WriterApp(
             _host,
@@ -72,17 +77,43 @@ public sealed class MainActivity : Activity
             wakeUiThread: () => _view.PostToUiThread(_view.InvalidateFrame),
             settings: FilesDir?.AbsolutePath is string files ? new WriterSettingsFile(Path.Combine(files, SettingsFileName)) : null);
 
-        _view.RenderFrame = _app.RenderFrame;
-        _view.DispatchInput = _app.Dispatch;
+        _view.RenderFrame = RenderFrame;
         _view.GetSession = () => _app.Session;
+        _view.Focusable = false;
+        _view.FocusableInTouchMode = false;
+        _keyboard = new WriterKeyboardView(this, new WriterScreenKeyboard(() => _app?.Session.FocusedElement as IUiTextEditor, _app.Dispatch));
+        _view.DispatchInput = input =>
+        {
+            _app.Dispatch(input);
+            _keyboard.Touched(input);
+        };
         var content = new AndroidInsetLayout(this);
+        content.AddView(_keyboard, new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MatchParent,
+            ViewGroup.LayoutParams.MatchParent));
         content.AddView(_view, new FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MatchParent,
             ViewGroup.LayoutParams.MatchParent));
         SetContentView(content);
 
-        if (savedInstanceState is null)
-            RestoreRecovery();
+        // Android may end an application nobody looks at, and starts it with a saved state then. Nothing of the document
+        // is in that.
+        RestoreRecovery();
+    }
+
+    private BRenderList? RenderFrame()
+    {
+        BRenderList? frame = _app?.RenderFrame();
+
+        // After the phone was turned, or its keyboard came or went, the first frame is still drawn on a surface of the
+        // size before. Android cuts it off or does not show it at all, and shows the next one.
+        if (_view is { } view && view.ViewportSize != _drawnIn)
+        {
+            _drawnIn = view.ViewportSize;
+            view.InvalidateFrame();
+        }
+
+        return frame;
     }
 
     protected override void OnResume()
@@ -93,7 +124,11 @@ public sealed class MainActivity : Activity
 
     protected override void OnPause()
     {
-        SaveRecovery();
+        // Somebody who leaves has been asked, and has saved the draft or does not want it. It came back all the same.
+        if (IsFinishing)
+            DeleteRecovery();
+        else
+            SaveRecovery();
         _view?.SetResumed(false);
         base.OnPause();
     }
@@ -105,6 +140,7 @@ public sealed class MainActivity : Activity
         _host?.Dispose();
         _app = null;
         _host = null;
+        _keyboard = null;
         _view = null;
         base.OnDestroy();
     }
@@ -275,6 +311,21 @@ public sealed class MainActivity : Activity
         catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException)
         {
             global::Android.Util.Log.Warn("Broiler.Writer", "Recovery checkpoint was not replaced. " + error.Message);
+        }
+    }
+
+    private void DeleteRecovery()
+    {
+        if (FilesDir?.AbsolutePath is not string directory)
+            return;
+        try
+        {
+            File.Delete(Path.Combine(directory, RecoveryFileName));
+            File.Delete(Path.Combine(directory, LegacyRecoveryFileName));
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            global::Android.Util.Log.Warn("Broiler.Writer", "Recovery checkpoint was not removed. " + error.Message);
         }
     }
 

@@ -67,12 +67,14 @@ internal sealed class WindowsWriter : IDisposable
             handle => !handle.IsNull, "The window of the Writer");
         Window = WindowsControl.Of(Main);
         WindowsControl.Automation.AddNotificationEventHandler(WindowsControl.Automation.ElementFromHandle(Main), TreeScope.TreeScope_Subtree, null!, _listener);
+
+        // Whatever else has just been started, such as Narrator, may have the front for a while.
         Until(() =>
         {
             if (WindowsInput.Foreground().Process != _process.Id)
                 WindowsInput.BringToFront(Main);
             return WindowsInput.Foreground();
-        }, front => front.Process == _process.Id, "The Writer in front of everything else");
+        }, front => front.Process == _process.Id, () => "The Writer in front of everything else", TimeSpan.FromSeconds(40));
     }
 
     /// <summary>Ends the Writer without asking it, and starts it again.</summary>
@@ -92,9 +94,9 @@ internal sealed class WindowsWriter : IDisposable
             () => $"{kind} '{name}' in\n{within.Describe()}\n")!;
 
     /// <summary>The window of a dialog, by its title.</summary>
-    public WindowsControl Dialog(string title) =>
+    public WindowsControl Dialog(string title, TimeSpan? patience = null) =>
         WindowsControl.Of(Until(() => WindowsInput.WindowsOf(_process.Id).FirstOrDefault(window => window.Title == title).Handle,
-            handle => !handle.IsNull, () => $"A window called '{title}' beside {string.Join(", ", Titles)}"));
+            handle => !handle.IsNull, () => $"A window called '{title}' beside {string.Join(", ", Titles)}", patience));
 
     public void UntilGone(string title) => Until(() => !Titles.Contains(title), isGone => isGone, "That '" + title + "' goes");
 

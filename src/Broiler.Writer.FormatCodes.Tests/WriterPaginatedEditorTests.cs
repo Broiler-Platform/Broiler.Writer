@@ -43,7 +43,7 @@ public sealed class WriterPaginatedEditorTests
         };
         using var pages = new DocumentPaginator(settings).Paginate(document, DocumentPaginator.PreferredSetup(document),
             TestContext.Current.CancellationToken);
-        var index = new WriterPageLineIndex(pages, document);
+        var index = new WriterPageLineIndex(pages, document, "");
         var piece = Assert.Single(Assert.Single(pages.Layout.Pages[0].Lines).Pieces);
         var line = index.GetLine(document.PositionAt(0, 1))!.Value;
         var left = new BPoint(piece.X + piece.Width * .32, line.Top + line.Height / 2);

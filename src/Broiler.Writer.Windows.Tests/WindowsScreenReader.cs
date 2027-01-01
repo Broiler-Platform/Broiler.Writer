@@ -2,6 +2,8 @@ using System.Diagnostics;
 using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.Win32;
+using Windows.Win32.Foundation;
+using Windows.Win32;
 
 namespace Broiler.Writer.Windows.Tests;
 
@@ -116,24 +118,53 @@ internal sealed class WindowsNarrator : IDisposable
 {
     public WindowsNarrator()
     {
-        // No tour, and no window of its own in front.
-        foreach ((string key, string name) in new[] { ("QuickStart", "RunQuickStart"), ("NarratorHome", "AutoStart") })
-            Registry.SetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Narrator\" + key, name, 0);
+        // No tour, and no window of its own in front, for somebody who starts it for the first time.
+        if (WindowsDesktop.IsNobodys)
+        {
+            foreach ((string key, string name) in new[] { ("QuickStart", "RunQuickStart"), ("NarratorHome", "AutoStart") })
+                Registry.SetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Narrator\" + key, name, 0);
+        }
+
         Process.Start(new ProcessStartInfo("narrator.exe") { UseShellExecute = true });
-        Thread.Sleep(6000);
+
+        // Some seconds later it shows what is new in it, and that takes the front.
+        for (var patience = Stopwatch.StartNew(); patience.Elapsed < TimeSpan.FromSeconds(25); Thread.Sleep(500))
+        {
+            HWND front = WindowsInput.Foreground().Window;
+            if (!IsNews(front))
+                continue;
+            WindowsInput.Press("Escape");
+            Thread.Sleep(700);
+            if (IsNews(WindowsInput.Foreground().Window))
+                PInvoke.PostMessage(front, PInvoke.WM_CLOSE, default, default);
+        }
+
+        static bool IsNews(HWND window) => WindowsInput.TitleOf(window) is "Narrator updates" or "Speech recap";
     }
 
-    /// <summary>Does something and returns what was said last. Nothing where Narrator does not copy.</summary>
-    public string HeardAfter(Action action)
+    /// <summary>
+    /// Does something and returns what was said last, or nothing where Narrator does not copy. It has a voice and is
+    /// behind with it after something long was typed, so this asks again until it has come to <paramref name="expected"/>.
+    /// </summary>
+    public string HeardAfter(Action action, string expected = "")
     {
-        WindowsDesktop.Copied = string.Empty;
         action();
+        var patience = Stopwatch.StartNew();
+        string heard = string.Empty;
+        do
+        {
+            Thread.Sleep(2000);
+            WindowsDesktop.Copied = string.Empty;
+            WindowsInput.Press("Insert+Ctrl+X");
+            Thread.Sleep(600);
 
-        // It speaks with a voice, and what comes last is what the keyboard is at.
-        Thread.Sleep(2000);
-        WindowsInput.Press("Insert+Ctrl+X");
-        Thread.Sleep(600);
-        return WindowsDesktop.Copied.Trim().TrimEnd(',');
+            // That it has copied something is what it says last from then on, until there is something new.
+            string last = WindowsDesktop.Copied.Trim().TrimEnd(',');
+            if (!last.StartsWith("Copied last phrase", StringComparison.Ordinal))
+                heard = last;
+        }
+        while ((heard.Length == 0 || !heard.Contains(expected)) && patience.Elapsed < TimeSpan.FromSeconds(30));
+        return heard;
     }
 
     public void Dispose()

@@ -24,6 +24,17 @@ internal static unsafe class WindowsDesktop
 
     public static Rectangle Screen => new(0, 0, PInvoke.GetSystemMetrics(SYSTEM_METRICS_INDEX.SM_CXSCREEN), PInvoke.GetSystemMetrics(SYSTEM_METRICS_INDEX.SM_CYSCREEN));
 
+    /// <summary>What there is to see in a part of the screen, as a number that is another one if anything is different.</summary>
+    public static string Look(Rectangle place)
+    {
+        using var picture = new Bitmap(place.Width, place.Height);
+        using (Graphics graphics = Graphics.FromImage(picture))
+            graphics.CopyFromScreen(place.Location, Point.Empty, place.Size);
+        using var file = new MemoryStream();
+        picture.Save(file, System.Drawing.Imaging.ImageFormat.Bmp);
+        return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(file.ToArray()));
+    }
+
     public static string Copied
     {
         get
