@@ -53,6 +53,9 @@ internal static unsafe class WindowsInput
         }
     }
 
+    /// <summary>Takes the mouse somewhere and leaves it there.</summary>
+    public static void Move(int x, int y) => Send([To(x, y)]);
+
     public static void Click(int x, int y)
     {
         Send([To(x, y), Mouse(MOUSE_EVENT_FLAGS.MOUSEEVENTF_LEFTDOWN), Mouse(MOUSE_EVENT_FLAGS.MOUSEEVENTF_LEFTUP)]);

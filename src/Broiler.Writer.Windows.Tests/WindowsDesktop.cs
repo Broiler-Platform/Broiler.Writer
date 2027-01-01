@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Drawing;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using global::Windows.Win32;
 using global::Windows.Win32.Devices.Display;
@@ -14,6 +15,9 @@ namespace Broiler.Writer.Windows.Tests;
 internal static unsafe class WindowsDesktop
 {
     private const uint UnicodeText = 13;
+
+    /// <summary>Whether this is a machine on which nobody works, and whose desktop may be changed.</summary>
+    public static bool IsNobodys { get; } = Environment.GetEnvironmentVariable("CI") is "true";
 
     /// <summary>The steps of the scale in the settings of Windows.</summary>
     private static readonly int[] Scales = [100, 125, 150, 175, 200, 225, 250, 300, 350, 400, 450, 500];
@@ -84,9 +88,13 @@ internal static unsafe class WindowsDesktop
         return new Undo(() => Set(path[0], before, note));
     }
 
-    /// <summary>Gives the first screen the most pixels it can have, and returns what puts it back.</summary>
-    public static IDisposable Largest(Action<string> note)
+    /// <summary>Gives the screen all the pixels it can have. The machines of the continuous integration begin with fewer than the window of the Writer.</summary>
+    [ModuleInitializer]
+    internal static void MakeRoom()
     {
+        if (!IsNobodys)
+            return;
+
         var best = new DEVMODEW { dmSize = (ushort)sizeof(DEVMODEW) };
         var mode = new DEVMODEW { dmSize = (ushort)sizeof(DEVMODEW) };
         for (uint index = 0; PInvoke.EnumDisplaySettings(null, (ENUM_DISPLAY_SETTINGS_MODE)index, ref mode); index++)
@@ -95,9 +103,8 @@ internal static unsafe class WindowsDesktop
                 best = mode;
         }
 
-        DISP_CHANGE changed = PInvoke.ChangeDisplaySettings(best, CDS_TYPE.CDS_FULLSCREEN);
-        note($"Asked for {best.dmPelsWidth} x {best.dmPelsHeight}: {changed}. The screen is {Screen.Width} x {Screen.Height}.");
-        return new Undo(() => PInvoke.ChangeDisplaySettings((DEVMODEW?)null, 0));
+        if (best.dmPelsWidth > 0)
+            PInvoke.ChangeDisplaySettings(best, CDS_TYPE.CDS_FULLSCREEN);
     }
 
     /// <summary>Turns the theme with high contrast on, and returns what puts the other one back.</summary>

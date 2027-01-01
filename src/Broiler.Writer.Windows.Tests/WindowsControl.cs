@@ -103,6 +103,9 @@ internal sealed unsafe class WindowsControl(IUIAutomationElement element)
     /// <summary>Presses it without the keyboard or the mouse, as somebody does with a screen reader or with the voice.</summary>
     public void Press() => Pattern<IUIAutomationInvokePattern>(UIA_PATTERN_ID.UIA_InvokePatternId).Invoke();
 
+    /// <summary>Turns it on or off in the same way.</summary>
+    public void Toggle() => Pattern<IUIAutomationTogglePattern>(UIA_PATTERN_ID.UIA_TogglePatternId).Toggle();
+
     /// <summary>Selects text where it is found first.</summary>
     public void Select(string text)
     {

@@ -46,10 +46,11 @@ public sealed class WriterFromOutsideTests(ITestOutputHelper output) : IDisposab
         Assert.True(_writer.Find("Group", "Status").IsEnabled);
         Assert.Equal(["File", "Edit", "Format", "View", "Table", "Graphics", "Help"], _writer.Find("Menu", "Menu bar").Children.Select(menu => menu.Name));
 
-        // One document, and not the picture of its page beside it.
+        // One document, and not the picture of its page beside it. The title bar is from Windows.
         Assert.Single(_writer.Window.Named("Document"));
         Assert.True(_writer.Document.HasKeyboard);
-        Assert.DoesNotContain(_writer.Window.All, control => control is { TakesKeyboard: true, Name: "" });
+        WindowsControl inside = Assert.Single(_writer.Window.Children, part => part.Kind == "Pane");
+        Assert.DoesNotContain(inside.All, control => control is { TakesKeyboard: true, Name: "" });
     }
 
     [Fact]
@@ -100,6 +101,9 @@ public sealed class WriterFromOutsideTests(ITestOutputHelper output) : IDisposab
     [Fact]
     public void Menus_Are_Read_As_The_Arrows_Go()
     {
+        // The mouse lies where the menu opens, as it often does.
+        Rectangle window = _writer.Window.Place;
+        WindowsInput.Move(window.Left + 180, window.Top + 250);
         _writer.Type("words");
         _writer.Press("Ctrl+A", "Ctrl+B");
         _writer.Visited();
@@ -161,8 +165,12 @@ public sealed class WriterFromOutsideTests(ITestOutputHelper output) : IDisposab
         WindowsControl codes = WindowsWriter.Until(() => WindowsControl.Focused, control => control.Name.StartsWith("Formatting Codes. ", StringComparison.Ordinal), "The codes");
         var said = new List<string> { codes.Name };
         for (int index = 0; index < 16 && !said[^1].Contains("Bold", StringComparison.Ordinal); index++)
-            said.Add(_writer.Step("Right"));
-        output.WriteLine("In the codes: " + string.Join("; ", said));
+        {
+            _writer.Press("Right");
+            said.Add(WindowsControl.Focused.Name);
+        }
+
+        output.WriteLine("In the codes: " + string.Join("; ", said.Distinct()));
         Assert.Contains("Bold", said[^1]);
         _writer.Picture("codes");
         _writer.Press("Escape");
@@ -233,8 +241,16 @@ public sealed class WriterFromOutsideTests(ITestOutputHelper output) : IDisposab
             _writer.Focus("File name");
             _writer.Type(file);
             _writer.Press("Enter");
-            WindowsWriter.Find(_writer.Dialog("Replace a file"), "Button", "Replace").Press();
+            _writer.Dialog("Replace a file");
+            _writer.Focus("Choose another name");
+            _writer.Picture("replace-a-file");
+            _writer.Press("Tab");
+            _writer.Focus("Replace");
+            _writer.Press("Space");
             _writer.UntilSaid("Save failed");
+
+            // The fourth window in a row has gone, and the Writer is still the one in front.
+            _writer.Focus("Document");
         }
 
         Assert.Equal("Mine", _writer.Document.Text);
@@ -287,7 +303,10 @@ public sealed class WriterFromOutsideTests(ITestOutputHelper output) : IDisposab
         WindowsInput.Place(_writer.Main, 651, 511);
         string words = string.Join(" ", Enumerable.Range(100, 200));
         _writer.Type(words);
-        _writer.Press("Ctrl+Home", "End");
+        WindowsWriter.Until(() => _writer.Document.Text, text => text == words, "All the words");
+        _writer.Press("Ctrl+Home");
+        WindowsWriter.Until(() => _writer.Document.Caret, caret => caret == 0, "The caret at the beginning");
+        _writer.Press("End");
         int line = WindowsWriter.Until(() => _writer.Document.Caret, caret => caret is > 20 and < 200, "The caret at the end of the first line");
 
         _writer.Choose("View", "Zoom: ", percent + "%");
@@ -474,16 +493,44 @@ public sealed class WriterFromOutsideTests(ITestOutputHelper output) : IDisposab
         output.WriteLine($"All of it: '{size.Name}'.");
     }
 
+    [Fact]
+    public void What_The_Toolbar_Has_No_Room_For_Can_Be_Used_All_The_Same()
+    {
+        WindowsInput.Place(_writer.Main, 651, 511);
+        _writer.Type("words");
+
+        WindowsControl list = _writer.Find("Button", "Numbered list");
+        output.WriteLine($"{list} at {list.Place}");
+        list.Toggle();
+        WindowsWriter.Until(() => list.IsOn, isOn => isOn == true, "'Numbered list' as on");
+        _writer.Picture("numbered-list");
+    }
+
+    [Fact]
+    public void The_Print_Dialog_Knows_The_Printers_Of_This_Machine()
+    {
+        _writer.Type("words");
+        _writer.Press("Ctrl+P");
+        WindowsControl print = _writer.Dialog("Print");
+        WindowsWriter.Until(() => WindowsControl.Focused.Name, name => name.Length > 0 && name != "Document", "A control of the dialog with the keyboard");
+        output.WriteLine(print.Describe());
+        _writer.Picture("print");
+        AssertLaidOut(print);
+        _writer.Press("Escape");
+        _writer.UntilGone("Print");
+        _writer.Focus("Document");
+    }
+
     // --- The desktop around it -----------------------------------------------------------------------------
 
     /// <summary>At another scale of the display, set while the Writer runs and set before it starts.</summary>
     [Theory]
     [InlineData(150)]
+    [InlineData(175)]
     [InlineData(200)]
     public void Everything_Is_In_Its_Place_When_Windows_Makes_It_Larger(int percent)
     {
-        Assert.SkipUnless(Environment.GetEnvironmentVariable("CI") is "true", "Changes the display, which is left to the machines of the continuous integration.");
-        using IDisposable pixels = WindowsDesktop.Largest(output.WriteLine);
+        Assert.SkipUnless(WindowsDesktop.IsNobodys, "Changes the display, which is left to the machines of the continuous integration.");
         using IDisposable? scale = WindowsDesktop.Scale(percent, output.WriteLine);
         Assert.SkipWhen(scale is null, $"The screen is too small for {percent}%.");
         uint dots = (uint)(96 * percent / 100);
@@ -518,7 +565,7 @@ public sealed class WriterFromOutsideTests(ITestOutputHelper output) : IDisposab
     [Fact]
     public void A_Theme_With_High_Contrast_Takes_Nothing_Away()
     {
-        Assert.SkipUnless(Environment.GetEnvironmentVariable("CI") is "true", "Changes the colors of the desktop, which is left to the machines of the continuous integration.");
+        Assert.SkipUnless(WindowsDesktop.IsNobodys, "Changes the colors of the desktop, which is left to the machines of the continuous integration.");
         using IDisposable theme = WindowsDesktop.HighContrast();
         _writer.Restart();
         _writer.Type("One two three");
@@ -568,7 +615,7 @@ public sealed class WriterFromOutsideTests(ITestOutputHelper output) : IDisposab
         Rectangle whole = window.Place;
         var wrong = new List<string>();
         Check(window);
-        Assert.Empty(wrong);
+        Assert.True(wrong.Count == 0, string.Join("\n", wrong));
 
         void Check(WindowsControl parent)
         {
