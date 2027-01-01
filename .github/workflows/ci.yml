@@ -129,12 +129,6 @@ jobs:
       - name: Set up
         uses: ./.github/actions/setup-broiler
 
-      - name: Install the Android workload
-        run: dotnet workload install android
-
-      - name: Build an apk
-        run: dotnet build src/Broiler.Writer.Android/Broiler.Writer.Android.csproj -c Debug -p:BroilerAndroidAbis=android-x64
-
       - name: Start an emulator
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -142,44 +136,196 @@ jobs:
           export ANDROID_USER_HOME="$HOME/.android" ANDROID_AVD_HOME="$HOME/.android/avd"; mkdir -p "$ANDROID_AVD_HOME"
           tools="$ANDROID_HOME/cmdline-tools/latest/bin"
           yes | "$tools/sdkmanager" emulator platform-tools 'system-images;android-34;google_apis;x86_64' > /dev/null
-          echo no | "$tools/avdmanager" create avd -n writer -k 'system-images;android-34;google_apis;x86_64' -d pixel_6
+          echo no | "$tools/avdmanager" create avd -n writer -k 'system-images;android-34;google_apis;x86_64' -d pixel_6 > /dev/null
           nohup "$ANDROID_HOME/emulator/emulator" -avd writer -no-window -gpu swiftshader_indirect -no-audio -no-boot-anim -no-snapshot > "$RUNNER_TEMP/emulator.log" 2>&1 &
-          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"; export PATH="$ANDROID_HOME/platform-tools:$PATH"
-          sleep 15; "$ANDROID_HOME/emulator/emulator" -accel-check; head -40 "$RUNNER_TEMP/emulator.log"; ls "$ANDROID_AVD_HOME"; df -h "$HOME" | tail -1
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+
+      - name: Build two that write down what the keyboard says
+        run: |
+          dotnet workload install android > /dev/null
+          cat > "$RUNNER_TEMP/Spy.cs" <<'EOS'
+          // Temporary: writes down what the phone's keyboard asks and does.
+          using System;
+          using Android.Content;
+          using Android.Views;
+          using Android.Views.InputMethods;
+          using Broiler.Hosting.Android;
+          using Broiler.UI;
+          using Java.Lang;
+
+          namespace Broiler.Writer.Android;
+
+          internal static class Spy
+          {
+              public static void Say(string text) => global::Android.Util.Log.Info("WRITER", text);
+
+              public static T Heard<T>(string what, T answer)
+              {
+                  Say(answer is bool yes ? (yes ? what : what + " (refused)") : $"{what} = '{answer}'");
+                  return answer;
+              }
+          }
+
+          internal sealed class SpyView : View
+          {
+              private readonly AndroidBroilerView _view;
+              private UiElement? _owner;
+              private int _start = -1, _end = -1;
+
+              public SpyView(Context context, AndroidBroilerView view) : base(context)
+              {
+                  _view = view;
+                  _view.Focusable = false;
+                  _view.FocusableInTouchMode = false;
+                  Focusable = true;
+                  FocusableInTouchMode = true;
+              }
+
+              public override bool OnCheckIsTextEditor() => true;
+
+              public override bool OnTouchEvent(MotionEvent? e) => _view.DispatchTouchEvent(e);
+
+              public override IInputConnection? OnCreateInputConnection(EditorInfo? outAttrs)
+              {
+                  IInputConnection? inner = _view.OnCreateInputConnection(outAttrs);
+                  Spy.Say($"== new connection, selection {outAttrs?.InitialSelStart}..{outAttrs?.InitialSelEnd}");
+                  return inner is null ? null : new SpyConnection(inner);
+              }
+
+              public void Caret(UiTextCaretInfo? caret)
+              {
+                  if (Context?.GetSystemService(Context.InputMethodService) is not InputMethodManager ime)
+                      return;
+                  if (caret is null)
+                  {
+                      Spy.Say("caret gone");
+                      _owner = null;
+                      _start = _end = -1;
+                      ime.HideSoftInputFromWindow(WindowToken, HideSoftInputFlags.None);
+                      _view.NotifyCaretChanged(null);
+                      return;
+                  }
+
+                  RequestFocus();
+                  int end = caret.SelectionStart + caret.SelectionLength;
+                  bool isNew = !ReferenceEquals(_owner, caret.Owner);
+                  if (!isNew && _start == caret.SelectionStart && _end == end)
+                      return;
+                  Spy.Say($"caret {caret.SelectionStart}..{end} composing={caret.IsCompositionActive} in {caret.Owner.GetType().Name}");
+                  (_owner, _start, _end) = (caret.Owner, caret.SelectionStart, end);
+                  if (isNew)
+                  {
+                      ime.RestartInput(this);
+                      ime.ShowSoftInput(this, ShowFlags.Implicit);
+                  }
+                  else
+                      ime.UpdateSelection(this, _start, _end, -1, -1);
+              }
+          }
+
+          internal sealed class SpyConnection(IInputConnection inner) : InputConnectionWrapper(inner, true)
+          {
+              public override bool BeginBatchEdit() => Spy.Heard("{", base.BeginBatchEdit());
+              public override bool EndBatchEdit() => Spy.Heard("}", base.EndBatchEdit());
+              public override bool CommitText(ICharSequence? text, int position) => Spy.Heard($"commitText '{text}' {position}", base.CommitText(text, position));
+              public override bool CommitText(ICharSequence? text, int position, TextAttribute? attribute) => Spy.Heard($"commitText '{text}' {position} *", base.CommitText(text, position, attribute));
+              public override bool SetComposingText(ICharSequence? text, int position) => Spy.Heard($"setComposingText '{text}' {position}", base.SetComposingText(text, position));
+              public override bool SetComposingText(ICharSequence? text, int position, TextAttribute? attribute) => Spy.Heard($"setComposingText '{text}' {position} *", base.SetComposingText(text, position, attribute));
+              public override bool SetComposingRegion(int start, int end) => Spy.Heard($"setComposingRegion {start}..{end}", base.SetComposingRegion(start, end));
+              public override bool SetComposingRegion(int start, int end, TextAttribute? attribute) => Spy.Heard($"setComposingRegion {start}..{end} *", base.SetComposingRegion(start, end, attribute));
+              public override bool FinishComposingText() => Spy.Heard("finishComposingText", base.FinishComposingText());
+              public override bool DeleteSurroundingText(int before, int after) => Spy.Heard($"deleteSurroundingText {before} {after}", base.DeleteSurroundingText(before, after));
+              public override bool DeleteSurroundingTextInCodePoints(int before, int after) => Spy.Heard($"deleteSurroundingTextInCodePoints {before} {after}", base.DeleteSurroundingTextInCodePoints(before, after));
+              public override bool ReplaceText(int start, int end, ICharSequence text, int position, TextAttribute? attribute) => Spy.Heard($"replaceText {start}..{end} '{text}' {position}", base.ReplaceText(start, end, text, position, attribute));
+              public override bool SetSelection(int start, int end) => Spy.Heard($"setSelection {start}..{end}", base.SetSelection(start, end));
+              public override bool SendKeyEvent(KeyEvent? e) => Spy.Heard($"sendKeyEvent {e?.Action} {e?.KeyCode}", base.SendKeyEvent(e));
+              public override bool PerformEditorAction(ImeAction action) => Spy.Heard($"performEditorAction {action}", base.PerformEditorAction(action));
+              public override bool CommitCorrection(CorrectionInfo? correction) => Spy.Heard($"commitCorrection {correction?.OldTextFormatted} {correction?.NewTextFormatted}", base.CommitCorrection(correction));
+              public override bool CommitCompletion(CompletionInfo? text) => Spy.Heard($"commitCompletion {text?.TextFormatted}", base.CommitCompletion(text));
+              public override bool RequestCursorUpdates(int mode) => Spy.Heard($"requestCursorUpdates {mode}", base.RequestCursorUpdates(mode));
+              public override ICharSequence? GetTextBeforeCursorFormatted(int length, GetTextFlags flags) => Spy.Heard($"getTextBeforeCursor {length}", base.GetTextBeforeCursorFormatted(length, flags));
+              public override ICharSequence? GetTextAfterCursorFormatted(int length, GetTextFlags flags) => Spy.Heard($"getTextAfterCursor {length}", base.GetTextAfterCursorFormatted(length, flags));
+              public override ICharSequence? GetSelectedTextFormatted(GetTextFlags flags) => Spy.Heard("getSelectedText", base.GetSelectedTextFormatted(flags));
+              public override ExtractedText? GetExtractedText(ExtractedTextRequest? request, GetTextFlags flags) => Spy.Heard("getExtractedText", base.GetExtractedText(request, flags));
+
+              public override SurroundingText? GetSurroundingText(int before, int after, int flags)
+              {
+                  SurroundingText? answer = base.GetSurroundingText(before, after, flags);
+                  Spy.Say($"getSurroundingText {before} {after} = '{answer?.TextFormatted}' {answer?.SelectionStart}..{answer?.SelectionEnd} from {answer?.Offset}");
+                  return answer;
+              }
+          }
+          EOS
+          cat > "$RUNNER_TEMP/patch.py" <<'EOS'
+          import sys
+          p = sys.argv[1] + '/src/Broiler.Writer.Android/MainActivity.cs'
+          s = open(p, encoding='utf-8-sig').read()
+          def swap(a, b):
+              global s
+              assert s.count(a) == 1, (s.count(a), a)
+              s = s.replace(a, b)
+          swap('            _view.NotifyCaretChanged,\n', '            caret => _spy?.Caret(caret),\n')
+          swap('        _view.RenderFrame = _app.RenderFrame;\n', '''        _view.RenderFrame = () =>
+                  {
+                      Spy.Say($"frame for {_view.ViewportSize}, view {_view.Width}x{_view.Height}, surface {_view.Holder?.SurfaceFrame}");
+                      return _app.RenderFrame();
+                  };
+          ''')
+          swap('        _view.DispatchInput = _app.Dispatch;\n', '''        _view.DispatchInput = input =>
+                  {
+                      if (input.Kind != Broiler.UI.UiInputEventKind.TouchContact)
+                          Spy.Say($"    input {input.Kind} '{input.Text}' {input.CompositionState} {input.KeyName} {input.KeyTransition}");
+                      _app.Dispatch(input);
+                  };
+          ''')
+          swap('        SetContentView(content);\n', '''        _spy = new SpyView(this, _view);
+                  content.AddView(_spy, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent));
+                  SetContentView(content);
+          ''')
+          swap('    private AndroidBroilerView? _view;\n', '    private AndroidBroilerView? _view;\n    private SpyView? _spy;\n')
+          open(p, 'w', encoding='utf-8').write(s)
+          EOS
+          git fetch -q --depth=1 origin daa88a9848830d9bea2172ad7dc5be31a7274cfc && git worktree add -q "$RUNNER_TEMP/m0" FETCH_HEAD
+          for tree in "$GITHUB_WORKSPACE" "$RUNNER_TEMP/m0"; do
+            cp "$RUNNER_TEMP/Spy.cs" "$tree/src/Broiler.Writer.Android/"; python3 "$RUNNER_TEMP/patch.py" "$tree"
+            (cd "$tree" && dotnet build src/Broiler.Writer.Android/Broiler.Writer.Android.csproj -c Debug -p:BroilerAndroidAbis=android-x64 --nologo -v q)
+          done
+
+      - name: Use both
+        run: |
+          set +e; mkdir -p "$RUNNER_TEMP/phone"; cd "$RUNNER_TEMP/phone"
           timeout 180 adb wait-for-device || { tail -40 "$RUNNER_TEMP/emulator.log"; exit 1; }
           for i in $(seq 1 150); do [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && break; sleep 2; done
-          adb shell getprop ro.build.version.release; adb shell wm size; adb shell wm density
-
-      - name: Use the Writer on it
-        run: |
-          set +e; mkdir -p "$RUNNER_TEMP/phone"; cd "$RUNNER_TEMP/phone"; n=0
-          shot() { n=$((n+1)); f=$(printf '%02d-%s' $n "$1"); adb exec-out screencap -p > full.png; convert full.png -resize 432x "$f.png" 2>/dev/null || cp full.png "$f.png"; rm -f full.png; }
-          keys() { adb shell dumpsys input_method | grep -oE 'mInputShown=(true|false)' | head -1; }
-          tapon() { adb shell uiautomator dump /sdcard/ui.xml > /dev/null; adb pull /sdcard/ui.xml ui.xml > /dev/null; python3 - "$1" <<'PY' > tap.txt
-          import re,sys
-          t=open('ui.xml',encoding='utf-8').read()
-          for m in re.finditer(r'<node [^>]*>',t):
-              n=m.group(0)
-              if re.search(r'(text|content-desc)="'+sys.argv[1]+'"',n,re.I):
-                  a=list(map(int,re.findall(r'\d+',re.search(r'bounds="([^"]*)"',n).group(1)))); print((a[0]+a[2])//2,(a[1]+a[3])//2); break
-          PY
-          [ -s tap.txt ] && adb shell input tap $(cat tap.txt) || echo "nothing called $1"; }
-          adb install -r "$(find "$GITHUB_WORKSPACE/src/Broiler.Writer.Android/bin/Debug" -name '*-Signed.apk' | head -1)"
+          shot() { adb exec-out screencap -p > "$1.png"; }
+          said() { echo "---- $1"; adb logcat -d -s WRITER:I 2>/dev/null | grep -v '^-' | sed -E 's/^([0-9-]+ )([0-9:.]+) .*WRITER *: /\2 /'; adb logcat -c; }
+          declare -A at=([q]='59 1717' [w]='165 1717' [e]='270 1717' [r]='378 1717' [t]='484 1717' [y]='591 1717' [u]='699 1717' [i]='807 1717' [o]='914 1717' [p]='1020 1717'
+            [a]='112 1872' [s]='217 1872' [d]='325 1872' [f]='431 1872' [g]='538 1872' [h]='646 1872' [j]='752 1872' [k]='859 1872' [l]='965 1872'
+            [z]='217 2026' [x]='323 2026' [c]='431 2026' [v]='538 2026' [b]='646 2026' [n]='754 2026' [m]='859 2026' [<]='992 2026' [_]='608 2180' [.]='859 2180')
+          fingers() { c=''; for ((i=0;i<${#1};i++)); do c+="input tap ${at[${1:i:1}]}; sleep 0.25; "; done; adb shell "$c"; }
+          begin() { adb shell pm clear org.broiler.writer > /dev/null; adb logcat -c; adb shell am start -W -n "$activity" > /dev/null; sleep 7; }
           adb shell settings put system accelerometer_rotation 0
-          adb logcat -c
-          activity=$(adb shell cmd package resolve-activity --brief org.broiler.writer | tail -1 | tr -d '\r'); echo "$activity"
-          adb shell am start -W -n "$activity"; sleep 8; shot start; echo "keyboard at the start: $(keys)"
-          adb shell input tap 540 900; sleep 3; shot touched; echo "keyboard after touching the page: $(keys)"
-          adb shell input text 'Typed%son%sa%sphone'; sleep 2; shot typed
-          adb shell input swipe 300 620 300 620 900; sleep 2; shot long-press
-          adb shell input keyevent BACK; sleep 1; echo "keyboard after Back: $(keys)"; shot back
-          adb shell settings put system user_rotation 1; sleep 4; shot turned; adb shell settings put system user_rotation 0; sleep 4; shot turned-back
-          adb shell input keyevent HOME; sleep 3; adb shell am kill org.broiler.writer; sleep 2; echo "running after it was ended: $(adb shell pidof org.broiler.writer)"
-          adb shell am start -W -n "$activity"; sleep 7; shot brought-back
-          adb shell input tap 540 900; sleep 2; adb shell input keycombination 113 47; sleep 4; shot save; adb shell input keyevent BACK; sleep 1; adb shell input keyevent BACK; sleep 2; shot save-cancelled
-          adb shell input keycombination 113 47; sleep 4; tapon SAVE; sleep 4; shot saved
-          adb shell 'ls -la /sdcard/Download /sdcard/Documents 2>/dev/null'; adb shell 'cat /sdcard/Download/*.rtf /sdcard/Documents/*.rtf 2>/dev/null' | head -5
-          adb logcat -d -b crash | head -40; adb logcat -d | grep -iE 'broiler|mono-rt|AndroidRuntime' | tail -30
+          for v in m0 now; do
+            tree="$GITHUB_WORKSPACE"; [ $v = m0 ] && tree="$RUNNER_TEMP/m0"
+            adb install -r "$(find "$tree/src/Broiler.Writer.Android/bin/Debug" -name '*-Signed.apk' | head -1)"
+            activity=$(adb shell cmd package resolve-activity --brief org.broiler.writer | tail -1 | tr -d '\r')
+            begin; said "$v: the start"
+            adb shell input text 'Typed%son%sa%sphone'; sleep 3; shot $v-1-keys; said "$v: keys, 'Typed on a phone'"
+            begin; adb logcat -c
+            fingers 'typed_on_a_phone_'; sleep 2; shot $v-2-fingers; said "$v: fingers, 'typed on a phone '"
+            fingers '<<<'; sleep 2; shot $v-3-backspace; said "$v: Backspace three times"
+            [ $v = m0 ] && continue
+            adb shell input tap 360 714; sleep 2; shot $v-4-in-a-word; said "$v: a touch on the first word"
+            fingers 'x'; sleep 2; shot $v-5-typed-in-it; said "$v: x in it"
+            fingers '<'; sleep 2; said "$v: Backspace"
+            fingers '_yes.'; sleep 2; shot $v-6-more; said "$v: ' yes.'"
+            adb shell input keyevent BACK; sleep 2; shot $v-7-back; said "$v: Back, the keyboard goes"
+            adb shell input keyevent SHIFT_LEFT; sleep 1; shot $v-8-back-and-a-key; said "$v: a key that does nothing"
+            adb shell settings put system user_rotation 1; sleep 4; shot $v-9-turned; said "$v: turned"
+            adb shell input keyevent SHIFT_LEFT; sleep 1; shot $v-a-turned-and-a-key; said "$v: a key that does nothing"
+            adb shell settings put system user_rotation 0; sleep 4; shot $v-b-turned-back; said "$v: turned back"
+            adb shell input keyevent HOME; sleep 2; adb shell am start -W -n "$activity" > /dev/null; sleep 3; shot $v-c-away-and-back; said "$v: away and back"
+          done
+          adb logcat -d -b crash | head -40
           for f in *.png; do echo "PICTURE $f"; base64 -w 3000 "$f"; echo "PICTURE END"; done
 
   # Disabled until WebAssembly head is migrated from submodules to NuGet packages:
