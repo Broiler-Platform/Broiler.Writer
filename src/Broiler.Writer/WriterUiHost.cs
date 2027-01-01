@@ -15,7 +15,7 @@ namespace Broiler.Writer;
 /// <c>IUiWindowHost</c> capability on top without restating the rendering, clipboard, caret and
 /// image policy recorded here.
 /// </summary>
-internal class WriterUiHost : IUiHost, IUiClipboardHost, IUiTextInputHost, IUiImageHost, IDisposable
+internal class WriterUiHost : IUiHost, IUiClipboardHost, IUiTextInputHost, IUiImageHost, IWriterCaretHost, IDisposable
 {
     private readonly Func<BSize> _getViewportSize;
     private readonly Func<double> _getScale;

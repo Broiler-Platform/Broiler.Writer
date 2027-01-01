@@ -130,6 +130,19 @@ internal sealed class WriterSession : IDisposable
         Dispatch(Button(point, MouseButtonTransition.Up));
     }
 
+    /// <summary>Clicks the words as they are drawn, which is how a menu entry is reached with a mouse.</summary>
+    public void ClickText(string drawn)
+    {
+        BRenderCommand.DrawText text = Assert.Single(
+            WriterRenderCoordinates.ScreenText(App.RenderFrame()), command => command.Text.Text == drawn);
+        Click(new BPoint(text.Origin.X + 2, text.Origin.Y + 5));
+    }
+
+    /// <summary>Turns the wheel over a point, scrolling up for a positive number of notches.</summary>
+    public void Wheel(BPoint point, double notches) =>
+        Dispatch(UiInputEvent.FromMouseWheel(new MouseWheelEvent(Header(),
+            InputPoint.ClientDeviceIndependentPixels(point.X, point.Y), MouseButtons.None, MouseWheelAxis.Vertical, notches)));
+
     /// <summary>The visible control of one kind that reports <paramref name="name"/>, which is how a screen reader finds it.</summary>
     public T Find<T>(string name) where T : UiElement =>
         Assert.Single(Visible(Front.Roots).OfType<T>(), element => element.GetSemanticNode().Name == name);

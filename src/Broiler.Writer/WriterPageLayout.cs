@@ -186,13 +186,6 @@ internal static partial class WriterPageLayout
             Session?.SetFocus(this);
         }
 
-        internal void SetZoom(double zoom)
-        {
-            _preview.ZoomMode = UiPrintPreviewZoom.Custom;
-            _preview.Zoom = zoom * 96 / 72;
-            Invalidate(UiInvalidationKind.Arrange | UiInvalidationKind.Render);
-        }
-
         private double PageGap => _preview.PagePadding;
 
         private double GetPageTop(int pageIndex)
@@ -230,12 +223,9 @@ internal static partial class WriterPageLayout
         {
             double scale = _preview.Zoom;
             BSize size = _pages.GetPage(pageIndex).Size;
-            double pageWidth = size.Width * scale;
-            double pageHeight = size.Height * scale;
-            double contentWidth = GetTotalContentWidth(Bounds.Width);
-            double left = Bounds.Left + Math.Max(_preview.PagePadding, (contentWidth - pageWidth) / 2) - _scrollX;
+            double left = Bounds.Left + PageLeft(pageIndex, Bounds.Width) - _scrollX;
             double top = Bounds.Top + GetPageTop(pageIndex) - _scrollY;
-            return new BRect(left, top, pageWidth, pageHeight);
+            return new BRect(left, top, size.Width * scale, size.Height * scale);
         }
 
         private void SyncPageIndexToScroll()
@@ -793,10 +783,7 @@ internal static partial class WriterPageLayout
                     else if (bottom > _scrollY + height) _scrollY = Math.Clamp(bottom - height + 8, 0, maxScrollY);
                     if (!caret.IsEmpty)
                     {
-                        double contentWidth = GetTotalContentWidth(Bounds.Width);
-                        double pageWidth = _pages.GetPage(line.Id.Fragment).Size.Width * scale;
-                        double pageLeft = Math.Max(_preview.PagePadding, (contentWidth - pageWidth) / 2);
-                        double left = pageLeft + caret.Left * scale;
+                        double left = PageLeft(line.Id.Fragment, Bounds.Width) + caret.Left * scale;
                         if (left < _scrollX) _scrollX = Math.Max(0, left - 8);
                         else if (left + 1 > _scrollX + Bounds.Width) _scrollX = Math.Clamp(left + 9 - Bounds.Width, 0, MaxScrollX);
                     }
@@ -810,6 +797,7 @@ internal static partial class WriterPageLayout
             if (_embedded && !IsPaginationEnabled)
             {
                 base.RenderCore(context);
+                NoteContinuousCaret(context.Host);
                 return;
             }
             if (_graphicsMode) SyncGraphics();
@@ -1189,10 +1177,12 @@ internal static partial class WriterPageLayout
             {
                 _engineHost!.Arrange(bounds);
                 _body.Arrange(bounds);
+                KeepPlaceInNewViewport(bounds.Size);
                 return;
             }
             if (_embedded)
             {
+                KeepPlaceInNewViewport(bounds.Size);
                 if (_revealEmbeddedCaret) RevealOnPage(_body.Selection.Focus);
                 _engineHost!.Arrange(BRect.Empty);
                 // The engine still needs a stable width for nonvisual commands.
