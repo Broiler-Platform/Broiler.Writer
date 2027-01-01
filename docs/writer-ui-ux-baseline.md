@@ -96,11 +96,12 @@ Roadmap item 0.4 asks for the coverage that keeps it that way. All of it existed
 
 ## Checks that need a native window
 
-To be done on Windows, on the published build. The first two were done under Wine with the results given.
+To be done on Windows, on the published build. Those with a result were done under Wine.
 
 1. Start the Writer and open it in a UI Automation inspector. The window holds one child with the toolbar, the document, the Formatting Codes, the status line and the menu bar. *Under Wine the client read them all: "Save" is an enabled button described as "Save (Ctrl+S)", and the document has the focus. A press arriving on another thread opened the picker in 0.2 seconds, and its window could be read the same way.*
 2. Type into a new document and press Ctrl+S. Type a name without touching the mouse and press Enter. Type a character, undo it and press Alt+F4: the Writer closes without a question. Repeat with a redo in between: it asks. *Passed under Wine, as did zooming to 200% and resizing at 635 × 472 with the caret in view.*
-3. Press a button from the inspector. Wine's client cannot, so this has only been tried from inside the process.
-4. With Narrator, create a document, select and bold text, open Font, cancel it, save and reopen. Listen for the names, the menu entries and a failed save.
-5. Repeat at 150% and 200% display scale and with a high-contrast theme.
-6. Publish with NativeAOT. *The compiler step finishes for `win-x64` without a warning. The link step needs Windows.*
+3. Search for a word with Ctrl+F, go on with Enter and F3, and replace one with Ctrl+H. Select everything and give it a font and a size with Ctrl+Shift+F, Tab and Enter. Open the Formatting Codes, save, close and start again: the pane is open, as it was left. *Passed under Wine, and the saved file had the font, the size and no stray characters from the keys.*
+4. Press a button from the inspector. Wine's client cannot, so this has only been tried from inside the process.
+5. With Narrator, create a document, select and bold text, open Font, cancel it, save and reopen. Listen for the names, the menu entries, the results of a search and a failed save.
+6. Repeat at 150% and 200% display scale and with a high-contrast theme.
+7. Publish with NativeAOT. *The compiler step finishes for `win-x64` without a warning. The link step needs Windows.*
