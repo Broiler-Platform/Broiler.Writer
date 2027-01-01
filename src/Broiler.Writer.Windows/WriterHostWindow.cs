@@ -40,6 +40,7 @@ internal sealed class WriterHostWindow : Direct2DWindow, IUiHostWindow, IUiWindo
     private const double TooltipTickMilliseconds = 33;
 
     private readonly WriterUiHost _host;
+    private readonly Func<WriterHostWindow, BWindow?> _windowUnder;
     private UiSession? _session;
     private WriterTooltip? _tooltip;
     private WindowsAutomationBridge? _automation;
@@ -51,6 +52,7 @@ internal sealed class WriterHostWindow : Direct2DWindow, IUiHostWindow, IUiWindo
     public WriterHostWindow(
         UiHostWindowRequest request,
         BWindow? owner,
+        Func<WriterHostWindow, BWindow?> windowUnder,
         Func<string?>? getClipboardText,
         Action<string>? setClipboardText)
         : base(new BWindowOptions
@@ -73,6 +75,7 @@ internal sealed class WriterHostWindow : Direct2DWindow, IUiHostWindow, IUiWindo
             Owner = request.IsModal ? owner : null,
         })
     {
+        _windowUnder = windowUnder;
         _host = new WriterUiHost(
             () => ClientSize,
             () => DpiScale,
@@ -212,7 +215,7 @@ internal sealed class WriterHostWindow : Direct2DWindow, IUiHostWindow, IUiWindo
         // Destroy the native window when the framework disposes this host window.
         if (disposing && !IsDisposed)
         {
-            WriterNativeFocus.GiveBack(NativeHandle, Options.Owner?.NativeHandle ?? IntPtr.Zero);
+            WriterNativeFocus.GiveBack(NativeHandle, _windowUnder(this)?.NativeHandle ?? IntPtr.Zero);
             Close();
         }
 

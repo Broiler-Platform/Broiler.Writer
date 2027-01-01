@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Broiler.Graphics;
@@ -52,12 +53,18 @@ internal sealed class WriterWindowsUiHost : WriterUiHost, IUiWindowHost
     public IUiHostWindow CreateHostWindow(UiHostWindowRequest request)
     {
         BWindow? owner = _getOwnerWindow();
-        var window = new WriterHostWindow(ToScreenPlacement(owner, request), owner, _getClipboardText, _setClipboardText);
+        var window = new WriterHostWindow(ToScreenPlacement(owner, request), owner, WindowUnder, _getClipboardText, _setClipboardText);
         _hostWindows.Add(window);
         window.Closed += (_, _) => _hostWindows.Remove(window);
         window.Show();
         return window;
     }
+
+    /// <summary>
+    /// What is in front once a dialog has gone: the main window, or the dialog it lay on. All of them belong to the
+    /// main window, also the question that Page Layout asks.
+    /// </summary>
+    private BWindow? WindowUnder(WriterHostWindow window) => _hostWindows.LastOrDefault(other => other != window) ?? _getOwnerWindow();
 
     /// <summary>
     /// Maps the requested placement from the owner's client coordinates onto the screen.

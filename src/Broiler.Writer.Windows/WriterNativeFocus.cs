@@ -31,15 +31,15 @@ internal static class WriterNativeFocus
             _ = WindowNative.SetFocus(renderChild);
     }
 
-    /// <summary>Gives the foreground to the owner of a dialog whose window is about to go, if it has it to give.</summary>
+    /// <summary>Gives the foreground to the window under a dialog that is about to go, if the dialog has it to give.</summary>
     /// <remarks>
     /// Otherwise Windows chooses. After a dialog that had opened from the answer to another, such as the question
     /// before a file is replaced, it chose another program, and the Writer was behind it.
     /// </remarks>
-    public static void GiveBack(IntPtr dialog, IntPtr owner)
+    public static void GiveBack(IntPtr dialog, IntPtr under)
     {
-        if (dialog != IntPtr.Zero && owner != IntPtr.Zero && GetForegroundWindow() == dialog)
-            _ = WindowNative.SetForegroundWindow(owner);
+        if (dialog != IntPtr.Zero && under != IntPtr.Zero && GetForegroundWindow() == dialog)
+            _ = WindowNative.SetForegroundWindow(under);
     }
 
     [DllImport("user32.dll", ExactSpelling = true)]
