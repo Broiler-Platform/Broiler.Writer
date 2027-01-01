@@ -206,10 +206,10 @@ public sealed class WriterFromOutsideTests(ITestOutputHelper output) : IDisposab
         Assert.Contains("Document", After("the start", _writer.Restart));
         After("typing", () => _writer.Type("Plain and bold"));
         Assert.Contains("bold", After("Ctrl+Shift+Left", () => _writer.Press("Ctrl+Shift+Left")));
-        After("Ctrl+B", () => _writer.Press("Ctrl+B"));
+        Assert.Contains("Bold on", After("Ctrl+B", () => _writer.Press("Ctrl+B")));
         After("Home", () => _writer.Press("Home"));
         After("Ctrl+Right", () => _writer.Press("Ctrl+Right"));
-        After("Ctrl+Shift+F3", () => _writer.Press("Ctrl+Shift+F3"));
+        Assert.Contains("Formatting Codes shown", After("Ctrl+Shift+F3", () => _writer.Press("Ctrl+Shift+F3")));
         Assert.Contains("Formatting Codes", After("F6", () => _writer.Press("F6")));
         After("Right", () => _writer.Press("Right"));
         After("Escape", () => _writer.Press("Escape"));
@@ -221,24 +221,24 @@ public sealed class WriterFromOutsideTests(ITestOutputHelper output) : IDisposab
         After("Tab", () => _writer.Press("Tab"));
         Assert.Contains("Document", After("Escape", () => _writer.Press("Escape")));
         Assert.Contains("File name", After("Ctrl+S", () => _writer.Press("Ctrl+S")));
-        After("the name and Enter", () =>
+        Assert.Contains("Saved heard.rtf", After("the name and Enter", () =>
         {
             _writer.Type(file);
             _writer.Press("Enter");
             _writer.UntilGone("Save As");
-        });
+        }));
         Assert.Contains("Find", After("Ctrl+F", () => _writer.Press("Ctrl+F")));
         Assert.Contains("1 of 1", After("typing 'bold'", () => _writer.Type("bold")));
         Assert.Contains("No results", After("typing '!'", () => _writer.Type("!")));
         After("Escape", () => _writer.Press("Escape"));
-        After("Ctrl+O and a name that is not there", () =>
+        Assert.Contains("Open failed", After("Ctrl+O and a name that is not there", () =>
         {
             _writer.Press("Ctrl+O");
             _writer.Focus("File name");
-            _writer.Type(file + ".rtf");
+            _writer.Type("gone.rtf");
             _writer.Press("Enter");
             _writer.UntilGone("Open");
-        });
+        }));
 
         string After(string what, Action action)
         {
