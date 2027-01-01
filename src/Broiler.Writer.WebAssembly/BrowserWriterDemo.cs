@@ -93,6 +93,7 @@ internal sealed partial class BrowserWriterDemo : IDisposable
     private readonly WriterWorkspaceKeeper _workspace;
     private readonly WriterSearchControls _searching;
     private readonly WriterFontControls _fonts;
+    private readonly WriterTextCounter _textCounter = new();
     private readonly WriterStatusBar _statusBar;
     private readonly WriterTextFocus _textFocus;
     private string _documentName = UntitledDocumentName;
@@ -1558,7 +1559,8 @@ internal sealed partial class BrowserWriterDemo : IDisposable
     /// you are working in.
     /// </summary>
     private WriterStatus BuildStatus() => new(
-        _editor.Document.ParagraphCount, _editor.GetPlainText().Length, !_editor.Selection.IsEmpty,
+        _editor.Document.ParagraphCount, _textCounter.Count(_editor.Document),
+        _editor.Selection.IsEmpty ? null : _textCounter.Count(_editor.Document, _editor.Selection),
         CurrentStyleText(), WriterZoom.Describe(_pageEditor.Zoom), _searching.Outcome ?? _problem, _zoomControls!.FitName);
 
     /// <summary>What a document with no file behind it is called.</summary>

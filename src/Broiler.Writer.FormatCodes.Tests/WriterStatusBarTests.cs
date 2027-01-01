@@ -40,7 +40,7 @@ public sealed class WriterStatusBarTests
                     session.Command("edit.select-all");
 
                 string[] said = Said(session);
-                Assert.Contains(said, text => text.Contains(" character", StringComparison.Ordinal));
+                Assert.Contains(said, text => text.Contains(" word", StringComparison.Ordinal) && text.Contains(" of ", StringComparison.Ordinal) == selected);
                 Assert.Contains(said, text => text == "400%" || text.EndsWith(" · 400%", StringComparison.Ordinal));
                 if (document.ParagraphCount > 100)
                     Assert.NotEqual(0, PageShown(session, said));
@@ -58,7 +58,7 @@ public sealed class WriterStatusBarTests
         Assert.Contains("Previous", Said(session));
 
         session.Resize(360, 640);
-        Assert.Equal(["1 paragraph · 8 characters", "plain · 100%"], Said(session));
+        Assert.Equal(["2 words · 8 characters", "plain · 100%"], Said(session));
         Assert.DoesNotContain(WriterSession.Visible(session.App.Session.Roots).OfType<StandardButton>(),
             button => !button.IsHiddenFromAccessibility && button.Text is "Previous" or "Next" && !button.IsHiddenFromAccessibility);
 
@@ -100,7 +100,7 @@ public sealed class WriterStatusBarTests
         session.Press("B", KeyboardModifierState.Control);
         session.App.RenderFrame();
 
-        const string everything = "1 paragraph · 10 characters · selection · bold · 100%";
+        const string everything = "2 of 2 words · 10 of 10 characters selected · 1 paragraph · bold · 100%";
         Assert.Equal(everything, session.App.StatusBar.ToolTipText);
         UiSemanticNode node = session.App.StatusBar.GetSemanticNode();
         Assert.Equal("Status", node.Name);

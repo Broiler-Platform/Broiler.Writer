@@ -54,11 +54,8 @@ internal static class WriterTextSearch
         {
             cancellation.ThrowIfCancellationRequested();
             RichTextParagraph paragraph = document.Paragraphs[index];
-            if (paragraph.Length == 0 ||
-                !view.HiddenSections && DocumentSection.Containing(document.Sections, index)?.Hidden == true)
-            {
+            if (paragraph.Length == 0 || !IsShown(document, index, view))
                 continue;
-            }
 
             Func<int, WriterCharacter>? characters = paragraph.Runs.Any(run => KindOf(run.Style, view) != WriterCharacter.Text)
                 ? offset => KindOf(paragraph.StyleAt(offset), view) : null;
@@ -69,7 +66,11 @@ internal static class WriterTextSearch
         return found;
     }
 
-    private static WriterCharacter KindOf(InlineStyle style, WriterSearchedView view)
+    /// <summary>Whether a paragraph is in a section that can be seen.</summary>
+    internal static bool IsShown(RichTextDocument document, int paragraph, WriterSearchedView view) =>
+        view.HiddenSections || document.Sections.Count == 0 || DocumentSection.Containing(document.Sections, paragraph)?.Hidden != true;
+
+    internal static WriterCharacter KindOf(InlineStyle style, WriterSearchedView view)
     {
         if (style.Hidden && !view.HiddenText || style.Revision is { IsDeletion: true } && !view.DeletedText)
             return WriterCharacter.Unseen;

@@ -169,6 +169,7 @@ internal sealed class WriterApp : IDisposable
     private readonly WriterProblemBar _problemBar;
     private readonly WriterSearchControls _searching;
     private readonly WriterFontControls _fonts;
+    private readonly WriterTextCounter _textCounter = new();
 
     /// <summary>
     /// What the last save, print or open came to, shown on the status line for as long as it is
@@ -481,6 +482,9 @@ internal sealed class WriterApp : IDisposable
 
     /// <summary>The line along the bottom.</summary>
     internal WriterStatusBar StatusBar => _statusBar;
+
+    /// <summary>Counts the text for the line along the bottom.</summary>
+    internal WriterTextCounter TextCounter => _textCounter;
 
     /// <summary>The boxes for the font and its size on the toolbar.</summary>
     internal WriterFontControls Fonts => _fonts;
@@ -2603,7 +2607,8 @@ internal sealed class WriterApp : IDisposable
     /// long as that holds. What went wrong has a row of its own, the <see cref="WriterProblemBar"/>.
     /// </remarks>
     private WriterStatus BuildStatus() => new(
-        _editor.Document.ParagraphCount, _editor.GetPlainText().Length, !_editor.Selection.IsEmpty,
+        _editor.Document.ParagraphCount, _textCounter.Count(_editor.Document),
+        _editor.Selection.IsEmpty ? null : _textCounter.Count(_editor.Document, _editor.Selection),
         CurrentStyleText(), WriterZoom.Describe(_pageEditor.Zoom), _searching.Outcome ?? _confirmation, _zoomControls!.FitName);
 
     /// <summary>

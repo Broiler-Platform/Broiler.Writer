@@ -271,6 +271,21 @@ a search while it goes on. A result belongs to one immutable document, so anothe
 of date, and a document of more than some thirty pages is searched on another thread once the typing has
 paused.
 
+## Word count
+
+The status line counts the text, and how much of it is selected: `37 of 220 words · 165 of 1,178
+characters · 29 paragraphs`. A narrow window keeps the words, and the line's tooltip has all of it.
+
+A word is what stands between two spaces or dashes and has a letter or a number in it. *don't*,
+*well-known* and *3.14* are one each, *yes—no* is two, and a dash by itself is none. Every Chinese and
+Japanese character counts as one. Thai, Lao, Khmer and Burmese put no spaces between words either, and
+are counted from one space to the next, because telling their words apart takes a dictionary. Characters
+are counted as a reader counts them, with the spaces and without the ends of lines: an accent is part of
+its letter, and an emoji is one.
+
+What is counted is what is printed on the page itself. Hidden text, text marked as deleted, headers,
+footers and notes are not.
+
 ## Keyboard
 
 | Keys | What they do |

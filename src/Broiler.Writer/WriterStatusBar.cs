@@ -12,25 +12,25 @@ namespace Broiler.Writer;
 
 /// <summary>What the line along the bottom has to say.</summary>
 /// <param name="Paragraphs">How many paragraphs the document has.</param>
-/// <param name="Characters">How many characters it has.</param>
-/// <param name="HasSelection">Whether some of it is selected.</param>
+/// <param name="Text">How much text is in them.</param>
+/// <param name="Selected">How much of it is selected, or null when nothing is.</param>
 /// <param name="Style">The formatting under the caret.</param>
 /// <param name="Zoom">The size the document is read at.</param>
 /// <param name="Outcome">What the last thing done came to, for as long as that holds, or null.</param>
 /// <param name="Fit">What the zoom follows, or null for a percentage that was chosen.</param>
 internal sealed record WriterStatus(
-    int Paragraphs, int Characters, bool HasSelection, string Style, string Zoom, string? Outcome, string? Fit = null)
+    int Paragraphs, WriterCounts Text, WriterCounts? Selected, string Style, string Zoom, string? Outcome, string? Fit = null)
 {
     private const string Separator = " · ";
 
     /// <summary>What is in the document.</summary>
-    public string Facts => Count(Paragraphs, "paragraph") + Separator + ShortFacts;
+    public string Facts => ShortFacts + Separator + Count(Paragraphs, "paragraph");
 
     /// <summary>The same without the part that is missed the least.</summary>
-    public string ShortFacts => HasSelection ? Length + Separator + "selection" : Length;
+    public string ShortFacts => Words + Separator + Count(Selected?.Characters, Text.Characters, "character");
 
-    /// <summary>How long the document is, which is the last of it to go.</summary>
-    public string Length => Count(Characters, "character");
+    /// <summary>How many words there are, and how many of them are selected. That is the last of it to go.</summary>
+    public string Words => Count(Selected?.Words, Text.Words, "word");
 
     /// <summary>The state it is being worked on in.</summary>
     public string State => Style + Separator + ShortState;
@@ -39,10 +39,15 @@ internal sealed record WriterStatus(
     public string ShortState => Fit is null ? Zoom : Fit + Separator + Zoom;
 
     /// <summary>All of it, for where there is always room: a tooltip and a screen reader.</summary>
-    public string Everything => Facts + Separator + (Outcome is null ? State : Outcome + Separator + State);
+    public string Everything => ShortFacts + (Selected is null ? string.Empty : " selected") + Separator +
+        Count(Paragraphs, "paragraph") + Separator + (Outcome is null ? State : Outcome + Separator + State);
 
-    private static string Count(int number, string noun) =>
-        number.ToString(CultureInfo.InvariantCulture) + " " + noun + (number == 1 ? string.Empty : "s");
+    private static string Count(int? selected, int all, string noun) =>
+        selected is { } part ? Number(part) + " of " + Count(all, noun) : Count(all, noun);
+
+    private static string Count(int number, string noun) => Number(number) + " " + noun + (number == 1 ? string.Empty : "s");
+
+    private static string Number(int number) => number.ToString("N0", CultureInfo.InvariantCulture);
 }
 
 /// <summary>
@@ -53,10 +58,10 @@ internal sealed record WriterStatus(
 /// <remarks>
 /// These used to be given their places first and cut to fit them afterwards, so at 651 pixels the
 /// counts ran out of room beside two buttons that had no page to turn to, and on a phone the zoom
-/// did. The line says less before it cuts anything: it gives up the page buttons where there is one
-/// page, then their words, the paragraph count, the style and what the zoom follows. What it leaves
-/// out is still in its tooltip and in what it tells a screen reader, and the codes are in the View
-/// menu whatever the width.
+/// did. The line says less before it cuts anything: it gives up the paragraphs, the page buttons where
+/// there is one page or else their words, the characters, the style and what the zoom follows. What it
+/// leaves out is still in its tooltip and in what it tells a screen reader, and the codes are in the
+/// View menu whatever the width.
 /// </remarks>
 internal sealed class WriterStatusBar : UiElement
 {
@@ -71,7 +76,7 @@ internal sealed class WriterStatusBar : UiElement
     private readonly StandardLabel _state = CreateLabel();
     private readonly WriterPageNavigation? _navigation;
     private readonly StandardButton _codes;
-    private WriterStatus _status = new(1, 0, false, string.Empty, string.Empty, null);
+    private WriterStatus _status = new(1, default, null, string.Empty, string.Empty, null);
     private bool _offersCodes;
 
     /// <param name="navigation">What turns the pages, or null for an editor without any.</param>
@@ -186,13 +191,13 @@ internal sealed class WriterStatusBar : UiElement
         Line[] lines =
         [
             new(_status.Facts, words, _status.State, codes),
-            new(_status.Facts, arrows, _status.State, codes),
-            new(_status.Facts, arrows, _status.State, icon),
+            new(_status.ShortFacts, words, _status.State, codes),
+            new(_status.ShortFacts, arrows, _status.State, codes),
             new(_status.ShortFacts, arrows, _status.State, icon),
-            new(_status.ShortFacts, arrows, _status.ShortState, icon),
-            new(_status.ShortFacts, arrows, _status.Zoom, icon),
-            new(_status.Length, arrows, _status.Zoom, icon),
-            new(_status.Length, arrows, _status.Zoom, 0),
+            new(_status.Words, arrows, _status.State, icon),
+            new(_status.Words, arrows, _status.ShortState, icon),
+            new(_status.Words, arrows, _status.Zoom, icon),
+            new(_status.Words, arrows, _status.Zoom, 0),
             // What a save came to is the news of the moment, and it can be as long as a file's name.
             new(string.Empty, arrows, _status.Zoom, 0),
         ];
