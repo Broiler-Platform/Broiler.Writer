@@ -269,12 +269,14 @@ public sealed class WriterFromOutsideTests(ITestOutputHelper output) : IDisposab
             _writer.Press("Enter");
             _writer.UntilGone("Open");
         }));
+        Assert.Contains("Opened heard.rtf", After("Ctrl+O, the name and Enter", () => Open(file)));
+        Assert.Contains("Plain", After("Ctrl+Shift+Right", () => _writer.Press("Ctrl+Shift+Right")));
 
         string After(string what, Action action)
         {
             action();
             string heard = reader.Heard();
-            output.WriteLine($"{what}: {heard}");
+            output.WriteLine($"{what}: {heard} [{string.Join(", ", _writer.Visited())}]");
             return heard;
         }
     }
@@ -329,7 +331,7 @@ public sealed class WriterFromOutsideTests(ITestOutputHelper output) : IDisposab
         string After(string what, string expected, Action action)
         {
             string heard = narrator.HeardAfter(action, expected);
-            output.WriteLine($"{what}: {heard}");
+            output.WriteLine($"{what}: {heard} [{string.Join(", ", _writer.Visited())}]");
 
             // It reads out notices about its new features, in the middle of whatever it was saying.
             Assert.SkipWhen(!heard.Contains(expected) && heard.Contains("Narrator"), "Narrator talked about itself, and not about the Writer.");
@@ -753,7 +755,9 @@ public sealed class WriterFromOutsideTests(ITestOutputHelper output) : IDisposab
     {
         _writer.Type("words");
         _writer.Press("Ctrl+P");
-        WindowsControl print = _writer.Dialog("Print");
+
+        // Windows is asked for its printers first, and on a machine that has just started that takes a while.
+        WindowsControl print = _writer.Dialog("Print", TimeSpan.FromSeconds(60));
         WindowsWriter.Until(() => WindowsControl.Focused.Name, name => name.StartsWith("Printer: ", StringComparison.Ordinal), "The list of printers with the keyboard");
         output.WriteLine(print.Describe());
         _writer.Picture("print");
