@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Broiler.Native.Windows;
 
@@ -29,4 +30,18 @@ internal static class WriterNativeFocus
         if (activated || message == WmSetFocus)
             _ = WindowNative.SetFocus(renderChild);
     }
+
+    /// <summary>Gives the foreground to the owner of a dialog whose window is about to go, if it has it to give.</summary>
+    /// <remarks>
+    /// Otherwise Windows chooses. After a dialog that had opened from the answer to another, such as the question
+    /// before a file is replaced, it chose another program, and the Writer was behind it.
+    /// </remarks>
+    public static void GiveBack(IntPtr dialog, IntPtr owner)
+    {
+        if (dialog != IntPtr.Zero && owner != IntPtr.Zero && GetForegroundWindow() == dialog)
+            _ = WindowNative.SetForegroundWindow(owner);
+    }
+
+    [DllImport("user32.dll", ExactSpelling = true)]
+    private static extern IntPtr GetForegroundWindow();
 }

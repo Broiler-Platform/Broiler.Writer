@@ -211,7 +211,10 @@ internal sealed class WriterHostWindow : Direct2DWindow, IUiHostWindow, IUiWindo
 
         // Destroy the native window when the framework disposes this host window.
         if (disposing && !IsDisposed)
+        {
+            WriterNativeFocus.GiveBack(NativeHandle, Options.Owner?.NativeHandle ?? IntPtr.Zero);
             Close();
+        }
 
         base.Dispose(disposing);
     }
