@@ -53,31 +53,14 @@ internal readonly record struct WriterFormatting(
     public static WriterFormatting Of(UiRichEdit editor)
     {
         RichTextDocument document = editor.Document;
-        RichTextRange selection = editor.Selection;
-        int first = document.ParagraphIndexAt(selection.Start);
-        int last = document.ParagraphIndexAt(selection.End);
-        int from = document.OffsetAt(selection.Start);
-        int to = document.OffsetAt(selection.End);
-
         WriterFormatting? common = null;
-        for (int index = first; index <= last && !selection.IsEmpty; index++)
-        {
-            RichTextParagraph paragraph = document.Paragraphs[index];
-            int start = index == first ? from : 0;
-            int end = index == last ? to : paragraph.Length;
-            int at = 0;
-            foreach (StyleRun run in paragraph.Runs)
-            {
-                // A picture has a font like any character has, and nobody can see which.
-                if (at < end && at + run.Length > start && !run.Style.IsImage)
-                    common = common is { } so ? so.And(Of(document, run.Style)) : Of(document, run.Style);
-                at += run.Length;
-            }
-        }
+        foreach (InlineStyle style in SelectedStyles(editor))
+            common = common is { } so ? so.And(Of(document, style)) : Of(document, style);
 
         int alignments = 0;
         int lists = 0;
-        for (int index = first; index <= last; index++)
+        int last = document.ParagraphIndexAt(editor.Selection.End);
+        for (int index = document.ParagraphIndexAt(editor.Selection.Start); index <= last; index++)
         {
             ParagraphStyle style = document.Paragraphs[index].Style;
             alignments |= 1 << (int)style.Alignment;
@@ -85,6 +68,43 @@ internal readonly record struct WriterFormatting(
         }
 
         return (common ?? Of(document, editor.CaretInlineStyle)) with { Alignments = alignments, Lists = lists };
+    }
+
+    /// <summary>
+    /// The style of the first letter that is selected, or of the next one that is typed when none is. A dialog
+    /// that has room for one style begins with this.
+    /// </summary>
+    public static InlineStyle FirstOf(UiRichEdit editor)
+    {
+        foreach (InlineStyle style in SelectedStyles(editor))
+            return style;
+        return editor.CaretInlineStyle;
+    }
+
+    /// <summary>The style of each piece of text that is selected, one after the other.</summary>
+    private static IEnumerable<InlineStyle> SelectedStyles(UiRichEdit editor)
+    {
+        RichTextDocument document = editor.Document;
+        RichTextRange selection = editor.Selection;
+        if (selection.IsEmpty)
+            yield break;
+
+        int first = document.ParagraphIndexAt(selection.Start);
+        int last = document.ParagraphIndexAt(selection.End);
+        for (int index = first; index <= last; index++)
+        {
+            RichTextParagraph paragraph = document.Paragraphs[index];
+            int start = index == first ? document.OffsetAt(selection.Start) : 0;
+            int end = index == last ? document.OffsetAt(selection.End) : paragraph.Length;
+            int at = 0;
+            foreach (StyleRun run in paragraph.Runs)
+            {
+                // A picture has a font like any character has, and nobody can see which.
+                if (at < end && at + run.Length > start && !run.Style.IsImage)
+                    yield return run.Style;
+                at += run.Length;
+            }
+        }
     }
 
     /// <summary>

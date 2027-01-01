@@ -1650,11 +1650,9 @@ internal sealed class WriterApp : IDisposable
         var dialog = new StandardFontDialog
         {
             PreferredSize = FontDialogPreferredSize,
-            SelectedFont = WriterFonts.At(_editor),
-            Underline = _editor.GetCommandState(RichEditCommand.Underline).IsToggled,
-            Strikethrough = _editor.GetCommandState(RichEditCommand.Strikethrough).IsToggled,
             SampleText = "Broiler Writer font preview",
         };
+        WriterFonts.Show(dialog, _editor);
         dialog.ResultCompleted += (_, e) =>
         {
             if (e.Result.Kind == UiDialogResultKind.Accepted)

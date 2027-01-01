@@ -95,6 +95,38 @@ public sealed class WriterFontControlsTests
         Assert.Equal(("Arial", 17d), (dialog.SelectedFont.FamilyName, dialog.SelectedFont.Size));
     }
 
+    /// <summary>
+    /// The editor answers for the letter before the caret. A word that was selected from its end back to its
+    /// beginning was said to have the font of the one in front of it, and OK gave it that font.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void The_Dialog_Begins_With_What_Is_Selected(bool backwards)
+    {
+        string family = WriterFonts.Families(null)[^1];
+        InlineStyle own = InlineStyle.Default with { FontFamily = family, FontSize = 20, Bold = true, Underline = true, Strikethrough = true };
+        using var session = new WriterSession();
+        session.App.Editor.Document = RichTextDocument.FromParagraphs([RichTextParagraph.Create("One two ", InlineStyle.Default with { Italic = true })
+            .InsertText(8, "three", own).InsertText(13, " four", InlineStyle.Default)]);
+        RichTextDocument before = session.App.Document;
+        session.Press("Home");
+        for (int index = 0; index < (backwards ? 13 : 8); index++)
+            session.Press("Right");
+        for (int index = 0; index < 5; index++)
+            session.Press(backwards ? "Left" : "Right", KeyboardModifierState.Shift);
+        Assert.Equal("three", before.Slice(session.App.Editor.Selection).PlainText);
+
+        session.Command("format.font");
+        StandardFontDialog dialog = Assert.IsType<StandardFontDialog>(session.Modal);
+        Assert.Equal(new BFontStyle(family, 20, BFontWeight.Bold), dialog.SelectedFont);
+        Assert.Equal((true, true), (dialog.Underline, dialog.Strikethrough));
+        session.Click(WriterDialogs.MainButton(dialog)!);
+
+        Assert.Null(session.Modal);
+        Assert.Equal(before.Paragraphs[0].Runs, session.App.Document.Paragraphs[0].Runs);
+    }
+
     // --- Choosing ------------------------------------------------------------------------------
 
     [Fact]
