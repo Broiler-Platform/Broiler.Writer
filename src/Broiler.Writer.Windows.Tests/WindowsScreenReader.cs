@@ -123,17 +123,25 @@ internal sealed class WindowsNarrator : IDisposable
         Thread.Sleep(6000);
     }
 
-    /// <summary>Does something and returns what was said last. Nothing where Narrator does not copy.</summary>
-    public string HeardAfter(Action action)
+    /// <summary>
+    /// Does something and returns what was said last, or nothing where Narrator does not copy. It has a voice and is
+    /// behind with it after something long was typed, so this asks again until it has come to <paramref name="expected"/>.
+    /// </summary>
+    public string HeardAfter(Action action, string expected = "")
     {
-        WindowsDesktop.Copied = string.Empty;
         action();
-
-        // It speaks with a voice, and what comes last is what the keyboard is at.
-        Thread.Sleep(2000);
-        WindowsInput.Press("Insert+Ctrl+X");
-        Thread.Sleep(600);
-        return WindowsDesktop.Copied.Trim().TrimEnd(',');
+        var patience = Stopwatch.StartNew();
+        string heard;
+        do
+        {
+            Thread.Sleep(2000);
+            WindowsDesktop.Copied = string.Empty;
+            WindowsInput.Press("Insert+Ctrl+X");
+            Thread.Sleep(600);
+            heard = WindowsDesktop.Copied.Trim().TrimEnd(',');
+        }
+        while (heard.Length > 0 && !heard.Contains(expected) && patience.Elapsed < TimeSpan.FromSeconds(30));
+        return heard;
     }
 
     public void Dispose()
