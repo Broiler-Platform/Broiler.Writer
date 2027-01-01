@@ -414,6 +414,7 @@ internal sealed class WriterApp : IDisposable
                 _lastAction = FriendlyCommandName(e.Command);
             RefreshUi();
         };
+        WriterFormattingVoice.Attach(_session, _editor, _statusBar);
         _menu.ItemInvoked += (_, e) =>
         {
             WriterAdvancedCharacterFormatting.SyncInvokedItem(e.Item, _editor);
@@ -1179,6 +1180,8 @@ internal sealed class WriterApp : IDisposable
     private void RunRichEditCommand(RichEditCommand command)
     {
         bool ran = WriterToggles.Execute(_editor, command);
+        if (ran && command is (RichEditCommand.AllCaps or RichEditCommand.SmallCaps))
+            WriterFormattingVoice.Say(command, _session, _editor, _statusBar);
         _lastAction = ran ? FriendlyCommandName(command) : FriendlyCommandName(command) + " unavailable";
         FocusEditor();
         RefreshUi();
@@ -1705,11 +1708,9 @@ internal sealed class WriterApp : IDisposable
         var dialog = new StandardFontDialog
         {
             PreferredSize = FontDialogPreferredSize,
-            SelectedFont = WriterFonts.At(_editor),
-            Underline = _editor.GetCommandState(RichEditCommand.Underline).IsToggled,
-            Strikethrough = _editor.GetCommandState(RichEditCommand.Strikethrough).IsToggled,
             SampleText = "Broiler Writer font preview",
         };
+        WriterFonts.Show(dialog, _editor);
         dialog.ResultCompleted += (_, e) =>
         {
             if (e.Result.Kind == UiDialogResultKind.Accepted)
@@ -1719,6 +1720,7 @@ internal sealed class WriterApp : IDisposable
         WriterAccessibleNames.Apply(dialog);
         WriterDialogs.Style(dialog);
         dialog.ShowFontModal(_rootWindow, WriterDialogs.Place(dialog, _host.ViewportSize));
+        WriterDialogs.Begin(dialog);
         _lastAction = "Font dialog";
         RefreshUi();
     }
@@ -1819,8 +1821,11 @@ internal sealed class WriterApp : IDisposable
         Task<UiPrintResult> printing;
         try
         {
-            printing = UiPrintDialog.PrintAsync(_printHost, document, CreatePrintDialog, _rootWindow,
+            UiPrintDialog? dialog = null;
+            printing = UiPrintDialog.PrintAsync(_printHost, document, () => dialog = CreatePrintDialog(), _rootWindow,
                 StandardDialogPlacement.Center(_host.ViewportSize, PrintDialogPreferredSize));
+            if (dialog is not null)
+                WriterDialogs.Begin(dialog);
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
@@ -2027,7 +2032,7 @@ internal sealed class WriterApp : IDisposable
         _lastAction = DescribeOpen(Path.GetFileName(documentPath), selection.Result);
         ReplaceDocument(() =>
         {
-            _editor.Document = selection.Result.Document;
+            _editor.Document = WriterTables.NormalizeContinuationCells(selection.Result.Document);
             _editor.Selection = RichTextRange.Caret(RichTextDocument.Start);
         });
         SetDocumentName(Path.GetFileName(documentPath));
@@ -2297,6 +2302,7 @@ internal sealed class WriterApp : IDisposable
             ? "Formatting Codes shown"
             : "Formatting Codes hidden";
         RefreshUi();
+        _session.AnnounceStatus(_statusBar, _lastAction);
     }
 
     /// <summary>

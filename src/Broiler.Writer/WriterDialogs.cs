@@ -1,17 +1,21 @@
 using System;
+using System.Globalization;
 using System.Linq;
+using Broiler.Graphics.Color;
 using Broiler.Graphics.Geometry;
 using Broiler.Graphics.Text;
 using Broiler.UI;
 using Broiler.UI.AboutDialog.Standard;
 using Broiler.UI.Button.Standard;
 using Broiler.UI.ColorDialog.Standard;
+using Broiler.UI.Dialog;
 using Broiler.UI.Dialog.Standard;
 using Broiler.UI.Edit.Standard;
 using Broiler.UI.FileDialog.Standard;
 using Broiler.UI.FontDialog.Standard;
 using Broiler.UI.PrintDialog.Standard;
 using Broiler.UI.SpinBox.Standard;
+using Broiler.UI.Standard;
 using Broiler.UI.Window;
 
 namespace Broiler.Writer;
@@ -127,6 +131,32 @@ internal static class WriterDialogs
                 return dialog.Placement.Size;
         }
     }
+
+    /// <summary>
+    /// Gives the keyboard to a control of a dialog of Broiler.UI's, which opens with it itself. It has no use
+    /// for it, and a screen reader says no more than the title.
+    /// </summary>
+    /// <param name="first">The control, or null for the first there is.</param>
+    public static void Begin(UiDialog dialog, UiElement? first = null)
+    {
+        // Asked of the dialog: one with a window of its own has a session of its own too.
+        if (dialog.Session is not { } session || session.FocusedElement != dialog)
+            return;
+
+        if (first is null)
+            new StandardFocusScope(session).MoveFocus(1, dialog);
+        else
+            session.SetFocus(first);
+    }
+
+    /// <summary>
+    /// The color that a button of the color dialog stands for, or null for OK, Cancel and Reset. Its tooltip is the
+    /// one place that says it.
+    /// </summary>
+    public static BColor? ColorOf(StandardButton button) =>
+        button.ToolTipText is { Length: > 7 } tip && tip[^7] == '#' &&
+        uint.TryParse(tip[^6..], NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out uint color)
+            ? BColor.FromArgb(0xFF000000 | color) : null;
 
     /// <summary>The button that Enter presses, which is the one that stands out.</summary>
     public static StandardButton? MainButton(UiElement element) =>

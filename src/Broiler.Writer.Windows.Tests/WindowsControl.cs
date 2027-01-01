@@ -9,7 +9,7 @@ namespace Broiler.Writer.Windows.Tests;
 /// <summary>A control of the Writer as UI Automation hands it to another program, such as Narrator or NVDA.</summary>
 /// <remarks>
 /// Everything is asked for anew. One that is gone by then answers with a <see cref="COMException"/>, which
-/// <see cref="WindowsWriter.Until{T}(Func{T}, Func{T, bool}, Func{string})"/> knows as a reason to ask again.
+/// <see cref="WindowsWriter.Until{T}(Func{T}, Func{T, bool}, Func{string}, TimeSpan?)"/> knows as a reason to ask again.
 /// </remarks>
 internal sealed unsafe class WindowsControl(IUIAutomationElement element)
 {
@@ -102,6 +102,9 @@ internal sealed unsafe class WindowsControl(IUIAutomationElement element)
 
     /// <summary>Presses it without the keyboard or the mouse, as somebody does with a screen reader or with the voice.</summary>
     public void Press() => Pattern<IUIAutomationInvokePattern>(UIA_PATTERN_ID.UIA_InvokePatternId).Invoke();
+
+    /// <summary>Turns it on or off in the same way.</summary>
+    public void Toggle() => Pattern<IUIAutomationTogglePattern>(UIA_PATTERN_ID.UIA_TogglePatternId).Toggle();
 
     /// <summary>Selects text where it is found first.</summary>
     public void Select(string text)

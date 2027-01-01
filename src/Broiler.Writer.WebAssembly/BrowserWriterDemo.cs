@@ -305,6 +305,7 @@ internal sealed partial class BrowserWriterDemo : IDisposable
                 _lastAction = FriendlyCommandName(e.Command);
             RefreshUi();
         };
+        WriterFormattingVoice.Attach(_session, _editor, _statusBar);
         _menu.ItemInvoked += (_, e) =>
         {
             WriterAdvancedCharacterFormatting.SyncInvokedItem(e.Item, _editor);
@@ -551,7 +552,7 @@ internal sealed partial class BrowserWriterDemo : IDisposable
                 }
                 ReplaceDocument(() =>
                 {
-                    _editor.Document = result.Document;
+                    _editor.Document = WriterTables.NormalizeContinuationCells(result.Document);
                     _editor.Selection = RichTextRange.Caret(RichTextDocument.Start);
                 });
                 _resources = result.Resources;
@@ -889,6 +890,8 @@ internal sealed partial class BrowserWriterDemo : IDisposable
     private void RunRichEditCommand(RichEditCommand command)
     {
         bool ran = WriterToggles.Execute(_editor, command);
+        if (ran && command is (RichEditCommand.AllCaps or RichEditCommand.SmallCaps))
+            WriterFormattingVoice.Say(command, _session, _editor, _statusBar);
         _lastAction = ran ? FriendlyCommandName(command) : FriendlyCommandName(command) + " unavailable";
         FocusEditor();
         RefreshUi();
@@ -1199,11 +1202,9 @@ internal sealed partial class BrowserWriterDemo : IDisposable
         {
             CanClose = false,
             PreferredSize = FontDialogPreferredSize,
-            SelectedFont = WriterFonts.At(_editor),
-            Underline = _editor.GetCommandState(RichEditCommand.Underline).IsToggled,
-            Strikethrough = _editor.GetCommandState(RichEditCommand.Strikethrough).IsToggled,
             SampleText = "Broiler Writer font preview",
         };
+        WriterFonts.Show(dialog, _editor);
         dialog.ResultCompleted += (_, e) =>
         {
             if (e.Result.Kind == UiDialogResultKind.Accepted)
@@ -1213,6 +1214,7 @@ internal sealed partial class BrowserWriterDemo : IDisposable
         WriterAccessibleNames.Apply(dialog);
         WriterDialogs.Style(dialog);
         dialog.ShowFontModal(_rootWindow, WriterDialogs.Place(dialog, _host.ViewportSize));
+        WriterDialogs.Begin(dialog);
         _lastAction = "Font dialog";
         RefreshUi();
     }
@@ -1376,6 +1378,7 @@ internal sealed partial class BrowserWriterDemo : IDisposable
             ? "Formatting Codes shown"
             : "Formatting Codes hidden";
         RefreshUi();
+        _session.AnnounceStatus(_statusBar, _lastAction);
     }
 
     internal bool IsPaginationEnabled =>

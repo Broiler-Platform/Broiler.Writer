@@ -162,6 +162,43 @@ public sealed class WriterAccessibilityTests
         Assert.DoesNotContain(nodes, node => node.Description == "Page body");
     }
 
+    /// <summary>With NVDA there was nothing to hear after Ctrl+B, nor when the codes opened.</summary>
+    [Fact]
+    public void What_A_Command_Has_Done_Is_Said_Once()
+    {
+        using var session = new WriterSession(codes: false);
+        session.Type("some words");
+        List<string> said = Announcements(session);
+
+        session.Press("A", KeyboardModifierState.Control);
+        session.Press("B", KeyboardModifierState.Control);
+        session.Press("B", KeyboardModifierState.Control);
+        session.Press("E", KeyboardModifierState.Control);
+        session.Command("format.small-caps");
+        session.Command("paragraph.bullets");
+        session.Command("format.clear");
+        session.Press("F3", KeyboardModifierState.Control | KeyboardModifierState.Shift);
+        session.Press("F3", KeyboardModifierState.Control | KeyboardModifierState.Shift);
+        Assert.Equal(["Bold on", "Bold off", "Centered", "Small caps on", "Bullet list on", "Formatting cleared",
+            "Formatting Codes shown", "Formatting Codes hidden"], said);
+
+        // Also for what is typed next, and nothing is selected.
+        said.Clear();
+        session.Press("End");
+        session.Command("format.all-caps");
+        session.Press("I", KeyboardModifierState.Control);
+        Assert.Equal(["All caps on", "Italic on"], said);
+
+        // Neither what is typed nor where the caret comes to.
+        said.Clear();
+        session.Press("B", KeyboardModifierState.Control);
+        session.Press("End");
+        session.Type(" more");
+        session.Press("Home");
+        session.Press("Z", KeyboardModifierState.Control);
+        Assert.Equal(["Bold on"], said);
+    }
+
     [Fact]
     public void The_Keyboard_Goes_From_One_Menu_Entry_To_The_Next()
     {

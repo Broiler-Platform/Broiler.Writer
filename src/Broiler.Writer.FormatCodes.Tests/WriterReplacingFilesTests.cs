@@ -46,6 +46,27 @@ public sealed class WriterReplacingFilesTests
         Assert.Same(session.App.EditorSurface, session.App.Session.FocusedElement);
     }
 
+    [Theory]
+    [InlineData("Enter", false)]
+    [InlineData("Space", false)]
+    [InlineData("Enter", true)]
+    public void Replace_Is_One_Tab_Away(string key, bool dialogWindows)
+    {
+        using var folder = new WriterFixtures.TemporaryFolder();
+        using WriterSession session = Write("Mine", new WriterSession(dialogWindows: dialogWindows));
+        string taken = Put(folder, "taken.rtf");
+        SaveAs(session, taken);
+        Assert.Equal("Cancel", session.Front.FocusedElement!.GetSemanticNode().Name);
+
+        session.Press("Tab");
+        Assert.Equal("Replace", session.Front.FocusedElement!.GetSemanticNode().Name);
+        session.Press(key);
+
+        Assert.Null(session.Modal);
+        Assert.False(session.App.IsModified);
+        Assert.Contains("Mine", File.ReadAllText(taken));
+    }
+
     /// <summary>With the dialogs in the window, and in windows of their own as on Windows.</summary>
     [Theory]
     [InlineData("Cancel", false)]

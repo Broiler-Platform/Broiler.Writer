@@ -78,6 +78,7 @@ internal sealed class WriterSearch : IDisposable
     private (int Start, int End) _originInCodes;
     private string? _notice;
     private bool _isNoticeAll;
+    private string _said = string.Empty;
     private bool _isBusy;
 
     /// <summary>What was looked for and in what. Anything else has other places in it.</summary>
@@ -530,8 +531,11 @@ internal sealed class WriterSearch : IDisposable
     private void Say(Then then, bool isRound = false)
     {
         Refresh(isRound && then != Then.First ? then == Then.Next ? "from the top" : "from the end" : null, isAnswer: true);
-        if (Message.Length > 0)
+
+        // With every letter it is looked again. What came of it is said again only if it is something else.
+        if (Message.Length > 0 && (then != Then.First || Message != _said))
             Answered?.Invoke(this, Message);
+        _said = Message;
     }
 
     private void Select(WriterMatch match)

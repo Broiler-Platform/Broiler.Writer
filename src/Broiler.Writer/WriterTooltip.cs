@@ -164,7 +164,7 @@ internal sealed class WriterTooltip
         double top = Bounds.Top + PaddingY;
         foreach (string line in _lines)
         {
-            StandardControlPaint.DrawText(list, line, Font, WriterPalette.Title, new BPoint(Bounds.Left + PaddingX, top), _session.Host.Scale);
+            WriterCaption.Draw(list, line, Font, WriterPalette.Title, new BPoint(Bounds.Left + PaddingX, top), _session.Host.Scale);
             top += BTextMeasurer.GetLineHeight(Font);
         }
     }

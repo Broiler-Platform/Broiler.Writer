@@ -3,6 +3,7 @@ using Broiler.Input;
 using Broiler.Input.Keyboard;
 using Broiler.Input.Mouse;
 using Broiler.UI;
+using Broiler.UI.Button.Standard;
 using Broiler.UI.ColorDialog.Standard;
 using Broiler.UI.ComboBox;
 using Broiler.UI.Edit.Standard;
@@ -66,6 +67,11 @@ internal static class WriterWindowInput
                 session.DispatchInput(input);
                 if (session.IsDisposed || field.IsDisposed || field.Text != typed)
                     return true;
+                break;
+
+            // A color is pressed to have it, and not to look at it first.
+            case StandardButton color when dialog is StandardColorDialog && WriterDialogs.ColorOf(color) is not null:
+                color.Click();
                 break;
 
             default:

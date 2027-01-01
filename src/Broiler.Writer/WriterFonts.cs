@@ -43,12 +43,18 @@ internal static class WriterFonts
     public static double SizeOf(RichTextDocument document, InlineStyle style) =>
         style.FontSize is > 0 ? style.FontSize.Value : document.StyleDefaults.FontSizePoints;
 
-    /// <summary>The font at the caret, as a font dialog takes it: with its size in points.</summary>
-    public static BFontStyle At(UiRichEdit editor)
+    /// <summary>Lets a font dialog begin with what is selected, or with what is at the caret.</summary>
+    /// <remarks>
+    /// The editor answers for the letter before the caret. Somebody who has selected a word from its end back to its
+    /// beginning got the font of the word in front of it, and with OK the word had that font.
+    /// </remarks>
+    public static void Show(StandardFontDialog dialog, UiRichEdit editor)
     {
-        InlineStyle style = editor.CaretInlineStyle;
-        return new BFontStyle(FamilyOf(editor.Document, style), SizeOf(editor.Document, style),
+        InlineStyle style = WriterFormatting.FirstOf(editor);
+        dialog.SelectedFont = new BFontStyle(FamilyOf(editor.Document, style), SizeOf(editor.Document, style),
             style.Bold ? BFontWeight.Bold : BFontWeight.Normal, style.Italic ? BFontSlant.Italic : BFontSlant.Normal);
+        dialog.Underline = style.Underline;
+        dialog.Strikethrough = style.Strikethrough;
     }
 
     /// <summary>

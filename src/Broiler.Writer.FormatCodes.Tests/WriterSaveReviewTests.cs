@@ -169,6 +169,114 @@ public sealed class WriterSaveReviewTests
         Assert.Equal(savedKind != ListKind.Bullet, app.IsModified);
     }
 
+    [Theory]
+    [InlineData(".rtf", 2, 1)]
+    [InlineData(".docx", 2, 1)]
+    [InlineData(".odt", 2, 1)]
+    [InlineData(".rtf", 2, 2)]
+    [InlineData(".docx", 2, 2)]
+    [InlineData(".odt", 2, 2)]
+    public void Cells_Merged_Downwards_Save_Without_A_Review(string extension, int rows, int columns)
+    {
+        using var host = CreateHost();
+        using var app = new WriterApp(host, () => { });
+        DirectoryInfo directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            string path = Path.Combine(directory.FullName, "merged" + extension);
+            app.Editor.Document = WriterTableTests.MergedDocument(rows, columns);
+
+            OpenSavePicker(app).Accept(path);
+
+            Assert.Null(app.Session.ModalElement);
+            Assert.False(app.IsModified);
+            Assert.True(File.Exists(path));
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData(".rtf")]
+    [InlineData(".docx")]
+    [InlineData(".odt")]
+    public void A_Paragraph_Really_Lost_Or_Gained_Beside_A_Merge_Is_Still_Reviewed(string extension)
+    {
+        RichTextDocument document = WriterTableTests.MergedDocument(2, 1);
+        int lastCell = document.Tables[0].ParagraphEnd - 1;
+        RichTextDocument[] changed =
+        [
+            document.MergeParagraphs(1).Document,
+            document.SplitParagraph(RichTextDocument.Start).Document,
+            document.SplitParagraph(document.PositionAt(lastCell, 0)).Document,
+            document.SplitParagraph(document.End).Document,
+        ];
+
+        Assert.All(changed, other => Assert.Contains(Review(other).Diagnostics,
+            note => note.Message.StartsWith("The paragraph structure changed", StringComparison.Ordinal)));
+        Assert.Equal(DocumentResultStatus.Success, Review(document).Status);
+
+        DocumentWriteResult Review(RichTextDocument written)
+        {
+            DocumentCodec codec = WriterTableTests.Codec(extension);
+            using var stream = new MemoryStream();
+            DocumentWriteResult result = codec.Write(written, stream);
+            return WriterSavePolicy.ReviewParagraphFormatting(codec, document, stream.ToArray(), result);
+        }
+    }
+
+    [Fact]
+    public void Docx_Review_Accepts_A_Nested_Merge_Without_Continuation_Cells()
+    {
+        // ODT and HTML give a merge this way. The DOCX writer adds the cells, each with a paragraph.
+        var nested = new DocumentTable(1, 3, [
+            new TableRow([new TableCell(1, 1, 0, rowSpan: 2), new TableCell(2, 1, 1)]),
+            new TableRow([new TableCell(3, 1, 1)]),
+        ], [40, 40]);
+        var document = RichTextDocument.FromParagraphs(new[] { "Outer", "Top", "Right", "Low", "End", "After" }.Select(RichTextParagraph.Plain))
+            .WithTables([new DocumentTable(0, 5, [new TableRow([new TableCell(0, 5, 0, tables: [nested])])], [120])]);
+        DocumentCodec codec = WriterTableTests.Codec(".docx");
+        using var stream = new MemoryStream();
+        DocumentWriteResult result = codec.Write(document, stream);
+
+        Assert.Equal(DocumentResultStatus.Success,
+            WriterSavePolicy.ReviewParagraphFormatting(codec, document, stream.ToArray(), result).Status);
+    }
+
+    [Fact]
+    public void Text_Lost_From_A_Continuation_Cell_Is_Reviewed()
+    {
+        // ODT does not write the cells that a merge covers.
+        var document = RichTextDocument.FromParagraphs(new[] { "Top", "Right", "covered", "Low", "After" }.Select(RichTextParagraph.Plain))
+            .WithTables([new DocumentTable(0, 4, [
+                new TableRow([new TableCell(0, 1, 0, rowSpan: 2), new TableCell(1, 1, 1)]),
+                new TableRow([new TableCell(2, 1, 0, isRowSpanContinuation: true), new TableCell(3, 1, 1)]),
+            ], [60, 60])]);
+        DocumentCodec codec = WriterTableTests.Codec(".odt");
+        using var stream = new MemoryStream();
+        DocumentWriteResult result = codec.Write(document, stream);
+
+        Assert.Equal(DocumentResultStatus.Partial,
+            WriterSavePolicy.ReviewParagraphFormatting(codec, document, stream.ToArray(), result).Status);
+    }
+
+    [Theory]
+    [InlineData(2, 1)]
+    [InlineData(2, 2)]
+    public void Rtf_List_Review_Accepts_Cells_Merged_Downwards(int rows, int columns)
+    {
+        RichTextDocument document = WriterTableTests.MergedDocument(rows, columns);
+        document = document.ApplyParagraphStyle(new RichTextRange(RichTextDocument.Start, document.End),
+            ParagraphStyleDelta.WithListKind(ListKind.Bullet));
+        using var stream = new MemoryStream();
+        DocumentWriteResult result = RtfWriter.Write(document, stream);
+
+        Assert.Equal(DocumentResultStatus.Success,
+            WriterSavePolicy.ReviewRtfLists(document, stream.ToArray(), result).Status);
+    }
+
     private static RichTextDocument ListDocument(ListKind listKind) =>
         RichTextDocument.FromParagraphs([
             RichTextParagraph.Plain("Item").WithParagraphStyle(ParagraphStyle.Default with { ListKind = listKind }),

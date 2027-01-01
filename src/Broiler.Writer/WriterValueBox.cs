@@ -9,8 +9,6 @@ using Broiler.Input.Keyboard;
 using Broiler.Input.Mouse;
 using Broiler.UI;
 using Broiler.UI.Edit.Standard;
-using Broiler.UI.Label;
-using Broiler.UI.Label.Standard;
 using Broiler.UI.Standard;
 
 namespace Broiler.Writer;
@@ -66,7 +64,6 @@ internal sealed class WriterValueBox : UiElement, IUiExpandable
     private readonly WriterValues _values;
     private readonly BSize _size;
     private readonly Action _leave;
-    private readonly StandardLabel _text;
     private readonly StandardEdit _field;
     private IReadOnlyList<string> _choices = [];
     private string? _value = string.Empty;
@@ -92,7 +89,6 @@ internal sealed class WriterValueBox : UiElement, IUiExpandable
         _size = new BSize(width, height);
         _leave = leave;
         Focusable = true;
-        _text = new StandardLabel { Font = Font, Foreground = WriterPalette.Title, Trimming = UiTextTrimming.CharacterEllipsis };
         _field = new StandardEdit
         {
             AccessibleName = name,
@@ -109,11 +105,9 @@ internal sealed class WriterValueBox : UiElement, IUiExpandable
             CornerRadius = CornerRadius - 1,
         };
         _field.TextChanged += (_, _) => Follow();
-        AddChild(_text);
         AddChild(_field);
 
         // At rest the box speaks for itself. The field is there while there is something to type.
-        SetHiddenFromAccessibility(_text, true);
         SetHiddenFromAccessibility(_field, true);
         Value = null;
     }
@@ -137,8 +131,6 @@ internal sealed class WriterValueBox : UiElement, IUiExpandable
                 return;
 
             _value = value;
-            _text.Text = value ?? Mixed;
-            _text.Foreground = value is null ? WriterPalette.Muted : WriterPalette.Title;
             ToolTipText = _name + ": " + (value ?? Mixed.ToLowerInvariant()) + (_keys.Length == 0 ? string.Empty : " (" + _keys + ")");
             Invalidate(UiInvalidationKind.Measure | UiInvalidationKind.Arrange | UiInvalidationKind.Render | UiInvalidationKind.Semantic);
         }
@@ -490,24 +482,21 @@ internal sealed class WriterValueBox : UiElement, IUiExpandable
     {
         var inner = new BSize(Math.Max(0, _size.Width - ArrowSlot), _size.Height);
         _field.Measure(inner);
-        _text.Measure(new BSize(Math.Max(0, inner.Width - TextInset), _size.Height));
         return ConstrainSize(_size, availableSize);
     }
 
     protected override void ArrangeCore(BRect finalRect)
     {
         double inner = Math.Max(0, finalRect.Width - ArrowSlot);
-        double line = BTextMeasurer.GetLineHeight(Font);
         _field.Arrange(_isOpen && !finalRect.IsEmpty
             ? new BRect(finalRect.Left + 1, finalRect.Top + 1, Math.Max(0, inner - 1), Math.Max(0, finalRect.Height - 2)) : BRect.Empty);
-        _text.Arrange(finalRect.IsEmpty ? BRect.Empty
-            : new BRect(finalRect.Left + TextInset, finalRect.Top + Math.Max(0, (finalRect.Height - line) / 2), Math.Max(0, inner - TextInset), line));
         PlaceList(finalRect);
     }
 
     protected override void RenderCore(UiRenderContext context)
     {
         BRenderList list = context.RenderList;
+        double top = Bounds.Top + Math.Max(0, (Bounds.Height - BTextMeasurer.GetLineHeight(Font)) / 2);
         StandardControlPaint.FillRounded(list, Bounds, _isHovered && IsEnabled && !_isOpen ? WriterPalette.ToolbarButtonHover : WriterPalette.ToolbarButton, CornerRadius);
         if (_isOpen)
         {
@@ -517,14 +506,15 @@ internal sealed class WriterValueBox : UiElement, IUiExpandable
         }
         else
         {
-            _text.Foreground = !IsEnabled ? WriterPalette.Disabled : _value is null ? WriterPalette.Muted : WriterPalette.Title;
-            _text.Render(context);
+            WriterCaption.Draw(list, WriterCaption.Fit(_value ?? Mixed, Font, Bounds.Width - ArrowSlot - TextInset), Font,
+                !IsEnabled ? WriterPalette.Disabled : _value is null ? WriterPalette.Muted : WriterPalette.Title,
+                new BPoint(Bounds.Left + TextInset, top), context.Host.Scale);
             StandardControlPaint.StrokeRounded(list, Bounds, WriterPalette.ToolbarButtonBorder, CornerRadius, 1);
             if (IsFocused && Session?.IsFocusVisible == true)
                 StandardControlPaint.StrokeRounded(list, StandardControlPaint.Inset(Bounds, 2), WriterPalette.Accent, CornerRadius - 2, 1);
         }
 
-        double top = Bounds.Top + Math.Max(0, (Bounds.Height - BTextMeasurer.GetLineHeight(Font)) / 2);
+        // An arrow and no word, which its own ink has the middle of.
         StandardControlPaint.DrawText(list, _isOpen ? "^" : "v", Font, IsEnabled ? WriterPalette.Title : WriterPalette.Disabled,
             new BPoint(Bounds.Right - ArrowInset, top), context.Host.Scale);
     }
@@ -545,7 +535,7 @@ internal sealed class WriterValueBox : UiElement, IUiExpandable
                 _list.Top >= Bounds.Bottom ? _list.Top : Bounds.Top - RowHeight, width, RowHeight);
             StandardControlPaint.FillRounded(list, box, WriterPalette.ProblemSurface, CornerRadius);
             StandardControlPaint.StrokeRounded(list, box, WriterPalette.ProblemMark, CornerRadius, 1);
-            StandardControlPaint.DrawText(list, problem, Font, WriterPalette.Title, new BPoint(box.Left + TextInset, box.Top + inset), context.Host.Scale);
+            WriterCaption.Draw(list, problem, Font, WriterPalette.Title, new BPoint(box.Left + TextInset, box.Top + inset), context.Host.Scale);
             return;
         }
 
@@ -557,7 +547,7 @@ internal sealed class WriterValueBox : UiElement, IUiExpandable
             var place = new BRect(_list.Left, _list.Top + ((row - _firstRow) * RowHeight), _list.Width, RowHeight);
             if (row == _marked || row == _pointed)
                 list.FillRect(StandardControlPaint.Inset(place, 2), row == _marked ? WriterPalette.MenuSelected : WriterPalette.ToolbarButtonHover);
-            StandardControlPaint.DrawText(list, _choices[row], Font, WriterPalette.Title, new BPoint(place.Left + TextInset, place.Top + inset), context.Host.Scale);
+            WriterCaption.Draw(list, _choices[row], Font, WriterPalette.Title, new BPoint(place.Left + TextInset, place.Top + inset), context.Host.Scale);
         }
 
         // How far down a long list this is.

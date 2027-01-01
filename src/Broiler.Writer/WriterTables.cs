@@ -171,6 +171,113 @@ internal static class WriterTables
             a.IsVisible == b.IsVisible && a.Style == b.Style && a.Color == b.Color && Near(a.Width, b.Width);
     }
 
+    /// <summary>
+    /// Brings the cells that a vertical merge covers into the form <see cref="Modify"/> gives them: no paragraph, and
+    /// the paragraph index of the merged cell.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// RTF and DOCX demand a paragraph in every cell, and their readers put that of a continuation cell into the
+    /// document: DOCX as the cell's own, RTF as a paragraph that no cell owns. It counts as a change of the document
+    /// there, and the caret can enter it although nothing typed in it is drawn.
+    /// </para>
+    /// <para>
+    /// A continuation cell that holds more than an empty paragraph keeps its paragraphs. From RTF it also gets to own
+    /// them, as other formats do not write a paragraph without a cell.
+    /// </para>
+    /// <para>
+    /// The index matters although the count is 0. If it is that of the next cell, the RTF writer writes the text of
+    /// that cell twice, and <see cref="WriterTableFormatting.FormatCells"/> does not find the continuation cell.
+    /// </para>
+    /// </remarks>
+    internal static RichTextDocument NormalizeContinuationCells(RichTextDocument document)
+    {
+        var anchors = document.Shapes.Where(shape => !shape.IsPageAnchored).Select(shape => shape.ParagraphIndex).ToHashSet();
+        var ranges = new Dictionary<TableCell, (int Index, int Count)>();
+        var dropped = new HashSet<int>();
+        foreach (DocumentTable table in document.Tables)
+            Inspect(table);
+        if (ranges.Count == 0)
+            return document;
+
+        // The new index of every paragraph, and of the end of the document.
+        var moved = new int[document.ParagraphCount + 1];
+        for (int index = 0; index < document.ParagraphCount; index++)
+            moved[index + 1] = moved[index] + (dropped.Contains(index) ? 0 : 1);
+        return Rebuild(document, document.Paragraphs.Where((_, index) => !dropped.Contains(index)), document.Tables.Select(Move),
+            document.Shapes.Select(shape => shape.IsPageAnchored ? shape : shape.WithParagraphIndex(Shift(shape.ParagraphIndex, 0).Index)),
+            document.Sections.Select(MoveSection).OfType<DocumentSection>());
+
+        void Inspect(DocumentTable table)
+        {
+            TableCell[] cells = table.Rows.SelectMany(row => row.Cells).ToArray();
+            var mergedCells = new Dictionary<int, TableCell>();
+            int next = table.ParagraphIndex;
+            for (int index = 0; index < cells.Length; index++)
+            {
+                TableCell cell = cells[index];
+                foreach (DocumentTable nested in cell.Tables)
+                    Inspect(nested);
+                if (!cell.IsRowSpanContinuation)
+                {
+                    mergedCells[cell.ColumnIndex] = cell;
+                    next = cell.ParagraphEnd;
+                    continue;
+                }
+
+                int start = cell.ParagraphIndex;
+                int end = cell.ParagraphEnd;
+                // RTF gives the index of the cell's paragraphs and a count of 0. They reach up to the next cell.
+                if (end == start && start == next)
+                    end = Math.Max(start, cells.Skip(index + 1)
+                        .FirstOrDefault(other => other.ParagraphIndex >= start)?.ParagraphIndex ?? table.ParagraphEnd);
+                next = Math.Max(next, end);
+                if (!mergedCells.TryGetValue(cell.ColumnIndex, out TableCell? merged))
+                    continue;
+
+                bool empty = cell.Tables.Count == 0 && Enumerable.Range(start, end - start).All(IsEmpty);
+                (int, int) range = empty ? (merged.ParagraphIndex, 0) : (start, end - start);
+                if (range == (cell.ParagraphIndex, cell.ParagraphCount))
+                    continue;
+                ranges[cell] = range;
+                if (empty)
+                    dropped.UnionWith(Enumerable.Range(start, end - start));
+            }
+        }
+
+        bool IsEmpty(int index)
+        {
+            if (index >= document.ParagraphCount || anchors.Contains(index) || document.Paragraphs[index].Length > 0)
+                return false;
+            // These matter outside the cell: a list number for the items after it, the others for the row and the table.
+            ParagraphStyle style = document.Paragraphs[index].Style;
+            return style.ListKind == ListKind.None && style.List is null &&
+                !style.KeepWithNext && !style.PageBreakBefore && !style.ColumnBreakBefore;
+        }
+
+        DocumentTable Move(DocumentTable table) => WriterTableFormatting.CopyTable(table,
+            table.Rows.Select(row => WriterTableFormatting.CopyRow(row, row.Cells.Select(MoveCell).ToArray())).ToArray(),
+            paragraphs: Shift(table.ParagraphIndex, table.ParagraphCount));
+
+        TableCell MoveCell(TableCell cell)
+        {
+            (int index, int count) = ranges.GetValueOrDefault(cell, (cell.ParagraphIndex, cell.ParagraphCount));
+            return WriterTableFormatting.CopyCell(cell, cell.Tables.Select(Move).ToArray(), paragraphs: Shift(index, count));
+        }
+
+        DocumentSection? MoveSection(DocumentSection section)
+        {
+            (int index, int count) = Shift(section.ParagraphIndex, section.ParagraphCount);
+            return section.Shifted(section.ParagraphIndex, section.ParagraphCount - count, 0)?.ShiftedBy(index - section.ParagraphIndex);
+        }
+
+        (int Index, int Count) Shift(int index, int count)
+        {
+            int start = moved[Math.Clamp(index, 0, document.ParagraphCount)];
+            return (start, moved[Math.Clamp(index + count, 0, document.ParagraphCount)] - start);
+        }
+    }
+
     internal static (RichTextDocument Document, int Caret) Insert(RichTextDocument document, int after, int rows, int columns)
     {
         int start = after + 1;
@@ -359,9 +466,13 @@ internal static class WriterTables
                 PageNumberFormat = section.PageNumberFormat, FootnotesEnding = section.FootnotesEnding, ColumnSeparator = section.ColumnSeparator,
             };
         }).OfType<DocumentSection>();
-        return RichTextDocument.FromParagraphs(body).WithTables(tables.OrderBy(table => table.ParagraphIndex).ToArray())
+        return Rebuild(original, body, tables.OrderBy(table => table.ParagraphIndex), shapes, sections);
+    }
+
+    private static RichTextDocument Rebuild(RichTextDocument original, IEnumerable<RichTextParagraph> body,
+        IEnumerable<DocumentTable> tables, IEnumerable<DocumentShape> shapes, IEnumerable<DocumentSection> sections) =>
+        RichTextDocument.FromParagraphs(body).WithTables(tables.ToArray())
             .WithShapes(shapes.ToArray()).WithSections(sections.ToArray()).WithPageGeometry(original.PageGeometry)
             .WithRunningContent(original.RunningContent).WithPageBackground(original.PageBackground)
             .WithStyleDefaults(original.StyleDefaults).WithNoteNumbering(original.NoteNumbering).WithShowsRevisions(original.ShowsRevisions);
-    }
 }

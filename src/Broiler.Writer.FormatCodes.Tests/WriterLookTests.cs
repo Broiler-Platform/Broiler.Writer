@@ -1,11 +1,16 @@
+using System.Text;
 using Broiler.Documents.Model;
 using Broiler.Graphics.Color;
 using Broiler.Graphics.Geometry;
 using Broiler.Graphics.Imaging;
+using Broiler.Graphics.RenderList;
+using Broiler.Graphics.Text;
+using Broiler.Input.Keyboard;
 using Broiler.UI;
 using Broiler.UI.Button.Standard;
 using Broiler.UI.FormatCodeView.Standard;
 using Broiler.UI.PrintPreview.Standard;
+using Broiler.UI.ToggleButton.Standard;
 
 namespace Broiler.Writer.FormatCodes.Tests;
 
@@ -48,6 +53,132 @@ public sealed class WriterLookTests
         Assert.True(Contrast(codes, outside) < Contrast(paper, outside) - 0.05, $"The pane has {Contrast(codes, outside):0.00}.");
         Assert.True(Contrast(WriterPalette.FormatCodesBorder, codes) < Contrast(WriterPalette.EditorBorder, paper));
     }
+
+    /// <summary>A color that lets the text through is darker where it is laid on twice, which was between all words.</summary>
+    [Theory]
+    [InlineData(1)]
+    [InlineData(1.25)]
+    public void Several_Selected_Words_Are_Marked_In_One_Piece(double zoom)
+    {
+        using var session = new WriterSession();
+        session.App.Editor.Document = RichTextDocument.FromParagraphs([RichTextParagraph.Create("One two three four five",
+            InlineStyle.Default with { FontSize = 20.5f }).InsertText(13, " bold", InlineStyle.Default with { FontSize = 20.5f, Bold = true })]);
+        session.Command("view.zoom." + (zoom == 1 ? "100" : "125"));
+        session.Press("A", KeyboardModifierState.Control);
+        using BBitmap picture = session.Picture();
+
+        // Under the line the words stand on, where there is nothing of them but the mark.
+        (string Text, BRect Bounds)[] words = [.. WriterRenderCoordinates.ScreenTextBounds(session.App.RenderFrame())
+            .Where(word => session.App.EditorSurface.Bounds.Contains(new BPoint(word.Bounds.Left, word.Bounds.Top)) &&
+                (word.Text.Trim() is "One" or "two" or "three" or "bold" or "four" or "five"))];
+        int y = (int)(words[0].Bounds.Top + (words[0].Bounds.Height * 0.82));
+        int left = (int)words.Min(word => word.Bounds.Left) + 2;
+        int right = (int)words.Max(word => word.Bounds.Right) - 2;
+        Assert.Equal(6, words.Length);
+        Assert.True(right - left > 200);
+
+        BColor mark = Assert.Single(Enumerable.Range(left, right - left).Select(x => picture.GetPixel(x, y)).Distinct());
+        Assert.NotEqual(BColor.White, mark);
+    }
+
+    /// <summary>
+    /// A caption in the middle of its own ink is higher with a letter that reaches down than without. "Graphics" and
+    /// "Help" jumped out of the menu bar that way, and the font's name out of the toolbar.
+    /// </summary>
+    [Fact]
+    public void Words_In_A_Row_Stand_On_One_Line()
+    {
+        using var session = new WriterSession();
+        session.Press("F6");
+        session.Press("F6");
+        session.Press("Down");
+        session.Press("Right");
+        session.Press("Right");
+        Dictionary<string, double> lines = Lines(session);
+
+        Assert.Single(new[] { "File", "Edit", "Format", "View", "Table", "Graphics", "Help" }.Select(title => lines[title]).Distinct());
+        Assert.Single(new[] { "100%", "Segoe UI", "12" }.Select(value => lines[value]).Distinct());
+        Assert.Equal(lines["Bold"], lines["Ctrl+B"]);
+        double row = lines["Italic"] - lines["Bold"];
+        Assert.Equal(lines["Bold"] + (3 * row), lines["Strikethrough"]);
+        Assert.Equal(lines["Bold"] + (4 * row), lines["All caps"]);
+        Assert.Equal(lines["Bold"] + (8 * row), lines["Hidden text"]);
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(1.25)]
+    [InlineData(1.5)]
+    [InlineData(2)]
+    public void A_Caption_Stands_On_A_Whole_Pixel(double scale)
+    {
+        var font = new BFontStyle("Segoe UI", 13);
+        foreach (double top in new[] { 10, 10.3, 11.5 })
+        {
+            double[] lines = [.. new[] { "File", "Help", "¶" }.Select(text =>
+            {
+                var list = new BRenderList();
+                WriterCaption.Draw(list, text, font, BColor.Black, new BPoint(7, top), scale);
+                BRenderCommand.DrawText drawn = Assert.IsType<BRenderCommand.DrawText>(Assert.Single(list.Commands));
+                return (drawn.Origin.Y + drawn.Text.Baseline!.Value) * scale;
+            })];
+
+            Assert.Equal(lines[0], lines[1]);
+            Assert.Equal(lines[0], lines[2]);
+            Assert.Equal(Math.Round(lines[0]), lines[0], 0.0001);
+        }
+    }
+
+    [Fact]
+    public void A_Long_Value_Is_Cut_To_The_Box()
+    {
+        var font = new BFontStyle("Segoe UI", 13);
+        double width = BTextMeasurer.MeasureAdvance("Bookman Old", font);
+
+        Assert.Equal("Arial", WriterCaption.Fit("Arial", font, width));
+        string cut = WriterCaption.Fit("Bookman Old Style", font, width);
+        Assert.StartsWith("Bookman", cut);
+        Assert.EndsWith("…", cut);
+        Assert.InRange(BTextMeasurer.MeasureAdvance(cut, font), width * 0.7, width);
+        Assert.Equal(string.Empty, WriterCaption.Fit("Arial", font, 1));
+
+        // Half an emoji is none, whatever the room.
+        for (double room = 1; room < 60; room++)
+            Assert.DoesNotContain(Rune.ReplacementChar, WriterCaption.Fit("a😀😀😀", font, room).EnumerateRunes());
+
+        using var session = new WriterSession();
+        session.App.Editor.Document = RichTextDocument.FromParagraphs([RichTextParagraph.Create("words",
+            InlineStyle.Default with { FontFamily = "A font with a name that is far too long for it" })]);
+        session.App.RenderFrame();
+        BRect box = session.App.Fonts.Family.Bounds;
+        BRenderCommand.DrawText value = Assert.Single(WriterRenderCoordinates.ScreenText(session.App.RenderFrame()),
+            command => box.Contains(command.Origin) && command.Text.Text.StartsWith("A font", StringComparison.Ordinal));
+        Assert.EndsWith("…", value.Text.Text);
+        Assert.InRange(value.Origin.X + BTextMeasurer.MeasureAdvance(value.Text.Text, value.Text.Font), box.Left + (box.Width / 2), box.Right - 20);
+    }
+
+    /// <summary>Windows draws text lower than it is measured unless it is told its line. The letters were five pixels too low there.</summary>
+    [Fact]
+    public void The_Letters_On_The_Toolbar_Are_In_The_Middle_Of_Their_Buttons()
+    {
+        using var session = new WriterSession();
+        BRenderCommand.DrawText[] drawn = [.. WriterRenderCoordinates.ScreenText(session.App.RenderFrame())];
+
+        foreach ((string letter, string name) in new[] { ("B", "Bold"), ("I", "Italic"), ("U", "Underline"), ("S", "Strikethrough") })
+        {
+            BRect button = session.Find<StandardToggleButton>(name).Bounds;
+            BRenderCommand.DrawText text = Assert.Single(drawn, command => command.Text.Text == letter && button.Contains(command.Origin));
+            double capital = text.Text.Font.Size * 0.7;
+            Assert.Equal(button.Top + (button.Height / 2), text.Origin.Y + Assert.NotNull(text.Text.Baseline) - (capital / 2), 0.75);
+        }
+
+        // The digits of the numbered list as well.
+        Assert.All(drawn.Where(command => session.App.Toolbar.Bounds.Contains(command.Origin)), command => Assert.NotNull(command.Text.Baseline));
+    }
+
+    private static Dictionary<string, double> Lines(WriterSession session) =>
+        WriterRenderCoordinates.ScreenText(session.App.RenderFrame()).Where(command => command.Text.Baseline is not null)
+            .GroupBy(command => command.Text.Text).ToDictionary(same => same.Key, same => same.First().Origin.Y + same.First().Text.Baseline!.Value);
 
     [Fact]
     public void Everything_That_Is_Read_Can_Be_Read()
