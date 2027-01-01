@@ -198,6 +198,12 @@ and wraps to the column the window actually has. Nothing scaled is written back:
 saves at the size it was authored at whatever it is being read at. `WriterZoom` holds the
 ladder and the key policy, shared by the desktop and browser heads.
 
+## UI and UX roadmap
+
+The [Writer UI and UX roadmap](docs/writer-ui-ux-roadmap.md) tracks proposed improvements
+to file commands, accessibility, zoom, the writing workspace, search and formatting.
+Each milestone includes implementation tasks and acceptance checks.
+
 ## Solutions
 
 Each head has a focused solution containing exactly its transitive closure, so opening one
