@@ -173,6 +173,173 @@ public sealed class WriterTableFormattingTests
         Assert.All(app.Document.Tables[0].Rows, row => Assert.True(row.IsHeader));
     }
 
+    [Fact]
+    public void A_New_Table_Has_A_Thin_Line_Around_Every_Cell_And_Is_One_Undo_Step()
+    {
+        using var host = new WriterUiHost(() => new BSize(1200, 800), () => 1, () => { }, _ => { });
+        using var app = new WriterApp(host, () => { });
+        app.Editor.SetPlainText("Before\nAfter");
+        var original = app.Document;
+        Submit(app, "insert", "2", "3");
+        var inserted = app.Document;
+        Assert.Equal(6, Cells(inserted).Length);
+        Assert.All(Cells(inserted), cell => Assert.Equal(ThinLines, cell.Borders));
+        Undo(app);
+        Assert.Same(original, app.Document);
+        Assert.True(app.Menu.CommandDispatcher!.TryExecute("edit.redo"));
+        Assert.Same(inserted, app.Document);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_New_Table_Can_Be_Seen_With_And_Without_Pages(bool continuous)
+    {
+        using var host = new WriterUiHost(() => new BSize(1200, 800), () => 1, () => { }, _ => { });
+        using var app = new WriterApp(host, () => { });
+        if (continuous)
+            Assert.True(app.Menu.CommandDispatcher!.TryExecute("view.pagination"));
+        app.Editor.SetPlainText("Before");
+        Assert.Equal(0, LinesAcross());
+        Submit(app, "insert", "2", "3");
+        // Over, between and under the two rows.
+        Assert.Equal(3, LinesAcross());
+
+        int LinesAcross() => app.RenderFrame().Commands.OfType<BRenderCommand.FillRect>()
+            .Where(fill => fill.Color == BColor.Black && fill.Rect.Height < 1 && fill.Rect.Width > 50)
+            .Select(fill => Math.Round(fill.Rect.Top)).Distinct().Count();
+    }
+
+    // Every cell looks different, and the letters say which one the cells look like afterwards.
+    [Theory]
+    [InlineData("insert-row", 0, 'A', "AB AB CD")]
+    [InlineData("insert-row", 0, 'D', "AB CD CD")]
+    [InlineData("insert-column", 0, 'A', "AAB CCD")]
+    [InlineData("insert-column", 0, 'D', "ABB CDD")]
+    // Under the heading the body begins. Between two rows of a heading it goes on.
+    [InlineData("insert-row", 1, 'A', "AB CD CD")]
+    [InlineData("insert-row", 2, 'A', "AB AB CD")]
+    [InlineData("insert-row", 2, 'D', "AB CD CD")]
+    public void Added_Cells_Look_Like_Those_Beside_Them(string command, int headers, char caret, string expected)
+    {
+        using var host = new WriterUiHost(() => new BSize(1200, 800), () => 1, () => { }, _ => { });
+        using var app = new WriterApp(host, () => { });
+        app.Editor.Document = FourLooks(headers);
+        app.Editor.Selection = RichTextRange.Caret(app.Document.PositionAt(caret - 'A', 0));
+        var original = app.Document;
+        Assert.True(app.Menu.CommandDispatcher!.TryExecute("table." + command));
+        Assert.Equal(expected, Looks(app.Document, original));
+        Undo(app);
+        Assert.Same(original, app.Document);
+    }
+
+    [Fact]
+    public void Split_Cells_Look_Like_The_Merged_One()
+    {
+        using var host = new WriterUiHost(() => new BSize(1200, 800), () => 1, () => { }, _ => { });
+        using var app = new WriterApp(host, () => { });
+        app.Editor.Document = FourLooks(headers: 0);
+        app.Editor.Selection = RichTextRange.Caret(app.Document.PositionAt(0, 0));
+        var original = app.Document;
+        Submit(app, "merge", "2", "2");
+        var merged = app.Document;
+        Assert.Single(merged.Tables[0].Rows[0].Cells);
+        Assert.True(app.Menu.CommandDispatcher!.TryExecute("table.split"));
+        Assert.Equal("AA AA", Looks(app.Document, original));
+        Undo(app);
+        Assert.Same(merged, app.Document);
+    }
+
+    [Fact]
+    public void A_Diagonal_Line_Stays_In_Its_Cell()
+    {
+        var line = new TableBorder(BColor.Black, 1);
+        var table = new DocumentTable(0, 1, [new TableRow([new TableCell(0, 1, 0,
+            borders: CellBorders.All(line) with { DiagonalDown = line, DiagonalUp = line })])], [60]);
+        var document = RichTextDocument.FromPlainText("Crossed out").WithTables([table]);
+        foreach (string command in new[] { "insert-row", "insert-column" })
+        {
+            var changed = WriterTables.Modify(document, WriterTables.At(document, RichTextDocument.Start)!, command).Document;
+            Assert.Equal([table.Rows[0].Cells[0].Borders, CellBorders.All(line)], Cells(changed).Select(cell => cell.Borders));
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_Table_Keeps_Its_Lines_Or_Has_None_Through_Edits_And_Docx_Odt_Roundtrip(bool lines)
+    {
+        using var host = new WriterUiHost(() => new BSize(1200, 800), () => 1, () => { }, _ => { });
+        using var app = new WriterApp(host, () => { });
+        app.Editor.SetPlainText("Before");
+        Submit(app, "insert", "2", "2");
+        if (!lines)
+        {
+            app.Editor.Selection = new(app.Document.PositionAt(1, 0), app.Document.PositionAt(4, 0));
+            Submit(app, "cell-borders", "all", "none", "0", "#000000");
+            app.Editor.Selection = RichTextRange.Caret(app.Document.PositionAt(1, 0));
+        }
+
+        Check(4);
+        Assert.True(app.Menu.CommandDispatcher!.TryExecute("table.insert-row"));
+        Check(6);
+        Assert.True(app.Menu.CommandDispatcher.TryExecute("table.insert-column"));
+        Check(9);
+        app.Editor.Selection = RichTextRange.Caret(app.Document.PositionAt(1, 0));
+        Submit(app, "merge", "2", "2");
+        Check(6);
+        Assert.True(app.Menu.CommandDispatcher.TryExecute("table.split"));
+        Check(9);
+
+        void Check(int count)
+        {
+            Assert.Equal(count, Cells(app.Document).Length);
+            Assert.All(Cells(app.Document), cell => Assert.Equal(lines ? ThinLines : default, cell.Borders));
+            foreach (var codec in new Broiler.Documents.DocumentCodec[]
+                     { new Broiler.Documents.Docx.DocxDocumentCodec(), new Broiler.Documents.Odt.OdtDocumentCodec() })
+            {
+                using var stream = new MemoryStream();
+                codec.Write(app.Document, stream);
+                stream.Position = 0;
+                var restored = codec.Read(stream).Document;
+                Assert.Null(WriterTables.DescribeFirstSaveChange(app.Document, restored));
+                Assert.Equal(count, Cells(restored).Length);
+                Assert.All(Cells(restored), cell => Assert.Equal(lines ? ThinLines : default, cell.Borders));
+            }
+        }
+    }
+
+    private static CellBorders ThinLines => CellBorders.All(new TableBorder(new BColor(0, 0, 0), 0.5));
+
+    private static void Undo(WriterApp app) => Assert.True(app.Menu.CommandDispatcher!.TryExecute("edit.undo"));
+
+    /// <summary>The cells of the only table, without what merged cells leave behind in the rows they reach into.</summary>
+    private static TableCell[] Cells(RichTextDocument document) =>
+        [.. Assert.Single(document.Tables).Rows.SelectMany(row => row.Cells).Where(cell => !cell.IsRowSpanContinuation)];
+
+    /// <summary>A table of two rows and two columns, A to D, in which no edge, padding or shading is there twice.</summary>
+    private static RichTextDocument FourLooks(int headers)
+    {
+        return RichTextDocument.FromPlainText("A\nB\nC\nD").WithTables([new DocumentTable(0, 4,
+            [new TableRow([Cell(0), Cell(1)], isHeader: headers > 0), new TableRow([Cell(2), Cell(3)], isHeader: headers > 1)], [100, 100])]);
+
+        static TableCell Cell(int index) => new(index, 1, index % 2, shading: new BColor((byte)(40 * index), 90, 200),
+            borders: new CellBorders(Edge(index, 1), Edge(index, 2), Edge(index, 3), Edge(index, 4)),
+            padding: new TableCellPadding(index, index + 4, index + 8, index + 12), verticalAlignment: (CellVerticalAlignment)(index % 3));
+        static TableBorder Edge(int index, int side) => new(new BColor((byte)(50 * side), 0, (byte)(60 * index)), index + side / 4d, (TableBorderStyle)index);
+    }
+
+    /// <summary>Which cell of <paramref name="original"/> each cell looks like, row by row.</summary>
+    private static string Looks(RichTextDocument document, RichTextDocument original)
+    {
+        var known = Cells(original).Select(Look).ToList();
+        return string.Join(" ", Assert.Single(document.Tables).Rows.Select(row =>
+            string.Concat(row.Cells.Select(cell => known.IndexOf(Look(cell)) is >= 0 and var index ? "ABCD"[index] : '?'))));
+
+        static (CellBorders, TableCellPadding?, BColor, CellVerticalAlignment) Look(TableCell cell) =>
+            (cell.Borders, cell.Padding, cell.Shading, cell.VerticalAlignment);
+    }
+
     private static void Submit(WriterApp app, string command, params string[] values)
     {
         Assert.True(app.Menu.CommandDispatcher!.TryExecute("table." + command));
