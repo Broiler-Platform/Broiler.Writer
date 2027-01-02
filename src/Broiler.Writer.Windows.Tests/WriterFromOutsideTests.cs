@@ -388,7 +388,7 @@ public sealed class WriterFromOutsideTests(ITestOutputHelper output) : IDisposab
             _writer.Type(file);
             _writer.Press("Enter");
             _writer.Dialog("Replace a file");
-            _writer.Focus("Choose another name");
+            _writer.Focus("Cancel");
             output.WriteLine(WindowsInput.Stack());
             _writer.Picture("replace-a-file");
             _writer.Press("Tab");
@@ -436,7 +436,7 @@ public sealed class WriterFromOutsideTests(ITestOutputHelper output) : IDisposab
             output.WriteLine(WindowsInput.Stack());
             _writer.Type(file);
             _writer.Press("Enter");
-            _writer.Focus("Choose another name");
+            _writer.Focus("Cancel");
             output.WriteLine(WindowsInput.Stack());
             if (way == "replace")
             {
@@ -446,6 +446,11 @@ public sealed class WriterFromOutsideTests(ITestOutputHelper output) : IDisposab
             }
             else
             {
+                // A no goes back to the picker, which is one more in the row.
+                _writer.Press("Escape");
+                _writer.Focus("File name");
+                output.WriteLine(WindowsInput.Stack());
+                Assert.Equal("something else", File.ReadAllText(file));
                 _writer.Press("Escape");
             }
         }

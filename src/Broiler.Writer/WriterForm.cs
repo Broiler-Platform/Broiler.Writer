@@ -52,7 +52,10 @@ internal sealed class WriterForm : UiElement
     /// <param name="heading">What it is about, where the title does not say so, or nothing.</param>
     /// <param name="introduction">What there is to know before filling it in, or nothing.</param>
     /// <param name="fields">The fields from the top, each with what stands over it. One that text is edited in takes the height that is left.</param>
-    /// <param name="answers">The buttons that end the dialog. The first is the main one, which Enter presses, and the last the way out.</param>
+    /// <param name="answers">
+    /// The buttons that end the dialog, the way out last. The main one, which Enter presses, is the first, or
+    /// the one that is marked as the default already, for a question whose other answers all lose something.
+    /// </param>
     /// <param name="others">The buttons that do something else, at the left.</param>
     public WriterForm(string heading, string introduction, IReadOnlyList<(string Label, UiElement Field)> fields,
         StandardButton[] answers, params StandardButton[] others)
@@ -68,7 +71,7 @@ internal sealed class WriterForm : UiElement
         _scroll.AddChild(_rows);
         _error = new StandardLabel { Font = WriterDialogs.LabelFont, Foreground = WriterPalette.ProblemMark, Wrapping = UiTextWrapping.Wrap };
         SetHiddenFromAccessibility(_error, true);
-        _main = answers[0];
+        _main = answers.FirstOrDefault(answer => answer.IsDefault) ?? answers[0];
         _main.IsDefault = true;
         foreach (StandardButton answer in answers)
             answer.PreferredSize = new BSize(Math.Max(88, answer.PreferredSize.Width), 0);
