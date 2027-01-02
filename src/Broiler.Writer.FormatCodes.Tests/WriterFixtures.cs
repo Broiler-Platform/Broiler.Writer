@@ -140,6 +140,21 @@ internal static class WriterFixtures
             Task.FromResult(UiPrintResult.Cancelled);
     }
 
+    /// <summary>
+    /// Draws until the printers that were asked for are known, and the print dialog with them. They
+    /// are looked for on another thread, so that is a moment after the key that asked.
+    /// </summary>
+    internal static void WaitForPrinters(WriterApp app)
+    {
+        DateTime deadline = DateTime.UtcNow.AddSeconds(30);
+        while (app.IsLookingForPrinters)
+        {
+            Assert.True(DateTime.UtcNow < deadline, "The print dialog never opened.");
+            Thread.Sleep(1);
+            app.RenderFrame();
+        }
+    }
+
     /// <summary>A destination that takes <paramref name="capacity"/> bytes and then fails, like a disk filling up.</summary>
     internal sealed class FailingStream(int capacity = 0) : Stream
     {

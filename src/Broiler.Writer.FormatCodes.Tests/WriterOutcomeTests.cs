@@ -90,6 +90,7 @@ public sealed class WriterOutcomeTests
         session.Click(session.Find<StandardButton>("Try again"));
         if (failure == Failure.Print)
         {
+            session.WaitForPrinters();
             Assert.True(Assert.IsType<StandardPrintDialog>(session.Modal).AcceptPrint());
             WaitForPrint(session);
         }
@@ -417,6 +418,7 @@ public sealed class WriterOutcomeTests
                 break;
             case Failure.Print:
                 session.Press("P", Ctrl);
+                session.WaitForPrinters();
                 Assert.True(Assert.IsType<StandardPrintDialog>(session.Modal).AcceptPrint());
                 WaitForPrint(session);
                 break;

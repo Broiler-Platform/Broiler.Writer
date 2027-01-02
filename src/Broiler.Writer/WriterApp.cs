@@ -123,8 +123,20 @@ internal sealed class WriterApp : IDisposable
     /// <summary>Whether the caption currently carries the mark for unsaved changes.</summary>
     private bool _isMarkedModified;
 
-    /// <summary>True from the moment the print dialog opens until its job has been handed over.</summary>
+    /// <summary>True from the moment printing is asked for until the job has been handed over.</summary>
     private bool _printing;
+
+    /// <summary>Whether the print dialog is to open as soon as it is known which printers there are.</summary>
+    private bool _awaitsPrinters;
+
+    /// <summary>
+    /// Whether the system is being asked for its printers. It goes on after Escape, because nothing
+    /// can call the system back, and then its answer is for whoever wants to print next.
+    /// </summary>
+    private bool _isAskingForPrinters;
+
+    /// <summary>The printers that were found, until the window has nothing else in front and the dialog can open.</summary>
+    private WriterKnownPrinters? _foundPrinters;
 
     /// <summary>
     /// A finished print job waiting to be reported. The job ends on a worker thread, and the
@@ -207,6 +219,11 @@ internal sealed class WriterApp : IDisposable
 
     /// <summary>What a document with no file behind it is called.</summary>
     private const string UntitledDocumentName = "Untitled document";
+
+    /// <summary>What the status line says between Ctrl+P and the print dialog.</summary>
+    private const string LookingForPrinters = "Looking for printers…";
+
+    private const string PrintingCancelled = "Printing cancelled";
 
     /// <summary>The application's own name, which the window caption ends with.</summary>
     private const string ApplicationName = "Broiler Writer";
@@ -510,8 +527,14 @@ internal sealed class WriterApp : IDisposable
     /// <summary>True when this head can print, so File, Print and Ctrl+P are offered.</summary>
     internal bool CanPrint => _printHost is not null;
 
-    /// <summary>True while a print dialog is open or its job is being handed to the printer.</summary>
+    /// <summary>True while printers are looked for, a print dialog is open or its job is being handed to the printer.</summary>
     internal bool IsPrinting => _printing;
+
+    /// <summary>True from the moment printing is asked for until the print dialog opens or is given up.</summary>
+    internal bool IsLookingForPrinters => _awaitsPrinters;
+
+    /// <summary>True until the system has answered which printers there are, also when nobody waits for that any more.</summary>
+    internal bool IsAskingForPrinters => _isAskingForPrinters;
 
     public BRenderList RenderFrame()
     {
@@ -524,7 +547,11 @@ internal sealed class WriterApp : IDisposable
     /// <summary>
     /// Does what other threads have asked of the window. Only the loop that draws it may call this.
     /// </summary>
-    internal void RunPosted() => _uiDispatcher.RunPosted();
+    internal void RunPosted()
+    {
+        _uiDispatcher.RunPosted();
+        ShowAwaitedPrintDialog();
+    }
 
     /// <summary>
     /// What Back does on a phone: it closes what is in front of the document, as Escape does, be it a dialog, a
@@ -577,7 +604,7 @@ internal sealed class WriterApp : IDisposable
 
         if (_session.FocusedElement == _editor && WriterTables.HandleTab(_editor, input))
             return true;
-        bool isTaken = _textFocus.HandleClosedMenuKey(input) || WriterWindowInput.Dispatch(_session, input);
+        bool isTaken = _textFocus.HandleClosedMenuKey(input) || WriterWindowInput.Dispatch(_session, input) || GiveUpPrinting(input);
         if (isTaken)
             _host.RequestInvalidate();
 
@@ -804,6 +831,8 @@ internal sealed class WriterApp : IDisposable
 
     public void Dispose()
     {
+        // The system may still answer, and there is no window left for a dialog then.
+        StopAwaitingPrinters();
         _searching.Dispose();
         _formatCodesController.Dispose();
         _session.Dispose();
@@ -1191,7 +1220,13 @@ internal sealed class WriterApp : IDisposable
     {
         // The close button is on the frame of the window, where a press does not reach an open menu.
         _menu.ClosePopup();
-        _documentChanges.Run(_requestClose);
+        _documentChanges.Run(() =>
+        {
+            // The print dialog would otherwise open in a window that is going away.
+            if (_awaitsPrinters)
+                StopAwaitingPrinters();
+            _requestClose();
+        });
     }
 
     private void NewDocument() => _documentChanges.Run(NewDocumentCore);
@@ -1803,6 +1838,11 @@ internal sealed class WriterApp : IDisposable
     /// <see cref="DocumentPaginator"/>, chosen and previewed in the print dialog - or in the
     /// platform's own print UI where there is one - and handed to the head's print host.
     /// </summary>
+    /// <remarks>
+    /// The dialog opens once the printers are known, and the status line says so until then. Its list
+    /// can be filled later as well. But it has no word for not knowing yet: it would say that no
+    /// printers are installed.
+    /// </remarks>
     private void ShowPrintDialog()
     {
         if (_printHost is null)
@@ -1815,6 +1855,77 @@ internal sealed class WriterApp : IDisposable
         if (_printing)
             return;
 
+        // A platform with a print UI of its own finds the printers itself.
+        if (_printHost.ShowsSystemPrintDialog)
+        {
+            Print(_printHost);
+            return;
+        }
+
+        _printing = _awaitsPrinters = true;
+        _lastAction = LookingForPrinters;
+        RefreshUi();
+        _session.AnnounceStatus(_statusBar, LookingForPrinters);
+        if (_isAskingForPrinters)
+            return;
+
+        _isAskingForPrinters = true;
+        IUiPrintHost host = _printHost;
+        Task.Run(() =>
+        {
+            var printers = new WriterKnownPrinters(host);
+            _uiDispatcher.Post(() =>
+            {
+                _isAskingForPrinters = false;
+                if (_awaitsPrinters)
+                    _foundPrinters = printers;
+            });
+        });
+    }
+
+    /// <summary>
+    /// Opens the print dialog once the printers are there. The window went on working while they were
+    /// looked for, so whatever has been opened or is being dragged in the meantime is finished first.
+    /// </summary>
+    private void ShowAwaitedPrintDialog()
+    {
+        if (_foundPrinters is not { } printers || !AcceptsShortcuts || HoldsPointer)
+            return;
+
+        _foundPrinters = null;
+        _awaitsPrinters = false;
+
+        // The dialog may have a window of its own, and then a key that is down comes up over there.
+        _heldShortcut = null;
+        Print(printers);
+    }
+
+    /// <summary>Escape, where nothing else had a use for it, while the printers are looked for.</summary>
+    /// <returns>Whether that is what <paramref name="input"/> was.</returns>
+    private bool GiveUpPrinting(UiInputEvent input)
+    {
+        if (!_awaitsPrinters || !AcceptsShortcuts || input.Kind != UiInputEventKind.KeyboardKey ||
+            input.KeyTransition != KeyboardKeyTransition.Down || !input.IsKey(0x1B, "Escape"))
+        {
+            return false;
+        }
+
+        StopAwaitingPrinters();
+        _lastAction = PrintingCancelled;
+        RefreshUi();
+        return true;
+    }
+
+    private void StopAwaitingPrinters()
+    {
+        _printing = _awaitsPrinters = false;
+        _foundPrinters = null;
+    }
+
+    /// <summary>Previews the document and prints it with <paramref name="host"/>.</summary>
+    private void Print(IUiPrintHost host)
+    {
+        _printing = true;
         DocumentPaginator paginator = WriterPageLayout.CreatePaginator(_editor.Font.FamilyName);
         var document = new RichTextPagedDocument(_editor.Document, _documentName, paginator);
 
@@ -1822,18 +1933,18 @@ internal sealed class WriterApp : IDisposable
         try
         {
             UiPrintDialog? dialog = null;
-            printing = UiPrintDialog.PrintAsync(_printHost, document, () => dialog = CreatePrintDialog(), _rootWindow,
+            printing = UiPrintDialog.PrintAsync(host, document, () => dialog = CreatePrintDialog(), _rootWindow,
                 StandardDialogPlacement.Center(_host.ViewportSize, PrintDialogPreferredSize));
             if (dialog is not null)
                 WriterDialogs.Begin(dialog);
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
+            _printing = false;
             FailPrint(exception.Message);
             return;
         }
 
-        _printing = true;
         _lastAction = "Print";
         RefreshUi();
         printing.ContinueWith(task =>
@@ -1878,7 +1989,7 @@ internal sealed class WriterApp : IDisposable
                     : "Printed " + result.PagesPrinted.ToString(CultureInfo.CurrentCulture) + " pages");
                 break;
             case UiPrintOutcome.Cancelled:
-                _lastAction = "Printing cancelled";
+                _lastAction = PrintingCancelled;
                 RefreshUi();
                 break;
             default:
@@ -2504,13 +2615,15 @@ internal sealed class WriterApp : IDisposable
     /// already on screen - whether the Formatting Codes pane was shown, which the pane itself
     /// answers by being there, and the last command run, which was often just "Open document" and
     /// is not a status at all. What is left is the formatting under the caret and the zoom, both
-    /// of which are things you cannot otherwise see, and what the last save or print came to for as
-    /// long as that holds. What went wrong has a row of its own, the <see cref="WriterProblemBar"/>.
+    /// of which are things you cannot otherwise see, what the last save or print came to for as
+    /// long as that holds, and that printers are being looked for. What went wrong has a row of its
+    /// own, the <see cref="WriterProblemBar"/>.
     /// </remarks>
     private WriterStatus BuildStatus() => new(
         _editor.Document.ParagraphCount, _textCounter.Count(_editor.Document),
         _editor.Selection.IsEmpty ? null : _textCounter.Count(_editor.Document, _editor.Selection),
-        WriterFormatting.Of(_editor).Describe(_editor.Document), WriterZoom.Describe(_pageEditor.Zoom), _searching.Outcome ?? _confirmation, _zoomControls!.FitName);
+        WriterFormatting.Of(_editor).Describe(_editor.Document), WriterZoom.Describe(_pageEditor.Zoom),
+        _awaitsPrinters ? LookingForPrinters : _searching.Outcome ?? _confirmation, _zoomControls!.FitName);
 
     /// <summary>
     /// Names the document. Everything the user sees of a document's identity comes through here.

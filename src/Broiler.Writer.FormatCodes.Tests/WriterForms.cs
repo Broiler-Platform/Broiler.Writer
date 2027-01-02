@@ -67,6 +67,7 @@ internal static class WriterForms
             };
             prepare(session);
             session.App.Menu.CommandDispatcher!.TryExecute(name);
+            session.WaitForPrinters();
         }
 
         if (session.Modal is null)

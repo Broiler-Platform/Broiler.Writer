@@ -191,6 +191,10 @@ the system print UI, which takes the place of the dialog (`AndroidPrintHost`). T
 has no print host yet, so it offers no Print. The status line says when the job is done, and the
 strip under the toolbar says when it failed.
 
+Windows and CUPS can take long to name their printers, so they are asked on another thread. Until
+they answer, the status line says "Looking for printers…", the window goes on working, and Escape
+gives up. The dialog then shows the document as it is at that moment.
+
 ## Fonts
 
 The font dialog lists the fonts this machine has, not a fixed set of well-known names. Where the
