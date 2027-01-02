@@ -32,14 +32,30 @@ public sealed class MainActivity : Activity
     private const string RecoveryFileName = "writer-recovery-v1.checkpoint";
     private const string LegacyRecoveryFileName = "writer-recovery.rtf";
     private const string SettingsFileName = "writer.settings.json";
+    private const string PendingSaveNameKey = "pendingSaveName";
+    private const string IsDocumentKeptKey = "isDocumentKept";
     private AndroidBroilerView? _view;
     private WriterKeyboardView? _keyboard;
     private BSize _drawnIn;
     private WriterUiHost? _host;
     private WriterApp? _app;
-    private global::Android.Net.Uri? _currentDocumentUri;
     private string _pendingSaveName = "Untitled.rtf";
+
+    /// <summary>
+    /// Told how a save ended. Null in an activity that Android has started again while its picker was open: what
+    /// waited for the save has gone with the one before.
+    /// </summary>
     private Action<bool>? _saveCompleted;
+
+    /// <summary>Whether the document was kept as it is when the Writer was left the last time.</summary>
+    private bool _isDocumentKept;
+
+    /// <summary>Whether this activity goes on for another one, and without the document that one was left with.</summary>
+    private bool _isDocumentLost;
+
+    /// <summary>The file of the document. The Writer keeps it, so that it always is that of the document it shows.</summary>
+    private global::Android.Net.Uri? CurrentDocumentUri =>
+        _app?.DocumentLocation is string location ? global::Android.Net.Uri.Parse(location) : null;
 
     protected override void OnCreate(Bundle? savedInstanceState)
     {
@@ -97,8 +113,21 @@ public sealed class MainActivity : Activity
         SetContentView(content);
 
         // Android may end an application nobody looks at, and starts it with a saved state then. Nothing of the document
-        // is in that.
-        RestoreRecovery();
+        // is in that. That holds for the time its own picker is open, too, which returns what was chosen to this activity.
+        bool restored = RestoreRecovery();
+        if (savedInstanceState is not null)
+        {
+            _pendingSaveName = savedInstanceState.GetString(PendingSaveNameKey) ?? _pendingSaveName;
+            _isDocumentLost = !restored || !savedInstanceState.GetBoolean(IsDocumentKeptKey);
+        }
+    }
+
+    protected override void OnSaveInstanceState(Bundle outState)
+    {
+        // Comes after OnPause, which has kept the document or could not.
+        outState.PutString(PendingSaveNameKey, _pendingSaveName);
+        outState.PutBoolean(IsDocumentKeptKey, _isDocumentKept);
+        base.OnSaveInstanceState(outState);
     }
 
     private BRenderList? RenderFrame()
@@ -128,7 +157,7 @@ public sealed class MainActivity : Activity
         if (IsFinishing)
             DeleteRecovery();
         else
-            SaveRecovery();
+            _isDocumentKept = SaveRecovery();
         _view?.SetResumed(false);
         base.OnPause();
     }
@@ -168,12 +197,16 @@ public sealed class MainActivity : Activity
         if (requestCode == OpenDocumentRequest)
         {
             using Stream? input = ContentResolver?.OpenInputStream(uri);
-            if (input is not null && _app.LoadDocument(input, ResolveDisplayName(uri)))
-                _currentDocumentUri = uri;
+            if (input is not null)
+                _app.LoadDocument(input, ResolveDisplayName(uri), uri.ToString());
         }
         else if (requestCode == CreateDocumentRequest)
         {
-            SaveToUri(uri, ResolveDisplayName(uri));
+            string name = ResolveDisplayName(uri);
+            if (_saveCompleted is null && _isDocumentLost)
+                ReportSaveFailure(_app, $"Android has ended the Writer meanwhile, and what was to go to {name} could not be brought back.");
+            else
+                SaveToUri(uri, name);
         }
 
         _view?.InvalidateFrame();
@@ -203,9 +236,9 @@ public sealed class MainActivity : Activity
     {
         _saveCompleted = completed;
         _pendingSaveName = EnsureSupportedExtension(suggestedName);
-        if (!saveAs && _currentDocumentUri is not null)
+        if (!saveAs && CurrentDocumentUri is { } uri)
         {
-            SaveToUri(_currentDocumentUri, _pendingSaveName);
+            SaveToUri(uri, _pendingSaveName);
             return;
         }
 
@@ -271,6 +304,9 @@ public sealed class MainActivity : Activity
         bool saved = false;
         try
         {
+            // What was kept of the document the last time is not what the file holds after this.
+            if (RecoveryPath is string checkpoint)
+                WriterRecoveryFile.Forget(checkpoint);
             using (Stream? output = ContentResolver?.OpenOutputStream(uri, "wt"))
             {
                 if (output is null)
@@ -278,19 +314,33 @@ public sealed class MainActivity : Activity
                 output.Write(save.Bytes);
                 output.Flush();
             }
-            app.FinishReviewedSave(save);
+            app.FinishReviewedSave(save, uri.ToString());
             saved = true;
-            if (!save.RequiresReview)
-                _currentDocumentUri = uri;
+        }
+        catch (global::Java.Lang.SecurityException)
+        {
+            // Comes before the file is opened, so it is as it was. Some document providers give access for one run of
+            // the application only, and others take it back.
+            string reason = $"Android does not let the Writer write to {save.Name} any more. Choose a place for it.";
+            app.ReportSaveRefused(reason);
+            Toast.MakeText(this, reason, ToastLength.Long)?.Show();
+            _pendingSaveName = save.Name;
+            ShowCreateDocument();
+            return;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or Java.Lang.Exception)
         {
             saved = false;
-            app.ReportSaveFailure(ex.Message);
-            Toast.MakeText(this, "Save failed: " + ex.Message, ToastLength.Long)?.Show();
+            ReportSaveFailure(app, ex.Message);
         }
         CompleteSave(saved);
         _view?.InvalidateFrame();
+    }
+
+    private void ReportSaveFailure(WriterApp app, string message)
+    {
+        app.ReportSaveFailure(message);
+        Toast.MakeText(this, "Save failed: " + message, ToastLength.Long)?.Show();
     }
 
     private void CompleteSave(bool saved)
@@ -300,17 +350,21 @@ public sealed class MainActivity : Activity
         completed?.Invoke(saved);
     }
 
-    private void SaveRecovery()
+    private string? RecoveryPath => FilesDir?.AbsolutePath is string directory ? Path.Combine(directory, RecoveryFileName) : null;
+
+    private bool SaveRecovery()
     {
-        if (_app is null || FilesDir?.AbsolutePath is not string directory)
-            return;
+        if (_app is null || RecoveryPath is not string path)
+            return false;
         try
         {
-            _app.WriteRecoveryCheckpoint(Path.Combine(directory, RecoveryFileName));
+            _app.WriteRecoveryCheckpoint(path);
+            return true;
         }
         catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException)
         {
             global::Android.Util.Log.Warn("Broiler.Writer", "Recovery checkpoint was not replaced. " + error.Message);
+            return false;
         }
     }
 
@@ -320,6 +374,7 @@ public sealed class MainActivity : Activity
             return;
         try
         {
+            WriterRecoveryFile.Forget(Path.Combine(directory, RecoveryFileName));
             File.Delete(Path.Combine(directory, RecoveryFileName));
             File.Delete(Path.Combine(directory, LegacyRecoveryFileName));
         }
@@ -329,23 +384,26 @@ public sealed class MainActivity : Activity
         }
     }
 
-    private void RestoreRecovery()
+    /// <summary>Brings back what was kept, and says whether there was anything and it could be.</summary>
+    private bool RestoreRecovery()
     {
         if (_app is null || FilesDir?.AbsolutePath is not string directory)
-            return;
+            return false;
         string path = Path.Combine(directory, RecoveryFileName);
         bool legacyRtf = !File.Exists(path);
         if (legacyRtf)
             path = Path.Combine(directory, LegacyRecoveryFileName);
         if (!File.Exists(path))
-            return;
+            return false;
         try
         {
             _app.RestoreRecoveryCheckpoint(path, legacyRtf);
+            return true;
         }
         catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException)
         {
             global::Android.Util.Log.Warn("Broiler.Writer", "Recovery checkpoint could not be restored. " + error.Message);
+            return false;
         }
     }
 

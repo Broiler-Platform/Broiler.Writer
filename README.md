@@ -132,6 +132,11 @@ does either: it goes back to the picker. **Replace** and **Save anyway** have to
 themselves. On Android and in the browser, what happens to a file of the same name is left to their
 own pickers.
 
+Android may end the Writer while nobody looks at it. The document comes back then as it was left, with its
+file, its name and the mark for unsaved changes, and **Save** goes to that file again. Without a file it
+comes back as a draft. Where Android no longer lets the Writer write to the file, **Save** says so and asks
+for another place.
+
 A save is confirmed in the status line until the document changes. What goes wrong — a save, an
 open, a picture, a print job — is shown in a strip under the toolbar that stays until it is resolved
 or dismissed. It offers to try again or choose another file, and shows the whole message on request.

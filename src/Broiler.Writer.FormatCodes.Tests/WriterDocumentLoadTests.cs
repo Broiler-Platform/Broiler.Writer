@@ -129,7 +129,7 @@ public sealed class WriterDocumentLoadTests
             });
         using WriterApp app = WriterPdfFormatTests.CreateApp(formats);
         using var original = new MemoryStream(TableDocx("original"), writable: false);
-        Assert.True(app.LoadDocument(original, "original.docx"));
+        Assert.True(app.LoadDocument(original, "original.docx", "content://original"));
         Assert.Contains(formats.CreateOpenFilters(), filter => filter.Pattern == "*" + extension);
         Assert.DoesNotContain(formats.CreateSaveFilters(), filter => filter.Pattern == "*" + extension);
 
@@ -137,15 +137,19 @@ public sealed class WriterDocumentLoadTests
         Assert.False(app.LoadDocument(rejected, "rejected" + extension));
         Assert.Contains("original", app.Document.PlainText, StringComparison.Ordinal);
         using var partial = new MemoryStream([1]);
-        Assert.False(app.LoadDocument(partial, "partial" + extension));
+        Assert.False(app.LoadDocument(partial, "partial" + extension, "content://partial"));
         Assert.Contains("original", app.Document.PlainText, StringComparison.Ordinal);
         app.ImportReviewDialog!.Cancel();
         Assert.Contains("original", app.Document.PlainText, StringComparison.Ordinal);
+        Assert.Equal("content://original", app.DocumentLocation);
 
         partial.Position = 0;
-        Assert.False(app.LoadDocument(partial, "renamed.txt"));
+        Assert.False(app.LoadDocument(partial, "renamed.txt", "content://renamed"));
         app.ImportReviewDialog!.Accept();
         Assert.Equal("imported", app.Document.PlainText);
+
+        // Long after the head was told that nothing was opened. A save would have gone to the file before.
+        Assert.Equal("content://renamed", app.DocumentLocation);
         using var output = new MemoryStream();
         Assert.True(app.WriteDocument(output, "saved" + targetExtension, updateIdentity: false));
         output.Position = 0;

@@ -64,7 +64,7 @@ Solutions (`Broiler.*.Writer.slnx`, `Broiler.Writer.Tests.slnx`) are generated f
 | **Pictures, Shapes & Text Boxes** | Implemented | Inline & floating pictures (width/height, alt text, crop, aspect lock, intrinsic 96-dpi restore, PNG conversion on save), rectangle/ellipse/text-box insertion, text wrapping, and 8-handle move/resize in Page Layout. |
 | **Formatting Codes (Reveal Codes)** | Implemented | Synchronized token pane (`StandardFormatCodeView` + `WriterFormatCodesController`) for navigating, inspecting, inserting, and removing supported codes and breaks. |
 | **Printing** | Implemented | Live-preview print dialog and printing on Windows (spooler), Linux (CUPS + raster PDF), and Android (system print UI). WebAssembly print host is not yet implemented. |
-| **Crash/Draft Recovery & Diagnostics** | Implemented | WebAssembly IndexedDB drafts (RTF with DOCX fallback, up to 30 drafts, bundle export/import); Android atomic checkpointing; `Editing view notes` / `Document information` and codec save-review prompts. |
+| **Crash/Draft Recovery & Diagnostics** | Implemented | WebAssembly IndexedDB drafts (RTF with DOCX fallback, up to 30 drafts, bundle export/import); Android atomic checkpointing of the document and which file it belongs to; `Editing view notes` / `Document information` and codec save-review prompts. |
 | **PDF Export, OCR, Revisions & Forms** | Planned / Out of Scope | PDF export is gated on upstream write-preview readiness; OCR, exact PDF round-tripping, change-tracking review UI, and interactive form-control authoring are not yet implemented. |
 
 ### 3. Surfaces, Formats & Integrations

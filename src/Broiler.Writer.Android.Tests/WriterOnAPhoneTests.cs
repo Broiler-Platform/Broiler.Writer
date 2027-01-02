@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Drawing;
 
 namespace Broiler.Writer.Android.Tests;
@@ -14,6 +15,9 @@ public sealed class WriterOnAPhoneTests : IDisposable
 {
     /// <summary>Where the first word of an empty page begins, at 100%.</summary>
     private static readonly Point FirstLine = new(330, 714);
+
+    /// <summary>Where Android's picker saves, unless somebody goes somewhere else in it.</summary>
+    private const string Folder = "/sdcard/Download";
 
     private readonly ITestOutputHelper _output;
 
@@ -154,8 +158,7 @@ public sealed class WriterOnAPhoneTests : IDisposable
     [Fact]
     public void A_Document_Is_Saved_Where_The_Picker_Says()
     {
-        string folder = "/sdcard/Download";
-        Phone.Shell($"rm -f {folder}/*.rtf");
+        Phone.Shell($"rm -f {Folder}/*.rtf");
         Phone.Type("kept");
 
         // Out of the picker without saving, and nothing has changed.
@@ -163,22 +166,99 @@ public sealed class WriterOnAPhoneTests : IDisposable
         Phone.Press("BACK");
         Thread.Sleep(1500);
         Phone.Picture("not-saved");
-        Assert.Equal("", Phone.Shell($"ls {folder}").Trim());
+        Assert.Equal("", Phone.Shell($"ls {Folder}").Trim());
 
         Save();
         Phone.TapOn("SAVE");
         Thread.Sleep(2000);
         Phone.Picture("saved");
 
-        Assert.Contains("Kept", Phone.Shell($"cat {folder}/*.rtf"));
+        Assert.Equal(["Kept"], Phone.ReadFiles(Folder));
         Assert.Equal("Kept", Phone.ReadText());
+    }
 
-        static void Save()
+    [Fact]
+    public void A_Saved_Document_Goes_To_Its_File_Again_After_Android_Has_Ended_The_Writer()
+    {
+        // It came back without its file, and was saved as a second copy.
+        Phone.Shell($"rm -f {Folder}/*.rtf");
+        Phone.Type("kept");
+        Save();
+        Phone.TapOn("SAVE");
+        UntilSaved("Kept");
+
+        Phone.End();
+        Phone.Start();
+        Phone.Picture("the-document-again");
+        Phone.TypeKeys("again ");
+        Phone.PressTogether("CTRL_LEFT", "S");
+
+        UntilSaved("again Kept");
+        Phone.Picture("saved-again");
+    }
+
+    [Fact]
+    public void A_Document_Is_Saved_Where_The_Picker_Says_After_Android_Has_Ended_The_Writer_Behind_It()
+    {
+        Phone.Shell($"rm -f {Folder}/*.rtf");
+        Phone.Type("kept");
+        Save();
+
+        Phone.EndBehind();
+        Phone.TapOn("SAVE");
+        UntilSaved("Kept");
+        Phone.Picture("saved-by-the-next");
+
+        // And from then on that is its file.
+        Phone.Start();
+        Phone.TypeKeys("again ");
+        Phone.PressTogether("CTRL_LEFT", "S");
+        UntilSaved("again Kept");
+    }
+
+    [Fact]
+    public void A_File_That_May_No_Longer_Be_Written_Is_Left_Alone_And_Another_Place_Asked_For()
+    {
+        Phone.Shell($"rm -f {Folder}/*.rtf");
+        Phone.Type("kept");
+        Save();
+        Phone.TapOn("SAVE");
+        UntilSaved("Kept");
+        Phone.End();
+        Phone.Shell($"rm -f {Folder}/*.rtf; printf '%s' '{{\\rtf1 Theirs}}' > {Folder}/Theirs.rtf");
+        Phone.MoveFileOfDraft("content://com.android.externalstorage.documents/document/primary%3ADownload%2FTheirs.rtf");
+
+        Phone.Start();
+        Phone.TypeKeys("again ");
+        Phone.PressTogether("CTRL_LEFT", "S");
+        Thread.Sleep(1500);
+        Phone.Picture("another-place");
+        Phone.TapOn("SAVE");
+
+        UntilSaved("Theirs", "again Kept");
+        Phone.Picture("saved-in-another-place");
+    }
+
+    /// <summary>Asks for a place to save to, as far as Android's picker.</summary>
+    private static void Save()
+    {
+        Phone.PressTogether("CTRL_LEFT", "S");
+        Phone.TapOn("Rich Text Format (*.rtf)");
+        Thread.Sleep(1500);
+    }
+
+    /// <summary>Waits until these are the texts of all files there are.</summary>
+    private static void UntilSaved(params string[] texts)
+    {
+        string[] found = [];
+        for (var patience = Stopwatch.StartNew(); patience.Elapsed < TimeSpan.FromSeconds(30); Thread.Sleep(500))
         {
-            Phone.PressTogether("CTRL_LEFT", "S");
-            Phone.TapOn("Rich Text Format (*.rtf)");
-            Thread.Sleep(1500);
+            found = Phone.ReadFiles(Folder);
+            if (found.SequenceEqual(texts))
+                return;
         }
+
+        Assert.Equal(texts, found);
     }
 
     private static void AssertDrawn(Rectangle part) => Assert.InRange(Phone.BlackIn(part), 0, 0.02);

@@ -70,6 +70,7 @@ An emulator has to run, with the debug build of the Writer on it. Both sets of c
 | | Turned on its side and back | Pass |
 | | Save through Android's picker, and leave that without saving | Pass |
 | | The draft after Android has ended the Writer, and none after Discard | Pass |
+| | A saved document after that, which goes to its file again, also when Android ends the Writer behind its picker or no longer gives access to the file | Pass, [since this record](#since-then) |
 | | Compact controls | Pass: every command is in the menus, which a finger opens and scrolls |
 | | Screen readers | Fail. The Writer is one picture to them. |
 | | A real phone, another keyboard, a tablet | Untested |
@@ -181,6 +182,10 @@ Undo takes some 20 ms longer. Nothing else has become slower beyond what two run
 
 A letter in a document this long takes a sixth to a third of a second, as it did at M0. The profile says where: each letter lays out all pages again. The paginator is in Broiler.Documents and cannot begin in the middle. In a document of nine paragraphs a letter takes 2 to 7 ms.
 
+## Since then
+
+A document that was saved came back as a recovered draft without its name when Android had ended the Writer, and Save made a second copy of it. It comes back with its file now. That was open when this was recorded, and has [checks on the emulator](../src/Broiler.Writer.Android.Tests/WriterOnAPhoneTests.cs) of its own. One more thing turned up with it, in the Android head alone: after the notes on an imported DOC were accepted, Save still went to the file of the document before.
+
 ## What is open
 
 | | Where it belongs |
@@ -192,5 +197,4 @@ A letter in a document this long takes a sixth to a third of a second, as it did
 | The document cannot be read by a screen reader in the browser or on Android | Both heads |
 | The window stands still while Windows looks for its printers, before the print dialog opens. On a machine that had just started that took 17 seconds once. | Writer, and not on the roadmap |
 | The colors of a theme with high contrast are not taken over | Writer, and not on the roadmap |
-| A document that was saved comes back as a recovered draft without its name when Android has ended the Writer. Its text is all there, and Save asks for a place again. | The Android head |
 | What the [baseline](writer-ui-ux-baseline.md#what-else-turned-up) lists as still open | Mostly Broiler.UI |
