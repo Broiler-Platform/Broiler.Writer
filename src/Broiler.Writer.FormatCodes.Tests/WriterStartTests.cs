@@ -14,6 +14,9 @@ namespace Broiler.Writer.FormatCodes.Tests;
 /// </summary>
 public sealed class WriterStartTests
 {
+    /// <summary>A file as Android names it, which is no path.</summary>
+    private const string Letter = "content://files/document/primary%3ADownload%2Fletter.rtf";
+
     [Fact]
     public void The_First_Key_Lands_On_An_Empty_Page_With_Nothing_To_Undo_Or_Save()
     {
@@ -92,6 +95,111 @@ public sealed class WriterStartTests
         {
             AssertUntouched(session, string.Empty);
         }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_Document_With_A_File_Comes_Back_With_It(bool changed)
+    {
+        // It came back as a draft, and was saved beside its file as a second copy.
+        using var folder = new WriterFixtures.TemporaryFolder();
+        string checkpoint = folder.File("draft");
+        using (var left = new WriterSession(compactMode: true))
+        {
+            left.Type("Kept");
+            SaveTo(left, "letter.rtf", Letter);
+            if (changed)
+                left.Type(" and more");
+            left.App.WriteRecoveryCheckpoint(checkpoint);
+        }
+
+        (string Name, bool Asks)? saved = null;
+        using var session = new WriterSession(compactMode: true, requestSaveDocument: (name, asks, _) => saved = (name, asks));
+        session.App.RestoreRecoveryCheckpoint(checkpoint, legacyRtf: false);
+
+        Assert.Equal(changed ? "Kept and more" : "Kept", session.App.Document.PlainText);
+        Assert.Equal((changed ? "• " : "") + "letter.rtf — Broiler Writer", session.App.WindowTitle);
+        Assert.Equal(changed, session.App.IsModified);
+        Assert.Equal(Letter, session.App.DocumentLocation);
+
+        session.Type("Now ");
+        Assert.True(session.App.IsModified);
+        session.Press("S", KeyboardModifierState.Control);
+        Assert.Equal(("letter.rtf", false), saved);
+
+        // Back to what was brought back, which is what the file has only where nothing was changed.
+        session.Press("Z", KeyboardModifierState.Control);
+        Assert.Equal(changed, session.App.IsModified);
+        session.Command("file.new");
+        Assert.Equal(changed, session.Modal is StandardDialog { Title: "Unsaved changes" });
+    }
+
+    [Fact]
+    public void An_Emptied_Document_Comes_Back_Empty_And_Not_As_A_New_One()
+    {
+        using var folder = new WriterFixtures.TemporaryFolder();
+        string checkpoint = folder.File("draft");
+        using (var left = new WriterSession())
+        {
+            left.Type("x");
+            SaveTo(left, "letter.rtf", Letter);
+            left.Press("Backspace");
+            left.App.WriteRecoveryCheckpoint(checkpoint);
+        }
+
+        using var session = new WriterSession();
+        session.App.RestoreRecoveryCheckpoint(checkpoint, legacyRtf: false);
+
+        Assert.Equal(string.Empty, session.App.Document.PlainText);
+        Assert.Equal("• letter.rtf — Broiler Writer", session.App.WindowTitle);
+        Assert.Equal(Letter, session.App.DocumentLocation);
+    }
+
+    [Fact]
+    public void A_New_Document_Has_Nothing_To_Do_With_The_File_Before()
+    {
+        using var folder = new WriterFixtures.TemporaryFolder();
+        string checkpoint = folder.File("draft");
+        using (var left = new WriterSession())
+        {
+            left.Type("Kept");
+            SaveTo(left, "letter.rtf", Letter);
+            left.App.WriteRecoveryCheckpoint(checkpoint);
+            left.Command("file.new");
+            Assert.Null(left.App.DocumentLocation);
+            left.Type("Another");
+            left.App.WriteRecoveryCheckpoint(checkpoint);
+        }
+
+        using var session = new WriterSession();
+        session.App.RestoreRecoveryCheckpoint(checkpoint, legacyRtf: false);
+
+        Assert.Equal("Another", session.App.Document.PlainText);
+        Assert.Equal("• Recovered draft — Broiler Writer", session.App.WindowTitle);
+        Assert.Null(session.App.DocumentLocation);
+    }
+
+    [Fact]
+    public void A_File_That_May_No_Longer_Be_Written_Says_So_Until_The_Document_Is_Saved()
+    {
+        using var session = new WriterSession(compactMode: true);
+        session.Type("Kept");
+        SaveTo(session, "letter.rtf", Letter);
+        session.Type("!");
+
+        session.App.ReportSaveRefused("Nobody may write to letter.rtf.");
+
+        Assert.Equal("Save failed: Nobody may write to letter.rtf.", session.App.Problem);
+        Assert.True(session.App.IsModified);
+
+        // The file was not touched, so it still has what was saved to it.
+        session.Press("Z", KeyboardModifierState.Control);
+        Assert.False(session.App.IsModified);
+
+        SaveTo(session, "letter (1).rtf", "content://files/2");
+        Assert.Null(session.App.Problem);
+        Assert.Equal("content://files/2", session.App.DocumentLocation);
     }
 
     [Fact]
@@ -275,6 +383,11 @@ public sealed class WriterStartTests
         session.Press("Escape");
         Assert.Same(session.App.EditorSurface, session.App.Session.FocusedElement);
     }
+
+    /// <summary>Saves as the Android head does, which writes the file itself.</summary>
+    private static void SaveTo(WriterSession session, string name, string location) => session.App.ReviewSave(name,
+        save => session.App.FinishReviewedSave(save, location),
+        () => Assert.Fail("Another name was asked for."), () => Assert.Fail("The save was given up."));
 
     private static void AssertUntouched(WriterSession session, string text)
     {

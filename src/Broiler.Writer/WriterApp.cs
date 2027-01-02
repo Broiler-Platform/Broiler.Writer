@@ -96,6 +96,12 @@ internal sealed class WriterApp : IDisposable
     private string? _currentDocumentPath;
 
     /// <summary>
+    /// Where the file of <see cref="_currentDocumentPath"/> is, on a platform whose files have no path. Null where
+    /// they have one, and for a document without a file.
+    /// </summary>
+    private string? _currentDocumentLocation;
+
+    /// <summary>
     /// Where this document was last saved with format changes, or null. The document is not in that file,
     /// which lacks some of it, but the file is no other document either.
     /// </summary>
@@ -606,7 +612,12 @@ internal sealed class WriterApp : IDisposable
 
     public void Invalidate() => _host.RequestInvalidate();
 
-    public bool LoadDocument(Stream stream, string displayName)
+    public bool LoadDocument(Stream stream, string displayName) => LoadDocument(stream, displayName, location: null);
+
+    /// <param name="location">
+    /// What <see cref="DocumentLocation"/> is from when the document is open, which may be after a question about it.
+    /// </param>
+    internal bool LoadDocument(Stream stream, string displayName, string? location)
     {
         ArgumentNullException.ThrowIfNull(stream);
         displayName = string.IsNullOrWhiteSpace(displayName) ? "Untitled.rtf" : displayName;
@@ -625,7 +636,7 @@ internal sealed class WriterApp : IDisposable
                 // typed, so one that can be rewound is copied now and read again
                 // from the copy. One that cannot is refused as it always was.
                 if (PasswordNeed(selection) is { } need && CopyForRetry(stream, start) is { } reopen)
-                    AskForPassword(displayName, selection.Match!, need.Support, need.Reason, reopen, CommitOpened);
+                    AskForPassword(displayName, selection.Match!, need.Support, need.Reason, reopen, Commit);
                 else
                     FailOpen(DescribeRefusedOpen(Path.GetFileName(displayName), selection));
 
@@ -633,9 +644,9 @@ internal sealed class WriterApp : IDisposable
                 return false;
             }
 
-            if (ReviewPartialOpen(displayName, selection, CommitOpened))
+            if (ReviewPartialOpen(displayName, selection, Commit))
                 return false;
-            CommitOpened(displayName, selection);
+            Commit(displayName, selection);
             RefreshUi();
             return true;
         }
@@ -645,6 +656,8 @@ internal sealed class WriterApp : IDisposable
             RefreshUi();
             return false;
         }
+
+        void Commit(string path, DocumentCodecSelection selection) => CommitOpened(path, selection, location);
     }
 
     public bool WriteDocument(Stream stream, string displayName, bool updateIdentity = true)
@@ -673,10 +686,16 @@ internal sealed class WriterApp : IDisposable
         }
     }
 
+    /// <summary>Keeps the document, and beside it which file it belongs to, where the head has said where that is.</summary>
     internal void WriteRecoveryCheckpoint(string path)
     {
+        // Before anything can fail. An earlier checkpoint that has to stay is not what the file holds by now.
+        WriterRecoveryFile.Forget(path);
         RichTextDocument document = _pictureEncoding.EncodeDecodedPictures(_editor.Document, _resources, out _);
-        WriterSavePolicy.CommitFile(path, CaptureCheckpoint(document, _resources));
+        byte[] bytes = CaptureCheckpoint(document, _resources);
+        WriterSavePolicy.CommitFile(path, bytes);
+        if (_currentDocumentLocation is { } location)
+            new WriterRecoveryFile(location, _documentName, IsModified).Write(path, bytes);
     }
 
     private static byte[] CaptureCheckpoint(RichTextDocument document, DocumentConversionContextBuilder resources) =>
@@ -691,11 +710,12 @@ internal sealed class WriterApp : IDisposable
             throw new InvalidDataException("The recovery file exceeds the size limit.");
         byte[] bytes = new byte[(int)input.Length];
         input.ReadExactly(bytes);
+        WriterRecoveryFile? file = legacyRtf ? null : WriterRecoveryFile.Read(path, bytes);
 
         // An empty page nobody had touched is kept like any other when the application is left. It comes
         // back as the empty page it was, and not as a draft with changes to save. What it was read back
         // as would not say so: the format gives every document a page size, whether it stated one or not.
-        if (bytes.AsSpan().SequenceEqual(CaptureCheckpoint(CreateBlank(), CreateResources())))
+        if (file is null && bytes.AsSpan().SequenceEqual(CaptureCheckpoint(CreateBlank(), CreateResources())))
         {
             NewDocumentCore();
             return;
@@ -709,20 +729,23 @@ internal sealed class WriterApp : IDisposable
             (!legacyRtf && result.Status != DocumentResultStatus.Success))
             throw new InvalidDataException("The recovery file could not be restored.");
 
-        _currentDocumentPath = null;
+        _currentDocumentPath = file?.Name;
+        _currentDocumentLocation = file?.Location;
         _lastReadDiagnostics = result.Diagnostics;
-        _lastReadFileName = "Recovered draft";
+        _lastReadFileName = file?.Name ?? "Recovered draft";
         _resources = DocumentConversionContextBuilder.Continuing(result.Resources, DocumentResourcePolicy.AllowOwnDocuments);
         ReplaceDocument(() =>
         {
             _editor.Document = result.Document;
             _editor.Selection = RichTextRange.Caret(RichTextDocument.Start);
         });
-        // The checkpoint is the Writer's own, so nothing the user saved holds this draft yet.
-        _savedDocument = null;
+        // The checkpoint is the Writer's own. Nothing the user saved holds what is in it, unless it is known to have
+        // been the same as the file.
+        if (file is not { IsModified: false })
+            _savedDocument = null;
         SetDocumentName(_lastReadFileName);
         ShowProblem(null);
-        _lastAction = "Recovered draft";
+        _lastAction = file is null ? "Recovered draft" : "Recovered " + file.Name;
         FocusEditor();
         RefreshUi();
     }
@@ -740,6 +763,12 @@ internal sealed class WriterApp : IDisposable
         RefreshModifiedMark();
         FailSave(message, _currentDocumentPath, SaveDocument, ShowSaveDialog);
     }
+
+    /// <summary>
+    /// Reports that the host may not write to the file, and has not. What the file holds is what it held before, so
+    /// this says nothing about which changes are saved.
+    /// </summary>
+    internal void ReportSaveRefused(string message) => FailSave(message, path: null, retry: null, ShowSaveDialog);
 
     private void FailSave(string message, string? path, Action? retry, Action chooseAnother) =>
         ShowProblem(new WriterProblem(WriterTask.Save, "Save failed: " + message)
@@ -1214,6 +1243,7 @@ internal sealed class WriterApp : IDisposable
     private void StartUntitled(RichTextDocument document, string action)
     {
         _currentDocumentPath = null;
+        _currentDocumentLocation = null;
         _resources = CreateResources();
         _lastReadDiagnostics = [];
         ReplaceDocument(() =>
@@ -1558,7 +1588,8 @@ internal sealed class WriterApp : IDisposable
         return _editor.Document;
     }
 
-    internal void FinishReviewedSave(WriterPreparedSave save)
+    /// <param name="location">Where the file is that it was saved to. See <see cref="DocumentLocation"/>.</param>
+    internal void FinishReviewedSave(WriterPreparedSave save, string? location = null)
     {
         string fileName = Path.GetFileName(save.Name);
 
@@ -1574,6 +1605,7 @@ internal sealed class WriterApp : IDisposable
             else
             {
                 _currentDocumentPath = save.Name;
+                _currentDocumentLocation = location;
                 _savedDocument = save.Document;
                 SetDocumentName(fileName);
             }
@@ -2024,11 +2056,12 @@ internal sealed class WriterApp : IDisposable
     }
 
     /// <summary>Puts a document that was read in the editor, under the name it came with.</summary>
-    private void CommitOpened(string documentPath, DocumentCodecSelection selection)
+    private void CommitOpened(string documentPath, DocumentCodecSelection selection, string? location = null)
     {
         _resources = DocumentConversionContextBuilder.Continuing(
             selection.Result.Resources, DocumentResourcePolicy.AllowOwnDocuments);
         _currentDocumentPath = documentPath;
+        _currentDocumentLocation = location;
         _lastAction = DescribeOpen(Path.GetFileName(documentPath), selection.Result);
         ReplaceDocument(() =>
         {
@@ -2580,6 +2613,12 @@ internal sealed class WriterApp : IDisposable
 
     /// <summary>The name of the open document, with no decoration.</summary>
     internal string DocumentName => _documentName;
+
+    /// <summary>
+    /// Where the file of the document is, as the head has said when it opened or saved it, or null. The Writer does
+    /// not look into it. It keeps it together with the document, so that one never ends up in the file of another.
+    /// </summary>
+    internal string? DocumentLocation => _currentDocumentLocation;
 
     /// <summary>Whether the document differs from what was last opened or saved.</summary>
     internal bool IsModified => !ReferenceEquals(_editor.Document, _savedDocument);

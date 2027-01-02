@@ -210,6 +210,109 @@ public sealed class WriterRecoveryCheckpointTests
         }
     }
 
+    [Theory]
+    [InlineData("only the text")]
+    [InlineData("the text of another document")]
+    [InlineData("the file of another document")]
+    [InlineData("cut short")]
+    [InlineData("something else")]
+    [InlineData("no place")]
+    public void A_Draft_Without_A_File_Is_What_Comes_Back_When_The_Two_Parts_Do_Not_Match(string state)
+    {
+        using var folder = new WriterFixtures.TemporaryFolder();
+        string path = folder.File("checkpoint-v1");
+        string beside = WriterRecoveryFile.PathBeside(path);
+        Keep("Kept", "letter.rtf", path);
+        switch (state)
+        {
+            case "only the text":
+                File.Delete(beside);
+                break;
+            case "the text of another document":
+                Keep("Another", "another.rtf", folder.File("another"));
+                File.Copy(folder.File("another"), path, overwrite: true);
+                break;
+            case "the file of another document":
+                Keep("Another", "another.rtf", folder.File("another"));
+                File.Copy(WriterRecoveryFile.PathBeside(folder.File("another")), beside, overwrite: true);
+                break;
+            case "cut short":
+                File.WriteAllText(beside, File.ReadAllText(beside)[..^20]);
+                break;
+            case "something else":
+                File.WriteAllText(beside, "[1]");
+                break;
+            default:
+                File.WriteAllText(beside, File.ReadAllText(beside).Replace("\"location\"", "\"place\"", StringComparison.Ordinal));
+                break;
+        }
+
+        using var session = new WriterSession();
+        session.App.RestoreRecoveryCheckpoint(path, legacyRtf: false);
+
+        Assert.Equal(state == "the text of another document" ? "Another" : "Kept", session.App.Document.PlainText);
+        Assert.Equal("Recovered draft", session.App.DocumentName);
+        Assert.True(session.App.IsModified);
+        Assert.Null(session.App.DocumentLocation);
+    }
+
+    [Fact]
+    public void A_File_That_Does_Not_Say_Whether_It_Has_The_Changes_Has_Them_Not()
+    {
+        using var folder = new WriterFixtures.TemporaryFolder();
+        string path = folder.File("checkpoint-v1");
+        string beside = WriterRecoveryFile.PathBeside(path);
+        Keep("Kept", "letter.rtf", path);
+        File.WriteAllText(beside, File.ReadAllText(beside).Replace("\"modified\"", "\"changed\"", StringComparison.Ordinal));
+
+        using var session = new WriterSession();
+        session.App.RestoreRecoveryCheckpoint(path, legacyRtf: false);
+
+        Assert.Equal("letter.rtf", session.App.DocumentName);
+        Assert.True(session.App.IsModified);
+    }
+
+    [Fact]
+    public void An_Earlier_Checkpoint_That_Has_To_Stay_Is_No_Longer_That_Of_The_File()
+    {
+        // The file may have been saved since. The earlier text would come back as the same as it, and take its place.
+        using var folder = new WriterFixtures.TemporaryFolder();
+        string path = folder.File("checkpoint-v1");
+        using (var left = new WriterSession())
+        {
+            left.Type("Earlier");
+            Save(left, "letter.rtf");
+            left.App.WriteRecoveryCheckpoint(path);
+            Assert.True(File.Exists(WriterRecoveryFile.PathBeside(path)));
+
+            var image = new InlineImage(BImageResource.FromEncoded(new byte[] { 1, 2, 3 }, "image/png", 1, 1));
+            left.App.Editor.Document = RichTextDocument.FromParagraphs([RichTextParagraph.Create(
+                InlineImage.PlaceholderText, InlineStyle.Default with { Image = image })]);
+            Assert.Throws<InvalidDataException>(() => left.App.WriteRecoveryCheckpoint(path));
+        }
+
+        using var session = new WriterSession();
+        session.App.RestoreRecoveryCheckpoint(path, legacyRtf: false);
+
+        Assert.Equal("Earlier", session.App.Document.PlainText);
+        Assert.Equal("Recovered draft", session.App.DocumentName);
+        Assert.True(session.App.IsModified);
+        Assert.Null(session.App.DocumentLocation);
+    }
+
+    /// <summary>Leaves a document that was saved.</summary>
+    private static void Keep(string text, string name, string path)
+    {
+        using var session = new WriterSession();
+        session.Type(text);
+        Save(session, name);
+        session.App.WriteRecoveryCheckpoint(path);
+    }
+
+    private static void Save(WriterSession session, string name) => session.App.ReviewSave(name,
+        save => session.App.FinishReviewedSave(save, "content://files/" + name),
+        () => Assert.Fail("Another name was asked for."), () => Assert.Fail("The save was given up."));
+
     [Fact]
     public void Writer_Keeps_Last_Good_Checkpoint_When_A_New_Revision_Loses_Formatting()
     {

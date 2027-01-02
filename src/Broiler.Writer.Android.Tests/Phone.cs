@@ -119,13 +119,16 @@ internal sealed class Phone
     public static void End()
     {
         Leave();
-        Until(() =>
-        {
-            // Nothing happens as long as Android does not count it among what nobody looks at.
-            Shell("am kill " + Writer);
-            return Shell($"pidof {Writer} || true").Trim().Length == 0;
-        }, "That it has ended", 60);
+        EndBehind();
     }
+
+    /// <summary>Ends it behind whatever is in front of it, such as Android's file picker.</summary>
+    public static void EndBehind() => Until(() =>
+    {
+        // Nothing happens as long as Android does not count it among what nobody looks at.
+        Shell("am kill " + Writer);
+        return Shell($"pidof {Writer} || true").Trim().Length == 0;
+    }, "That it has ended", 60);
 
     /// <summary>What is in the document. To find out, the Writer is left for a moment.</summary>
     public static string ReadText()
@@ -140,10 +143,30 @@ internal sealed class Phone
     public static string? ReadDraft()
     {
         byte[] draft = Run(["exec-out", $"run-as {Writer} sh -c 'cat {Draft} 2>/dev/null || true'"]);
-        if (draft.Length == 0)
-            return null;
-        string format = WriterRecoveryCheckpoint.IsDocx(draft) ? WriterRecoveryCheckpoint.DocxV1 : WriterRecoveryCheckpoint.Rtf;
-        return WriterRecoveryCheckpoint.Read(format, draft, new DocumentReadOptions()).Document.PlainText;
+        return draft.Length == 0 ? null : Read(draft);
+    }
+
+    /// <summary>
+    /// Makes the draft one of a file somewhere else, which nobody has given the Writer. That is how it finds its own
+    /// when Android has taken back what the picker gave it, and there is no command for that.
+    /// </summary>
+    public static void MoveFileOfDraft(string location)
+    {
+        string file = WriterRecoveryFile.PathBeside(Draft);
+        Shell($"run-as {Writer} sed -i 's#\"location\": .*#\"location\": \"{location}\",#' {file}");
+        Assert.Contains(location, Shell($"run-as {Writer} cat {file}"));
+    }
+
+    /// <summary>What is in each of the RTF files in a folder, in the order of their names.</summary>
+    public static string[] ReadFiles(string folder) =>
+        [.. Shell($"ls {folder}/*.rtf 2>/dev/null || true").Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(file => Run(["exec-out", $"cat '{file}'"]))
+            .Select(bytes => bytes.Length == 0 ? string.Empty : Read(bytes))];
+
+    private static string Read(byte[] document)
+    {
+        string format = WriterRecoveryCheckpoint.IsDocx(document) ? WriterRecoveryCheckpoint.DocxV1 : WriterRecoveryCheckpoint.Rtf;
+        return WriterRecoveryCheckpoint.Read(format, document, new DocumentReadOptions()).Document.PlainText;
     }
 
     /// <summary>Types on the keyboard of the screen, one key after the other.</summary>
