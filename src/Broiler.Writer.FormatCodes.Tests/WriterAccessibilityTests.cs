@@ -116,6 +116,7 @@ public sealed class WriterAccessibilityTests
     {
         using var session = new WriterSession(printHost: new WriterFixtures.IdlePrinter());
         session.Press("P", KeyboardModifierState.Control);
+        session.WaitForPrinters();
         session.App.RenderFrame();
         Assert.IsType<StandardPrintDialog>(session.Modal);
 

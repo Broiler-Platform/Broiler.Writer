@@ -112,6 +112,9 @@ internal sealed class WriterSession : IDisposable
     public void Command(string name) =>
         Assert.True(App.Menu.CommandDispatcher!.TryExecute(name), "The command " + name + " did not run.");
 
+    /// <summary>Draws the window until the print dialog is open, if one was asked for. The printers come from another thread.</summary>
+    public void WaitForPrinters() => WriterFixtures.WaitForPrinters(App);
+
     /// <summary>Presses and releases a key named as the Linux, Android and browser heads name it.</summary>
     public void Press(string name, KeyboardModifierState modifiers = KeyboardModifierState.None)
     {

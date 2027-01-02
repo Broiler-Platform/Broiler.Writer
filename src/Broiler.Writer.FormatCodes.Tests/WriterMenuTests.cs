@@ -141,6 +141,8 @@ public sealed class WriterMenuTests
         KeyboardModifierState modifiers = parts.SkipLast(1).Aggregate(KeyboardModifierState.None, (all, name) =>
             all | (name == "Ctrl" ? KeyboardModifierState.Control : Enum.Parse<KeyboardModifierState>(name)));
         pressed.Press(parts[^1] switch { "plus" => "+", "minus" => "-", string name => name }, modifiers);
+        chosen.WaitForPrinters();
+        pressed.WaitForPrinters();
 
         Assert.NotEqual(before, State(chosen));
         Assert.Equal(State(chosen), State(pressed));

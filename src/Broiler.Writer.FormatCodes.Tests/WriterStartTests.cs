@@ -234,6 +234,7 @@ public sealed class WriterStartTests
             object before = State(session);
 
             Press(session, key);
+            session.WaitForPrinters();
 
             Assert.True(!before.Equals(State(session)), key + " did nothing.");
         }

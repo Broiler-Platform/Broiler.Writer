@@ -16,7 +16,7 @@ namespace Broiler.Writer;
 /// <param name="Selected">How much of it is selected, or null when nothing is.</param>
 /// <param name="Style">The formatting under the caret.</param>
 /// <param name="Zoom">The size the document is read at.</param>
-/// <param name="Outcome">What the last thing done came to, for as long as that holds, or null.</param>
+/// <param name="Outcome">What the last thing done came to, for as long as that holds, or what it waits for, or null.</param>
 /// <param name="Fit">What the zoom follows, or null for a percentage that was chosen.</param>
 internal sealed record WriterStatus(
     int Paragraphs, WriterCounts Text, WriterCounts? Selected, string Style, string Zoom, string? Outcome, string? Fit = null)

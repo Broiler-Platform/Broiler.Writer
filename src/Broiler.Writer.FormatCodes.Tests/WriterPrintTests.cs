@@ -30,6 +30,7 @@ public sealed class WriterPrintTests
             RichTextParagraph.Plain("visible ").InsertText(8, "concealed", InlineStyle.Default with { Hidden = true })
         ]);
         app.Dispatch(CtrlP());
+        WriterFixtures.WaitForPrinters(app);
         var preview = Assert.IsType<StandardPrintDialog>(app.Session.ModalElement);
         Assert.Equal(1, preview.Pages!.PageCount);
         BPage page = preview.Pages.GetPage(0);
@@ -70,6 +71,7 @@ public sealed class WriterPrintTests
         app.Editor.SetPlainText("A letter to print.");
 
         app.Dispatch(CtrlP());
+        WriterFixtures.WaitForPrinters(app);
 
         StandardPrintDialog dialog = Assert.IsType<StandardPrintDialog>(app.Session.ModalElement);
         Assert.True(app.IsPrinting);
@@ -95,6 +97,7 @@ public sealed class WriterPrintTests
         using WriterApp app = CreateApp(printer);
 
         app.Dispatch(CtrlP());
+        WriterFixtures.WaitForPrinters(app);
         Assert.IsType<StandardPrintDialog>(app.Session.ModalElement).Cancel();
         WaitForPrint(app);
 
@@ -126,6 +129,7 @@ public sealed class WriterPrintTests
         using WriterApp app = CreateApp(printer);
 
         app.Dispatch(CtrlP());
+        WriterFixtures.WaitForPrinters(app);
         Assert.True(Assert.IsType<StandardPrintDialog>(app.Session.ModalElement).AcceptPrint());
         WaitForPrint(app);
 

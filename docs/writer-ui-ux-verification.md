@@ -99,6 +99,7 @@ Real keys on a real Windows found what neither the suite nor Wine had, and finge
 - **The status line, the search and a failed save were read as "unavailable"**, because none of them said that it was not.
 - **B, I, U and S were five pixels too low** in the toolbar on Windows, and "Graphics" and "Help" a pixel higher than the other titles of the menu bar.
 - **A line between all selected words**, where the boxes that mark them shared a pixel.
+- **The window stood still while Windows looked for its printers**, before the print dialog opened, for 17 seconds once on a machine that had just started. It goes on working now, and the status line says what it waits for. This was fixed after the commit above.
 
 ## What NVDA says
 
@@ -190,7 +191,7 @@ A letter in a document this long takes a sixth to a third of a second, as it did
 | Captions with a letter that reaches down are a pixel higher than those without: "Apply" beside "Cancel". Broiler.UI centers each by its own ink. The Writer's own controls no longer do. | Broiler.UI |
 | Nothing is enlarged on Linux with the scale of the display | Broiler.Graphics.Linux |
 | The document cannot be read by a screen reader in the browser or on Android | Both heads |
-| The window stands still while Windows looks for its printers, before the print dialog opens. On a machine that had just started that took 17 seconds once. | Writer, and not on the roadmap |
+| Choosing another printer in the print dialog asks its driver what it can do, and the window waits for the answer. | Broiler.UI |
 | The colors of a theme with high contrast are not taken over | Writer, and not on the roadmap |
 | A document that was saved comes back as a recovered draft without its name when Android has ended the Writer. Its text is all there, and Save asks for a place again. | The Android head |
 | What the [baseline](writer-ui-ux-baseline.md#what-else-turned-up) lists as still open | Mostly Broiler.UI |
